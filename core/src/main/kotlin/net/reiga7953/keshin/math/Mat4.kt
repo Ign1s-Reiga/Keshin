@@ -43,6 +43,41 @@ class Mat4(val m: FloatArray = FloatArray(16)) {
 
     fun translation(): Vec3 = Vec3(m[12], m[13], m[14])
 
+    /** 各軸の拡大率（列の長さ） */
+    fun scale(): Vec3 = Vec3(
+        kotlin.math.sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]),
+        kotlin.math.sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]),
+        kotlin.math.sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]),
+    )
+
+    /** 拡大を除いた回転。ゆがみ（せん断）は無いものとして扱う */
+    fun rotation(): Quat {
+        val s = scale()
+        if (s.x < 1e-12f || s.y < 1e-12f || s.z < 1e-12f) return Quat.IDENTITY
+        val m00 = m[0] / s.x; val m10 = m[1] / s.x; val m20 = m[2] / s.x
+        val m01 = m[4] / s.y; val m11 = m[5] / s.y; val m21 = m[6] / s.y
+        val m02 = m[8] / s.z; val m12 = m[9] / s.z; val m22 = m[10] / s.z
+        val trace = m00 + m11 + m22
+        return when {
+            trace > 0f -> {
+                val k = kotlin.math.sqrt(trace + 1f) * 2f
+                Quat((m21 - m12) / k, (m02 - m20) / k, (m10 - m01) / k, 0.25f * k)
+            }
+            m00 > m11 && m00 > m22 -> {
+                val k = kotlin.math.sqrt(1f + m00 - m11 - m22) * 2f
+                Quat(0.25f * k, (m01 + m10) / k, (m02 + m20) / k, (m21 - m12) / k)
+            }
+            m11 > m22 -> {
+                val k = kotlin.math.sqrt(1f + m11 - m00 - m22) * 2f
+                Quat((m01 + m10) / k, 0.25f * k, (m12 + m21) / k, (m02 - m20) / k)
+            }
+            else -> {
+                val k = kotlin.math.sqrt(1f + m22 - m00 - m11) * 2f
+                Quat((m02 + m20) / k, (m12 + m21) / k, 0.25f * k, (m10 - m01) / k)
+            }
+        }.normalized()
+    }
+
     /** 一般の逆行列（余因子展開）。特異行列なら単位行列を返す。 */
     fun inverse(): Mat4 {
         val a = m

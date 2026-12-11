@@ -1,0 +1,222 @@
+package net.reiga7953.keshin.spring
+
+import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.math.Mat4
+import net.reiga7953.keshin.math.Quat
+import net.reiga7953.keshin.math.Transform
+import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.model.Avatar
+import net.reiga7953.keshin.model.AvatarMeta
+import net.reiga7953.keshin.model.ColliderShape
+import net.reiga7953.keshin.model.Gimmick
+import net.reiga7953.keshin.model.Humanoid
+import net.reiga7953.keshin.model.ImmobileType
+import net.reiga7953.keshin.model.Integration
+import net.reiga7953.keshin.model.LimitType
+import net.reiga7953.keshin.model.MultiChild
+import net.reiga7953.keshin.model.Node
+import net.reiga7953.keshin.model.Permission
+import net.reiga7953.keshin.model.PhysBoneVersion
+import net.reiga7953.keshin.model.Spring
+import net.reiga7953.keshin.model.SpringCollider
+import net.reiga7953.keshin.model.SpringLimit
+import net.reiga7953.keshin.model.SpringValue
+import net.reiga7953.keshin.model.Springs
+import net.reiga7953.keshin.skin.Skinner
+import kotlin.math.acos
+import kotlin.math.sqrt
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class SpringSimulatorTest {
+
+    private fun value(v: Float) = SpringValue(v, null)
+
+    private fun spring(
+        root: Int,
+        version: PhysBoneVersion = PhysBoneVersion.V1_0,
+        pull: Float = 0f,
+        keep: Float = 0f,
+        gravity: Float = 0f,
+        falloff: Float = 0f,
+        immobile: Float = 0f,
+        immobileType: ImmobileType = ImmobileType.ALL_MOTION,
+        limit: SpringLimit? = null,
+        radius: Float = 0f,
+        colliders: IntArray = IntArray(0),
+        endpoint: Vec3? = null,
+        multiChild: MultiChild = MultiChild.IGNORE,
+    ) = Spring(
+        name = "s$root", version = version, root = root, ignore = IntArray(0), endpoint = endpoint, multiChild = multiChild,
+        integration = Integration.SIMPLIFIED, pull = value(pull), spring = value(keep), momentum = value(keep),
+        stiffness = value(0f), gravity = value(gravity), gravityFalloff = value(falloff), immobile = value(immobile),
+        immobileType = immobileType, limit = limit, radius = value(radius), allowCollision = true, colliders = colliders,
+        stretchMotion = value(0f), maxStretch = value(0f), maxSquish = value(0f), allowGrabbing = Permission.ALL,
+        allowPosing = Permission.ALL, grabMovement = value(0f), snapToHand = false, parameter = null, isAnimated = false,
+        resetWhenDisabled = false,
+    )
+
+    /**
+     * 0 番 Hips (0, 1, 0)、1 番 HairRoot (0, 1.5, 0)、その下に 0.1 m ずつ [step] の向きに 2 本（2 番 Hair1、3 番 Hair2）。
+     * [extra] があれば 3 番の下にもう 1 本（4 番 Hair3）
+     */
+    private fun avatar(step: Vec3, springs: List<Spring>, colliders: List<SpringCollider> = emptyList(), extra: Boolean = false): Avatar {
+        val parents = mutableListOf(-1, 0, 1, 2)
+        val rests = mutableListOf(Transform(Vec3(0f, 1f, 0f)), Transform(Vec3(0f, 0.5f, 0f)), Transform(step), Transform(step))
+        if (extra) { parents += 3; rests += Transform(step) }
+        val nodes = parents.indices.map { i ->
+            Node(listOf("Hips", "HairRoot", "Hair1", "Hair2", "Hair3")[i], parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i], -1)
+        }
+        return Avatar(
+            AvatarMeta("test", "test", "test", true, 1.6f), nodes, IntArray(nodes.size) { it },
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+            Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY, Springs(springs, colliders),
+        )
+    }
+
+    /** アニメーションの代わりに毎フレーム初期姿勢へ戻してから進める */
+    private fun run(a: Avatar, frames: Int, where: (Int) -> Placement = { Placement.ORIGIN }): Skinner {
+        val skinner = Skinner(a)
+        val sim = SpringSimulator(a, skinner)
+        for (f in 0 until frames) {
+            skinner.resetToRest()
+            skinner.update()
+            sim.update(where(f), 0.02f)
+            skinner.update()
+        }
+        return skinner
+    }
+
+    private fun Skinner.at(node: Int) = globals[node].translation()
+
+    private fun close(expected: Vec3, actual: Vec3, eps: Float = 1e-3f) =
+        assertTrue((expected - actual).length() < eps, "$expected != $actual")
+
+    private fun degrees(a: Vec3, b: Vec3) = Math.toDegrees(acos((a.normalized().dot(b.normalized())).coerceIn(-1f, 1f)).toDouble())
+
+    private val forward = Vec3(0f, 0f, 0.1f)
+    private val down = Vec3(0f, -0.1f, 0f)
+
+    @Test
+    fun matrixGivesBackRotationAndScale() {
+        val q = Quat.axisAngle(Vec3(1f, 2f, 3f), 2.5f)
+        val m = Mat4.fromTRS(Vec3(1f, 2f, 3f), q, Vec3(2f, 3f, 0.5f))
+        assertTrue(Quat.approxEquals(q, m.rotation()))
+        close(Vec3(2f, 3f, 0.5f), m.scale(), 1e-5f)
+    }
+
+    @Test
+    fun staysAtRestWithoutForces() {
+        val s = run(avatar(forward, listOf(spring(1, pull = 0.2f, keep = 0.5f))), 120)
+        close(Vec3(0f, 1.5f, 0.2f), s.at(3), 1e-4f)
+    }
+
+    @Test
+    fun gravityBendsAStrandAndKeepsItsLength() {
+        val s = run(avatar(forward, listOf(spring(1, pull = 0.05f, keep = 0.3f, gravity = 0.5f))), 300)
+        assertTrue(s.at(3).y < 1.5f - 0.1f, "${s.at(3)}")
+        assertEquals(0.1f, (s.at(3) - s.at(2)).length(), 1e-4f)
+        assertEquals(0.1f, (s.at(2) - s.at(1)).length(), 1e-4f)
+    }
+
+    @Test
+    fun version11GravityOfOneHangsStraightDown() {
+        val s = run(avatar(forward, listOf(spring(1, version = PhysBoneVersion.V1_1, pull = 0.5f, gravity = 1f))), 300)
+        close(Vec3(0f, 1.4f, 0f), s.at(2), 0.01f)
+        close(Vec3(0f, 1.3f, 0f), s.at(3), 0.01f)
+    }
+
+    @Test
+    fun gravityFalloffKeepsTheModelledShapeUntilTilted() {
+        val s = run(avatar(forward, listOf(spring(1, version = PhysBoneVersion.V1_1, pull = 0.5f, gravity = 1f, falloff = 1f))), 300)
+        close(Vec3(0f, 1.5f, 0.2f), s.at(3), 1e-3f)
+    }
+
+    @Test
+    fun movingAvatarLeavesTheStrandBehindUnlessImmobile() {
+        val moving = { f: Int -> Placement(f * 0.05, 0.0, 0.0, Quat.IDENTITY, 1f) }
+        val lagging = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f))), 30, moving)
+        assertTrue(lagging.at(3).x < -0.01f, "${lagging.at(3)}")
+        val fixed = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f, immobile = 1f))), 30, moving)
+        close(Vec3(0f, 1.3f, 0f), fixed.at(3), 1e-3f)
+        // world は移動だけを打ち消す
+        val world = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f, immobile = 1f, immobileType = ImmobileType.WORLD))), 30, moving)
+        close(Vec3(0f, 1.3f, 0f), world.at(3), 1e-3f)
+    }
+
+    @Test
+    fun teleportPutsThePointsBack() {
+        // 動いて遅れていた点も、瞬間移動したら元の姿勢に戻る
+        val jump = { f: Int -> Placement(if (f < 29) f * 0.05 else 100.0, 0.0, 0.0, Quat.IDENTITY, 1f) }
+        val s = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f))), 30, jump)
+        close(Vec3(0f, 1.3f, 0f), s.at(3), 1e-4f)
+    }
+
+    @Test
+    fun angleLimitStopsTheBend() {
+        val limit = SpringLimit(LimitType.ANGLE, value(30f), value(0f), value(0f), Vec3.ZERO)
+        val s = run(avatar(forward, listOf(spring(1, gravity = 1f, keep = 0.3f, limit = limit))), 300)
+        val first = s.at(2) - s.at(1)
+        assertTrue(degrees(first, Vec3(0f, 0f, 1f)) <= 30.5, "${degrees(first, Vec3(0f, 0f, 1f))}")
+        assertTrue(degrees(first, Vec3(0f, 0f, 1f)) >= 25.0, "${degrees(first, Vec3(0f, 0f, 1f))}")
+    }
+
+    @Test
+    fun hingeKeepsTheStrandInItsPlane() {
+        // 横へ押す重力（アバターを横に倒した置き方）でも、YZ 面（骨の X に垂直な面）から出ない
+        val limit = SpringLimit(LimitType.HINGE, value(90f), value(0f), value(0f), Vec3.ZERO)
+        val sideways = Placement(0.0, 0.0, 0.0, Quat.axisAngle(Vec3(0f, 0f, 1f), (Math.PI / 2).toFloat()), 1f)
+        val s = run(avatar(forward, listOf(spring(1, gravity = 1f, keep = 0.3f, limit = limit))), 200) { sideways }
+        assertEquals(0f, (s.at(2) - s.at(1)).x, 1e-3f)
+    }
+
+    @Test
+    fun collidersPushTheStrandOut() {
+        val ball = SpringCollider("ball", 0, ColliderShape.SPHERE, 0.05f, 0f, Vec3(0f, 0.32f, 0.03f), Quat.IDENTITY, false, true, false)
+        val s = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.5f, colliders = intArrayOf(0))), listOf(ball)), 200)
+        assertTrue((s.at(3) - Vec3(0f, 1.32f, 0.03f)).length() >= 0.05f - 1e-3f, "${s.at(3)}")
+
+        val floor = SpringCollider("floor", 0, ColliderShape.PLANE, 0f, 0f, Vec3(0f, 0.35f, 0f), Quat.IDENTITY, false, false, false)
+        val t = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.5f, colliders = intArrayOf(0))), listOf(floor)), 200)
+        assertTrue(t.at(3).y >= 1.35f - 1e-3f, "${t.at(3)}")
+    }
+
+    @Test
+    fun endpointLetsTheLastBoneTurn() {
+        // 子のない骨（Hair2）だけの揺れものは、仮の骨を足したときだけ向きが変わる
+        val without = run(avatar(forward, listOf(spring(3, gravity = 1f, keep = 0.3f))), 200)
+        assertTrue(Quat.approxEquals(Quat.IDENTITY, without.pose[3].r))
+        val with = run(avatar(forward, listOf(spring(3, gravity = 1f, keep = 0.3f, endpoint = Vec3(0f, 0f, 0.1f)))), 200)
+        close(Vec3(0f, -1f, 0f), with.pose[3].r.rotate(Vec3(0f, 0f, 1f)), 0.05f)
+    }
+
+    @Test
+    fun innerSpringRidesOnTheOuterOne() {
+        // 外側は HairRoot から（Hair2 の手前まで）、内側は Hair2 から。内側は pull 1 で親に対して元の向きを保つ
+        val a = avatar(forward, listOf(spring(1, gravity = 1f, keep = 0.3f), spring(3, pull = 1f)), extra = true)
+        val s = run(a, 200)
+        assertTrue(s.at(3).y < 1.45f, "${s.at(3)}")
+        assertTrue(Quat.approxEquals(Quat.IDENTITY, s.pose[3].r, 1e-3f), "${s.pose[3].r}")
+    }
+
+    @Test
+    fun ignoredRootChildrenStayPut() {
+        // 根元に子が 2 つ（前と左）あるとき、multiChild が ignore なら根元は回らない
+        val parents = listOf(-1, 0, 1, 1)
+        val rests = listOf(Transform(Vec3(0f, 1f, 0f)), Transform(Vec3(0f, 0.5f, 0f)), Transform(forward), Transform(Vec3(0.1f, 0f, 0f)))
+        val nodes = parents.indices.map { i -> Node("n$i", parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i], -1) }
+        fun build(multi: MultiChild) = Avatar(
+            AvatarMeta("t", "t", "t", true, 1.6f), nodes, IntArray(nodes.size) { it },
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+            Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY,
+            Springs(listOf(spring(1, gravity = 1f, keep = 0.3f, endpoint = Vec3(0f, 0f, 0.1f), multiChild = multi)), emptyList()),
+        )
+        val ignore = run(build(MultiChild.IGNORE), 100)
+        assertTrue(Quat.approxEquals(Quat.IDENTITY, ignore.pose[1].r))
+        close(Vec3(0f, 1.5f, 0.1f), ignore.at(2), 1e-4f)
+        val average = run(build(MultiChild.AVERAGE), 100)
+        assertTrue(!Quat.approxEquals(Quat.IDENTITY, average.pose[1].r))
+        assertEquals(0.1f, sqrt((average.at(2) - average.at(1)).dot(average.at(2) - average.at(1))), 1e-4f)
+    }
+}

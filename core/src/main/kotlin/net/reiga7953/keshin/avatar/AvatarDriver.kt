@@ -8,6 +8,8 @@ import net.reiga7953.keshin.anim.ProceduralAnimator
 import net.reiga7953.keshin.gimmick.GimmickRuntime
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.skin.SkinnedAvatar
+import net.reiga7953.keshin.spring.Placement
+import net.reiga7953.keshin.spring.SpringSimulator
 
 /**
  * VRChat が自動で入れるパラメーターのうち、こちらで用意できるもの。
@@ -29,7 +31,8 @@ data class BuiltinInput(
  * 1. 手続きアニメーション（歩き・頭の向き）
  * 2. 体のエモート（手を振るなど）で一部のボーンを上書き
  * 3. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
- * 4. 頂点の変形
+ * 4. 揺れもの（アニメーションのあとの姿勢を元の姿勢として動かす）
+ * 5. 頂点の変形
  */
 class AvatarDriver(val avatar: Avatar) {
     val skinned = SkinnedAvatar(avatar)
@@ -37,6 +40,7 @@ class AvatarDriver(val avatar: Avatar) {
     val animator = ProceduralAnimator(skinned.skinner, rig)
     val emotes = EmotePlayer(rig)
     val gimmicks = GimmickRuntime(avatar)
+    val springs = SpringSimulator(avatar, skinned.skinner)
 
     /** 今の表情（gimmick.expressions の番号）。-1 は通常 */
     var expression = -1
@@ -71,7 +75,8 @@ class AvatarDriver(val avatar: Avatar) {
         BodyEmote.byId(id)?.let { emotes.play(it) }
     }
 
-    fun update(motion: MotionInput, builtins: BuiltinInput, dt: Float) {
+    /** [placement] はアバターの世界での置き場所。揺れものが、アバターが動いた分だけ遅れてついてくるのに使う */
+    fun update(motion: MotionInput, builtins: BuiltinInput, dt: Float, placement: Placement = Placement.ORIGIN) {
         val g = gimmicks
         g.setParam(IS_LOCAL, if (builtins.isLocal) 1f else 0f)
         g.setParam(GROUNDED, if (builtins.grounded) 1f else 0f)
@@ -87,6 +92,11 @@ class AvatarDriver(val avatar: Avatar) {
         emotes.update(dt)
         emotes.apply()
         g.applyBones(skinned.skinner)
+
+        if (!springs.isEmpty) {
+            skinned.skinner.update()
+            springs.update(placement, dt)
+        }
 
         g.morphWeights(skinned.morphWeights)
         for (i in avatar.meshes.indices) skinned.meshVisible[i] = g.meshVisible(i)
