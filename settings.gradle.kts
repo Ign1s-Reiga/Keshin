@@ -14,5 +14,5 @@ plugins {
 
 rootProject.name = "keshin"
 
-// converter/（Kotlin の変換ツール）はビルドに含めない。変換は C# 版で行う
+// converter/ は C# の変換ツール。Gradle ではビルドせず、dotnet で作る
 include("core", "mod")
