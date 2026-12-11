@@ -55,8 +55,8 @@ public static class Program
                 LicenseConfirmed = o.LicenseConfirmed,
                 Height = o.Height,
                 Humanoid = o.HumanoidMap != null ? ImportOptions.ReadHumanoidMap(o.HumanoidMap) : null,
-                Springs = o.Springs != null ? SpringsImport.Read(o.Springs) : null,
-                Constraints = o.Constraints != null ? ConstraintsImport.Read(o.Constraints) : null,
+                Springs = o.Springs != null ? UnityJson.ReadSprings(o.Springs) : null,
+                Constraints = o.Constraints != null ? UnityJson.ReadConstraints(o.Constraints) : null,
             };
             var loadWarnings = new List<string>();
             var model = GltfImporter.Load(o.Input, loadWarnings);

@@ -235,7 +235,7 @@ public class GltfImporterTest
             ["node"] = node, ["weight"] = 1f, ["sources"] = new JsonArray(new JsonObject { ["node"] = source, ["weight"] = 1f }),
             ["rotationAtRest"] = TestGltf.Numbers(0, 0, 0), ["rotationOffset"] = TestGltf.Numbers(0, 0, 0), ["rotationAxis"] = new JsonArray(true, true, true),
         };
-        var constraints = ConstraintsImport.Parse(System.Text.Encoding.UTF8.GetBytes(new JsonObject
+        var constraints = UnityJson.ParseConstraints(System.Text.Encoding.UTF8.GetBytes(new JsonObject
         {
             ["format"] = "keshin-constraints-unity",
             ["version"] = 1,

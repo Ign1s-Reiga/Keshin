@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Keshin.Format.Import;
 
 namespace Keshin.Cli;
 
@@ -20,10 +21,10 @@ public sealed class ImportOptions
     public List<KeyValuePair<string, string>>? Humanoid { get; set; }
 
     /// <summary>Unity の書き出しスクリプトが書いた揺れもの（springs-unity.json）。null なら揺れものを入れない</summary>
-    public SpringsImport.Source? Springs { get; set; }
+    public UnitySprings.Source? Springs { get; set; }
 
     /// <summary>Unity の書き出しスクリプトが書いたコンストレイント（constraints-unity.json）。null ならコンストレイントを入れない</summary>
-    public ConstraintsImport.Source? Constraints { get; set; }
+    public UnityConstraints.Source? Constraints { get; set; }
 
     /// <summary>対応表の JSON（`{"hips": "ノードの名前", ...}`）を読む</summary>
     public static List<KeyValuePair<string, string>> ReadHumanoidMap(string path)

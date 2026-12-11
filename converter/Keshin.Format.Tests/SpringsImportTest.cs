@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Keshin.Cli;
+using Keshin.Format.Import;
 using Keshin.Format.Model;
 
 namespace Keshin.Format.Tests;
@@ -69,8 +70,8 @@ public class SpringsImportTest
         ["globalCollision"] = 0,
     };
 
-    private static SpringsImport.Source Parse(JsonArray springs, JsonArray? colliders = null) =>
-        SpringsImport.Parse(Encoding.UTF8.GetBytes(new JsonObject
+    private static UnitySprings.Source Parse(JsonArray springs, JsonArray? colliders = null) =>
+        UnityJson.ParseSprings(Encoding.UTF8.GetBytes(new JsonObject
         {
             ["format"] = "keshin-springs-unity",
             ["version"] = 1,
@@ -138,7 +139,7 @@ public class SpringsImportTest
         var nodes = new[] { "Hips", "Spine", "Head", "LeftHand" };
         foreach (var n in nodes) avatar.Nodes.Add(new Node(n));
         var warnings = new List<string>();
-        SpringsImport.Apply(source, avatar, path => Array.IndexOf(nodes, path.Split('/').Last()), warnings);
+        UnitySprings.Apply(source, avatar, path => Array.IndexOf(nodes, path.Split('/').Last()), warnings);
 
         var s = Assert.Single(avatar.Springs.Springs);
         Assert.Equal("Hair", s.Name);
@@ -157,7 +158,7 @@ public class SpringsImportTest
     [Fact]
     public void RejectsFilesFromSomewhereElse()
     {
-        var e = Assert.Throws<ConvertException>(() => SpringsImport.Parse(Encoding.UTF8.GetBytes("{\"springs\": []}"), "x.json"));
+        var e = Assert.Throws<ConvertException>(() => UnityJson.ParseSprings(Encoding.UTF8.GetBytes("{\"springs\": []}"), "x.json"));
         Assert.Contains("format が keshin-springs-unity", e.Message);
         var broken = PhysBone("Hair", "Head");
         broken.Remove("pull");

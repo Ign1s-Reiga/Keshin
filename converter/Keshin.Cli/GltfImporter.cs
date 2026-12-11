@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using Keshin.Format.Import;
 using Keshin.Format.Writing;
 using G = SharpGLTF.Schema2;
 using K = Keshin.Format.Model;
@@ -91,11 +92,11 @@ public sealed class GltfImporter
         if (options.Springs != null)
         {
             // 骨が見つからないか、いくつも当てはまるものは入れない（SpringsImport が警告する）
-            SpringsImport.Apply(options.Springs, avatar, path => FindByPath(path) is { Count: 1 } m ? m[0] : -1, Warnings);
+            UnitySprings.Apply(options.Springs, avatar, path => FindByPath(path) is { Count: 1 } m ? m[0] : -1, Warnings);
         }
         if (options.Constraints != null)
         {
-            ConstraintsImport.Apply(options.Constraints, avatar, path => FindByPath(path) is { Count: 1 } m ? m[0] : -1, Warnings);
+            UnityConstraints.Apply(options.Constraints, avatar, path => FindByPath(path) is { Count: 1 } m ? m[0] : -1, Warnings);
         }
         avatar.Meta.Name = options.Name;
         avatar.Meta.Author = options.Author;

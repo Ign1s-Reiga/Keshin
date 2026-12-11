@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Keshin.Cli;
+using Keshin.Format.Import;
 using Keshin.Format.Model;
 
 namespace Keshin.Format.Tests;
@@ -44,8 +45,8 @@ public class ConstraintsImportTest
         return o;
     }
 
-    private static ConstraintsImport.Source Parse(params JsonObject[] constraints) =>
-        ConstraintsImport.Parse(Encoding.UTF8.GetBytes(new JsonObject
+    private static UnityConstraints.Source Parse(params JsonObject[] constraints) =>
+        UnityJson.ParseConstraints(Encoding.UTF8.GetBytes(new JsonObject
         {
             ["format"] = "keshin-constraints-unity",
             ["version"] = 1,
@@ -141,7 +142,7 @@ public class ConstraintsImportTest
         var nodes = new[] { "Hips", "Spine", "Head", "Hat" };
         foreach (var n in nodes) avatar.Nodes.Add(new Node(n));
         var warnings = new List<string>();
-        ConstraintsImport.Apply(source, avatar, path => Array.IndexOf(nodes, path.Split('/').Last()), warnings);
+        UnityConstraints.Apply(source, avatar, path => Array.IndexOf(nodes, path.Split('/').Last()), warnings);
 
         Assert.Equal(new[] { "Follow", "Look" }, avatar.Constraints.Constraints.Select(c => c.Name));
         var follow = avatar.Constraints.Constraints[0];
@@ -172,7 +173,7 @@ public class ConstraintsImportTest
         avatar.Nodes.Add(new Node("Head"));
         avatar.Nodes.Add(new Node("Hat"));
         var warnings = new List<string>();
-        ConstraintsImport.Apply(Parse(aim), avatar, path => path == "Head" ? 0 : path == "Hat" ? 1 : -1, warnings);
+        UnityConstraints.Apply(Parse(aim), avatar, path => path == "Head" ? 0 : path == "Hat" ? 1 : -1, warnings);
         var c = Assert.Single(avatar.Constraints.Constraints);
         Assert.Equal(WorldUp.Scene, c.WorldUp);
         Assert.Equal(-1, c.UpNode);
@@ -182,7 +183,7 @@ public class ConstraintsImportTest
     [Fact]
     public void RejectsFilesFromSomewhereElse()
     {
-        var e = Assert.Throws<ConvertException>(() => ConstraintsImport.Parse(Encoding.UTF8.GetBytes("{\"constraints\": []}"), "x.json"));
+        var e = Assert.Throws<ConvertException>(() => UnityJson.ParseConstraints(Encoding.UTF8.GetBytes("{\"constraints\": []}"), "x.json"));
         Assert.Contains("format が keshin-constraints-unity", e.Message);
         var broken = Rotation("Turn", "Hat", "Head");
         broken.Remove("rotationOffset");
