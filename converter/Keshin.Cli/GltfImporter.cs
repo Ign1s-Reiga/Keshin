@@ -668,46 +668,8 @@ public sealed class GltfImporter
     /// <summary>初期姿勢でのメッシュの高さ（頂点の Y の最大 − 最小）</summary>
     private float MeshHeight()
     {
-        float min = float.MaxValue, max = float.MinValue;
-        for (var i = 0; i < avatar.Nodes.Count; i++)
-        {
-            var node = avatar.Nodes[i];
-            if (node.Mesh < 0) continue;
-            Matrix4x4[]? bones = null;
-            if (node.Skin >= 0)
-            {
-                var skin = avatar.Skins[node.Skin];
-                bones = new Matrix4x4[skin.Joints.Count];
-                for (var j = 0; j < bones.Length; j++) bones[j] = skin.InverseBindMatrices[j] * World(skin.Joints[j]);
-            }
-            foreach (var p in avatar.Meshes[node.Mesh].Primitives)
-            {
-                for (var v = 0; v < p.Positions.Length; v++)
-                {
-                    Vector3 w;
-                    if (bones != null && p.Joints != null && p.Weights != null)
-                    {
-                        w = Vector3.Zero;
-                        var total = 0f;
-                        for (var k = 0; k < 4; k++)
-                        {
-                            var weight = p.Weights[v * 4 + k];
-                            if (weight <= 0f) continue;
-                            w += Vector3.Transform(p.Positions[v], bones[p.Joints[v * 4 + k]]) * weight;
-                            total += weight;
-                        }
-                        w = total > 0f ? w / total : Vector3.Transform(p.Positions[v], World(i));
-                    }
-                    else
-                    {
-                        w = Vector3.Transform(p.Positions[v], World(i));
-                    }
-                    min = Math.Min(min, w.Y);
-                    max = Math.Max(max, w.Y);
-                }
-            }
-        }
-        if (!(max > min)) throw new ConvertException("初期姿勢でのメッシュの高さが 0 なので、基準身長を決められません。--height で渡してください");
-        return max - min;
+        var height = K.AvatarGeometry.RestHeight(avatar);
+        if (!(height > 0f)) throw new ConvertException("初期姿勢でのメッシュの高さが 0 なので、基準身長を決められません。--height で渡してください");
+        return height;
     }
 }
