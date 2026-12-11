@@ -4,6 +4,8 @@ import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.blaze3d.vertex.VertexConsumer
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.avatar.BuiltinInput
+import net.reiga7953.keshin.math.Quat
+import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.LoadedAvatar
@@ -11,6 +13,7 @@ import net.reiga7953.keshin.model.AlphaMode
 import net.reiga7953.keshin.model.Material
 import net.reiga7953.keshin.scale.HeightScale
 import net.reiga7953.keshin.skin.VertexSink
+import net.reiga7953.keshin.spring.Placement
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.SubmitNodeCollector
 import net.minecraft.client.renderer.entity.LivingEntityRenderer
@@ -119,7 +122,15 @@ object AvatarRenderHook {
         // 長く描かれなかった（画面の外にいた）あとは、0.25 秒より先へは飛ばさない
         val dt = if (avatar.lastFrameNanos == 0L) 0f else ((now - avatar.lastFrameNanos) / 1e9f).coerceAtMost(0.25f)
         avatar.lastFrameNanos = now
-        avatar.driver.update(motionInput(player, partialTick), builtins(player), dt)
+        avatar.driver.update(motionInput(player, partialTick), builtins(player), dt, placement(avatar, player, partialTick))
+    }
+
+    /** 描くときと同じ置き方（[applyModelTransform]）。揺れものが、プレイヤーの移動と回転に遅れてついてくるのに使う */
+    private fun placement(avatar: LoadedAvatar, player: Player, partialTick: Float): Placement {
+        val p = player.getPosition(partialTick)
+        val bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot)
+        val scale = player.scale * HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
+        return Placement(p.x, p.y, p.z, Quat.axisAngle(Vec3.UP, Math.toRadians(-bodyYaw.toDouble()).toFloat()), scale)
     }
 
     /** VRChat が自動で入れるパラメーター（座っている・接地・速度など） */
