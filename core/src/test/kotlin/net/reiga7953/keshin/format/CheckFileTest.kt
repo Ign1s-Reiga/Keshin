@@ -2,7 +2,13 @@ package net.reiga7953.keshin.format
 
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.anim.HumanoidRig
+import net.reiga7953.keshin.anim.MotionInput
+import net.reiga7953.keshin.anim.MotionLibrary
+import net.reiga7953.keshin.anim.MotionPlayer
+import net.reiga7953.keshin.anim.MotionSlot
 import net.reiga7953.keshin.constraint.ConstraintSolver
+import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.skin.Skinner
 import net.reiga7953.keshin.spring.Placement
 import net.reiga7953.keshin.spring.SpringSimulator
@@ -19,6 +25,8 @@ import kotlin.test.assertTrue
  * 1 フレームの時間と骨の長さの狂い、コンストレイントで動くノードがいちばん大きく動いた距離を出す。
  * コンストレイントがあれば、初期姿勢のまま解いたときに、動かすノードが初期姿勢からどれだけずれるかを出す
  * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
+ * アバター自身のモーションがあれば、状態ごとに Mod と同じ流し方で 2 秒動かし、足首の高さ（いちばん低いところ）と腰の高さの幅を出す
+ * （足首は初期姿勢での高さとの差。体の位置の単位が合っていれば、地面に着く状態で 0 に近い）。
  * 結果はテストの結果（build/test-results）の標準出力に残る。
  */
 class CheckFileTest {
@@ -41,6 +49,7 @@ class CheckFileTest {
         println("ポリゴン ${a.triangleCount}、頂点 ${a.vertexCount}、シェイプキー ${a.morphCount}、マテリアル ${a.materials.size}、画像 ${a.images.size}")
         println("ギミックのパラメーター ${a.gimmick.parameters.size}、揺れもの ${a.springs.springs.size}、コライダー ${a.springs.colliders.size}")
         if (a.constraints.list.isNotEmpty()) checkConstraintsAtRest(a)
+        if (a.motions.motions.isNotEmpty()) checkMotions(a)
 
         val frames = int("simulate", 0)
         if (frames <= 0) return
@@ -108,6 +117,46 @@ class CheckFileTest {
             if (d < 1e-4f && deg < 0.1) break
             val types = a.constraints.list.filter { it.node == n }.joinToString("・") { it.type.name.lowercase() }
             println("  ${a.nodes[n].name}（$types）: 位置 ${"%.5f".format(d)} m、回転 ${"%.3f".format(deg)}°")
+        }
+    }
+
+    private fun checkMotions(a: net.reiga7953.keshin.model.Avatar) {
+        println("モーション ${a.motions.motions.size}（${a.motions.fps} fps）: " + a.motions.motions.joinToString("、") { "${it.name} ${it.frames}${if (it.loop) " ループ" else ""}" })
+        val inputs = mapOf(
+            MotionSlot.IDLE to MotionInput(),
+            MotionSlot.WALK to MotionInput(limbSwingAmount = 0.86f),
+            MotionSlot.RUN to MotionInput(limbSwingAmount = 1f, sprinting = true),
+            MotionSlot.CROUCH_IDLE to MotionInput(crouching = true),
+            MotionSlot.CROUCH_WALK to MotionInput(crouching = true, limbSwingAmount = 0.26f),
+            MotionSlot.JUMP to MotionInput(onGround = false, verticalSpeed = 5f),
+            MotionSlot.FALL to MotionInput(onGround = false, verticalSpeed = -8f),
+            MotionSlot.SIT to MotionInput(sitting = true),
+            MotionSlot.FLY to MotionInput(onGround = false, flying = true),
+        )
+        for ((slot, input) in inputs) {
+            if (a.motions[slot.key] == null) continue
+            val skinner = Skinner(a)
+            val rig = HumanoidRig(a, skinner)
+            skinner.update()
+            val restFoot = listOf(HumanBone.LEFT_FOOT, HumanBone.RIGHT_FOOT).map { skinner.globals[a.humanoid[it]].translation().y }
+            val player = MotionPlayer(skinner, rig, MotionLibrary.builtIn.withAvatar(a.motions, rig))
+            var swing = 0f
+            var foot = Float.MAX_VALUE
+            var hipsMin = Float.MAX_VALUE
+            var hipsMax = -Float.MAX_VALUE
+            for (f in 0 until 120) {
+                swing += input.limbSwingAmount * 20f / 60f
+                player.update(input.copy(limbSwing = swing), 1f / 60f)
+                skinner.update()
+                if (f < 30) continue
+                val l = skinner.globals[a.humanoid[HumanBone.LEFT_FOOT]].translation().y - restFoot[0]
+                val r = skinner.globals[a.humanoid[HumanBone.RIGHT_FOOT]].translation().y - restFoot[1]
+                foot = minOf(foot, l, r)
+                val h = skinner.globals[a.humanoid[HumanBone.HIPS]].translation().y
+                hipsMin = minOf(hipsMin, h)
+                hipsMax = maxOf(hipsMax, h)
+            }
+            println("  ${slot.key}（重み ${"%.2f".format(player.weight(slot))}）: 足首のいちばん低いところ ${"%+.3f".format(foot)} m、腰の高さ ${"%.3f".format(hipsMin)}〜${"%.3f".format(hipsMax)} m")
         }
     }
 }
