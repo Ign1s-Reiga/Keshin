@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Keshin.Cli/Keshin.Cli.csproj" />
+  <Project Path="Keshin.Format.Tests/Keshin.Format.Tests.csproj" />
+  <Project Path="Keshin.Format/Keshin.Format.csproj" />
+</Solution>
