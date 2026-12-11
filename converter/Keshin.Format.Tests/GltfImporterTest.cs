@@ -197,7 +197,7 @@ public class GltfImporterTest
         Assert.Equal(0, a.Humanoid[HumanBone.Hips]);
         Assert.Equal(14, a.Humanoid[HumanBone.RightFoot]);
         Assert.False(a.Humanoid.ContainsKey(HumanBone.Chest));
-        Assert.Contains(warnings, w => w.Contains("対応表の骨の名前 leftThumbProximal は知らないので使いません"));
+        Assert.Contains(warnings, w => w.Contains("対応表の骨のうち、Keshin で使わない 1 個は使いません（leftThumbProximal）"));
 
         string Fails(List<KeyValuePair<string, string>>? humanoid, Action<TestGltf>? edit = null)
         {
@@ -207,8 +207,46 @@ public class GltfImporterTest
         }
         Assert.Contains("--humanoid で対応表", Fails(null));
         Assert.Contains("対応表の hips のノード「Pelvis」が見つかりません", Fails(new() { new("hips", "Pelvis") }));
-        Assert.Contains("対応表の hips のノード「Hips」と同じ名前のノードが 2 個あります",
+        Assert.Contains("対応表の hips のノード「Hips」に当てはまるノードが 2 個あります（「Hips」、「Hips/Hips」）",
             Fails(new() { new("hips", "Hips") }, g => g.Json["nodes"]![15]!["name"] = "Hips"));
+        // 親からの道筋なら区別できる
+        var g2 = TestGltf.HumanoidAvatar();
+        g2.Json["nodes"]![15]!["name"] = "Hips";
+        var (byPath, _) = Import(g2, new ImportOptions { Humanoid = new() { new("hips", "Hips/Hips"), new("spine", "Hips/Spine") } });
+        Assert.Equal(15, byPath.Humanoid[HumanBone.Hips]);
+        Assert.Equal(1, byPath.Humanoid[HumanBone.Spine]);
+    }
+
+    [Fact]
+    public void BakesTextureTransformsIntoUvs()
+    {
+        var g = new TestGltf();
+        g.Json["extensionsUsed"] = new JsonArray("KHR_texture_transform");
+        g.Json["materials"] = new JsonArray(new JsonObject
+        {
+            ["name"] = "Tiled",
+            ["pbrMetallicRoughness"] = new JsonObject
+            {
+                ["baseColorTexture"] = new JsonObject
+                {
+                    ["index"] = 0,
+                    ["extensions"] = new JsonObject { ["KHR_texture_transform"] = new JsonObject { ["offset"] = TestGltf.Numbers(0.5f, 0), ["scale"] = TestGltf.Numbers(2, 2) } },
+                },
+            },
+        });
+        g.Json["textures"] = new JsonArray(new JsonObject { ["source"] = g.Image(TestImages.Png(2, 2), "image/png") });
+        var mesh = Mesh(new JsonObject
+        {
+            ["POSITION"] = g.Floats("VEC3", 0, 0, 0, 1, 0, 0, 0, 1, 0),
+            ["TEXCOORD_0"] = g.Floats("VEC2", 0, 0, 1, 1, 0.25f, 0.5f),
+        }, g.Indices(0, 1, 2));
+        mesh["primitives"]![0]!["material"] = 0;
+        g.Json["meshes"] = new JsonArray(mesh);
+        g.Json["nodes"] = new JsonArray(new JsonObject { ["name"] = "N", ["mesh"] = 0 });
+        g.Scene(0);
+        var (a, warnings) = Import(g);
+        Assert.Equal(new[] { new Vector2(0.5f, 0), new Vector2(2.5f, 2), new Vector2(1, 1) }, a.Meshes[0].Primitives[0].Uv0);
+        Assert.Contains(warnings, w => w.Contains("テクスチャの変換（KHR_texture_transform）を UV に焼き込みました（マテリアル 1 個）"));
     }
 
     [Fact]

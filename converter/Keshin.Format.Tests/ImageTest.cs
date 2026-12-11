@@ -54,7 +54,7 @@ public class ImageTest
         Assert.Equal(ImageFormat.Png, image.Format);
         Assert.Equal((2, 2), ImageInfo.PngSize(image.Bytes));
         Assert.Equal((2, 2), (image.Width, image.Height));
-        Assert.Contains("テクスチャの画像 0 番を 4×4 から 2×2 に縮めました", warnings);
+        Assert.Equal("テクスチャ 1 枚を縮めました（0 番 4×4→2×2。展開すると 0.0 MB から 0.0 MB）", warnings.Single());
         // 書き出したものは展開でき、縮めた画素と同じになる
         var decoded = new SkiaImageCodec().Decode(image.Bytes)!;
         var expected = ImageResize.Downscale(new SkiaImageCodec().Decode(TestImages.Png(4, 4))!, 2, 2);

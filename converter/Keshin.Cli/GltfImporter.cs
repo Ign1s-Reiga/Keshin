@@ -29,6 +29,10 @@ public sealed class GltfImporter
     private readonly Dictionary<int, int> imageMap = new Dictionary<int, int>();
     private readonly HashSet<int> usedMeshes = new HashSet<int>();
     private readonly HashSet<string> warnedOnce = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>テクスチャの変換（KHR_texture_transform）を UV に焼き込むマテリアル（glTF の番号）</summary>
+    private readonly Dictionary<int, G.TextureTransform> uvTransforms = new Dictionary<int, G.TextureTransform>();
+
     private List<G.Node> nodes = new List<G.Node>();
     private int[] parents = Array.Empty<int>();
     private Matrix4x4[]? worlds;
@@ -202,7 +206,11 @@ public sealed class GltfImporter
                 if (baseColor.Texture != null)
                 {
                     if (baseColor.TextureCoordinate != 0) Warn($"マテリアル「{name}」のテクスチャは 2 つ目の UV を使っていますが、1 つ目の UV として扱います");
-                    if (baseColor.TextureTransform != null) Warn($"マテリアル「{name}」のテクスチャの変換（KHR_texture_transform）は使いません");
+                    var transform = baseColor.TextureTransform;
+                    if (transform != null && (transform.Offset != Vector2.Zero || transform.Scale != Vector2.One || transform.Rotation != 0f))
+                    {
+                        uvTransforms[m.LogicalIndex] = transform;
+                    }
                     var image = ImageOf(baseColor.Texture, name);
                     if (image >= 0)
                     {
@@ -270,13 +278,14 @@ public sealed class GltfImporter
 
     private void Meshes()
     {
+        var skinWithoutMesh = new List<string>();
         for (var i = 0; i < nodes.Count; i++)
         {
             var gNode = nodes[i];
             var gMesh = gNode.Mesh;
             if (gMesh == null)
             {
-                if (gNode.Skin != null) Warn($"ノード「{avatar.Nodes[i].Name}」はメッシュがないので、スキンを使いません");
+                if (gNode.Skin != null) skinWithoutMesh.Add(avatar.Nodes[i].Name);
                 continue;
             }
             var label = Label(gMesh.Name, "メッシュ", gMesh.LogicalIndex);
@@ -288,6 +297,12 @@ public sealed class GltfImporter
             avatar.Nodes[i].Mesh = avatar.Meshes.Count - 1;
             avatar.Nodes[i].Skin = skin;
         }
+        if (skinWithoutMesh.Count > 0)
+        {
+            var shown = string.Join("、", skinWithoutMesh.Take(5).Select(n => $"「{n}」"));
+            Warn($"スキンがあるのにメッシュのないノード {skinWithoutMesh.Count} 個は、スキンを使いません（{shown}{(skinWithoutMesh.Count > 5 ? " など" : "")}）");
+        }
+        if (uvTransforms.Count > 0) Warn($"テクスチャの変換（KHR_texture_transform）を UV に焼き込みました（マテリアル {uvTransforms.Count} 個）");
     }
 
     private int SkinOf(G.Skin gSkin)
@@ -405,6 +420,7 @@ public sealed class GltfImporter
         };
         prim.Normals = Vectors3(p, "NORMAL", n, label) ?? ComputeNormals(positions, prim.Indices);
         prim.Uv0 = Vectors2(p, "TEXCOORD_0", n, label) ?? new Vector2[n];
+        if (p.Material != null && uvTransforms.TryGetValue(p.Material.LogicalIndex, out var uvTransform)) prim.Uv0 = BakeUv(prim.Uv0, uvTransform);
         prim.Uv1 = Vectors2(p, "TEXCOORD_1", n, label);
         var colors = p.GetVertexAccessor("COLOR_0");
         if (colors != null)
@@ -442,6 +458,24 @@ public sealed class GltfImporter
         var v = a.AsVector3Array().ToArray();
         if (v.Length != n) throw new ConvertException($"メッシュ{label}の {key} の数が頂点数と違います");
         return v;
+    }
+
+    /// <summary>
+    /// KHR_texture_transform を UV に焼き込む。拡張の決まりどおり、平行移動・回転・拡縮の順に掛けた行列を (u, v, 1) に掛ける
+    /// （u' = ox + cos·sx·u + sin·sy·v、v' = oy − sin·sx·u + cos·sy·v）
+    /// </summary>
+    public static Vector2[] BakeUv(Vector2[] uv, G.TextureTransform t)
+    {
+        var cos = MathF.Cos(t.Rotation);
+        var sin = MathF.Sin(t.Rotation);
+        var result = new Vector2[uv.Length];
+        for (var i = 0; i < uv.Length; i++)
+        {
+            var u = uv[i].X * t.Scale.X;
+            var v = uv[i].Y * t.Scale.Y;
+            result[i] = new Vector2(t.Offset.X + cos * u + sin * v, t.Offset.Y - sin * u + cos * v);
+        }
+        return result;
     }
 
     private static Vector2[]? Vectors2(G.MeshPrimitive p, string key, int n, string label)
@@ -536,18 +570,37 @@ public sealed class GltfImporter
     private void Humanoid()
     {
         if (options.Humanoid == null) throw new ConvertException("Humanoid の骨の対応がありません。--humanoid で対応表（骨の名前からノードの名前へ）を渡してください");
+        // ノードの道筋（シーンの根からのノードの名前を / でつないだもの）
+        var paths = new string[avatar.Nodes.Count];
+        string PathOf(int i) => paths[i] ??= parents[i] < 0 ? avatar.Nodes[i].Name : PathOf(parents[i]) + "/" + avatar.Nodes[i].Name;
+        for (var i = 0; i < paths.Length; i++) PathOf(i);
+        var unknown = new List<string>();
         foreach (var kv in options.Humanoid)
         {
             if (!K.HumanBones.TryParse(kv.Key, out var bone))
             {
-                Warn($"対応表の骨の名前 {kv.Key} は知らないので使いません");
+                unknown.Add(kv.Key);
                 continue;
             }
+            // 「/」を含めば道筋の末尾で、含まなければ名前で探す
+            var byPath = kv.Value.Contains('/');
             var matches = new List<int>();
-            for (var i = 0; i < avatar.Nodes.Count; i++) if (avatar.Nodes[i].Name == kv.Value) matches.Add(i);
+            for (var i = 0; i < avatar.Nodes.Count; i++)
+            {
+                var hit = byPath ? paths[i] == kv.Value || paths[i].EndsWith("/" + kv.Value, StringComparison.Ordinal) : avatar.Nodes[i].Name == kv.Value;
+                if (hit) matches.Add(i);
+            }
             if (matches.Count == 0) throw new ConvertException($"対応表の {kv.Key} のノード「{kv.Value}」が見つかりません");
-            if (matches.Count > 1) throw new ConvertException($"対応表の {kv.Key} のノード「{kv.Value}」と同じ名前のノードが {matches.Count} 個あります");
+            if (matches.Count > 1)
+            {
+                var where = string.Join("、", matches.Take(3).Select(i => $"「{paths[i]}」"));
+                throw new ConvertException($"対応表の {kv.Key} のノード「{kv.Value}」に当てはまるノードが {matches.Count} 個あります（{where}）。親の名前から「親/ノード」のように書くと区別できます");
+            }
             avatar.Humanoid[bone] = matches[0];
+        }
+        if (unknown.Count > 0)
+        {
+            Warn($"対応表の骨のうち、Keshin で使わない {unknown.Count} 個は使いません（{string.Join("、", unknown.Take(5))}{(unknown.Count > 5 ? " など" : "")}）");
         }
     }
 

@@ -15,6 +15,7 @@ public static class ImageProcessing
     {
         var sizes = avatar.Images.Select(i => (i.Width, i.Height)).ToList();
         var fitted = ImageBudget.Fit(sizes, limits.MaxTextureSize, limits.MaxTextureMemoryBytes);
+        var resized = new List<string>();
         for (var i = 0; i < avatar.Images.Count; i++)
         {
             var source = avatar.Images[i];
@@ -29,9 +30,16 @@ public static class ImageProcessing
             if (resize)
             {
                 rgba = ImageResize.Downscale(rgba, fitted[i].Width, fitted[i].Height);
-                warnings.Add($"テクスチャの画像 {i} 番を {source.Width}×{source.Height} から {rgba.Width}×{rgba.Height} に縮めました");
+                resized.Add($"{i} 番 {source.Width}×{source.Height}→{rgba.Width}×{rgba.Height}");
             }
             avatar.Images[i] = ImageEncoder.Encode(codec, rgba, format);
+        }
+        if (resized.Count > 0)
+        {
+            double Megabytes(IEnumerable<(int Width, int Height)> s) => s.Sum(x => (long)x.Width * x.Height * 4) / (1024.0 * 1024.0);
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            warnings.Add($"テクスチャ {resized.Count} 枚を縮めました（{string.Join("、", resized.Take(3))}{(resized.Count > 3 ? " など" : "")}。" +
+                $"展開すると {Megabytes(sizes).ToString("0.0", c)} MB から {Megabytes(fitted).ToString("0.0", c)} MB）");
         }
     }
 }
