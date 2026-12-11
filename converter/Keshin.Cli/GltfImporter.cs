@@ -92,6 +92,10 @@ public sealed class GltfImporter
             // 骨が見つからないか、いくつも当てはまるものは入れない（SpringsImport が警告する）
             SpringsImport.Apply(options.Springs, avatar, path => FindByPath(path) is { Count: 1 } m ? m[0] : -1, Warnings);
         }
+        if (options.Constraints != null)
+        {
+            ConstraintsImport.Apply(options.Constraints, avatar, path => FindByPath(path) is { Count: 1 } m ? m[0] : -1, Warnings);
+        }
         avatar.Meta.Name = options.Name;
         avatar.Meta.Author = options.Author;
         avatar.Meta.Source = "gltf";

@@ -9,10 +9,12 @@ public static class Program
 {
     public const string Usage =
         "使い方: keshin <入力.glb|.gltf> [-o <出力.keshin>] --humanoid <対応表.json>\n" +
-        "          [--springs <springs-unity.json>] [--name <表示名>] [--author <作者>] [--license-confirmed] [--height <m>] [--jpeg] [--over-limits]\n" +
+        "          [--springs <springs-unity.json>] [--constraints <constraints-unity.json>]\n" +
+        "          [--name <表示名>] [--author <作者>] [--license-confirmed] [--height <m>] [--jpeg] [--over-limits]\n" +
         "  -o, --output         出力先。省くと入力の拡張子を .keshin にしたもの\n" +
         "  --humanoid           Humanoid の骨の名前（hips など）からノードの名前への対応表（JSON）\n" +
         "  --springs            Unity の書き出しスクリプト（tools/unity-export）が書いた PhysBone とコライダー\n" +
+        "  --constraints        Unity の書き出しスクリプトが書いたコンストレイント（Position・Rotation・Parent など）\n" +
         "  --name               表示名。省くと入力のファイル名\n" +
         "  --author             作者\n" +
         "  --license-confirmed  元アバターの利用規約を確認したと申告する\n" +
@@ -54,6 +56,7 @@ public static class Program
                 Height = o.Height,
                 Humanoid = o.HumanoidMap != null ? ImportOptions.ReadHumanoidMap(o.HumanoidMap) : null,
                 Springs = o.Springs != null ? SpringsImport.Read(o.Springs) : null,
+                Constraints = o.Constraints != null ? ConstraintsImport.Read(o.Constraints) : null,
             };
             var loadWarnings = new List<string>();
             var model = GltfImporter.Load(o.Input, loadWarnings);
@@ -92,6 +95,7 @@ public static class Program
         w.WriteLine($"  ノード {a.Nodes.Count}、メッシュ {a.Meshes.Count}（プリミティブ {primitives}）、ポリゴン {triangles.ToString("N0", c)}、頂点 {vertices.ToString("N0", c)}、シェイプキー {morphs}");
         w.WriteLine($"  マテリアル {a.Materials.Count}、テクスチャ {a.Images.Count} 枚（展開すると {memory.ToString("0.0", c)} MB）、基準身長 {a.Meta.BaseHeight.ToString("0.###", c)} m");
         if (!a.Springs.IsEmpty) w.WriteLine($"  揺れもの {a.Springs.Springs.Count}、コライダー {a.Springs.Colliders.Count}");
+        if (!a.Constraints.IsEmpty) w.WriteLine($"  コンストレイント {a.Constraints.Constraints.Count}");
     }
 
     private static void Warnings(TextWriter w, IReadOnlyList<string> warnings)
@@ -108,6 +112,7 @@ public static class Program
         public string Output { get; private set; } = "";
         public string? HumanoidMap { get; private set; }
         public string? Springs { get; private set; }
+        public string? Constraints { get; private set; }
         public string? Name { get; private set; }
         public string? Author { get; private set; }
         public bool LicenseConfirmed { get; private set; }
@@ -144,6 +149,9 @@ public static class Program
                         break;
                     case "--springs":
                         o.Springs = Value();
+                        break;
+                    case "--constraints":
+                        o.Constraints = Value();
                         break;
                     case "--name":
                         o.Name = Value();
