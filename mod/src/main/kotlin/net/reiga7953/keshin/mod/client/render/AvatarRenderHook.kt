@@ -167,8 +167,9 @@ object AvatarRenderHook {
             sitting = player.isPassenger,
             sprinting = player.isSprinting,
             onGround = player.onGround(),
+            supported = player.isInWater || player.onClimbable() || player.isFallFlying,
             // 飛行はそのクライアントのプレイヤーにしか分からない。ほかのプレイヤーは MotionPlayer が宙で止まっているかで見分ける
-            supported = player.isInWater || player.onClimbable() || player.isFallFlying || player.abilities.flying,
+            flying = player.abilities.flying,
             verticalSpeed = ((player.y - player.yo) * 20.0).toFloat(),
             forwardSpeed = forward.toFloat(),
             attackProgress = player.getAttackAnim(partialTick),

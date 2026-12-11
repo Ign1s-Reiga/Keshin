@@ -195,7 +195,7 @@ class MotionPlayerTest {
         val m = BodyMotion("bow", false, 0f, 1f, false, floatArrayOf(0f), bones, null)
         val avatar = TestAvatars.humanoid()
         assertEquals(-1, avatar.humanoid[HumanBone.UPPER_CHEST])
-        val r = Rigged(avatar, MotionLibrary(MotionSlot.entries.map { m }))
+        val r = Rigged(avatar, MotionLibrary(MotionSlot.entries.map { s -> if (s.cyclesPerSecond > 0f) MotionLibrary.builtIn[s] else BodyMotionTrack(m) }))
         r.step()
         val neck = r.pos(HumanBone.NECK)
         assertEquals(1.35f, neck.y, 1e-4f)
@@ -212,5 +212,47 @@ class MotionPlayerTest {
         r.step(MotionInput(attackProgress = 0.5f))
         assertTrue(r.pos(HumanBone.RIGHT_HAND).z > still + 0.3f, "right hand ${r.pos(HumanBone.RIGHT_HAND).z} / $still")
         assertTrue(abs(r.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM).z) < 0.2f, "the other arm stays down")
+    }
+
+    /** 同梱のモーションに、太ももを前へ出す fly を足したもの */
+    private fun withFly(): MotionLibrary {
+        val bones = arrayOfNulls<FloatArray>(HumanBone.entries.size)
+        bones[HumanBone.LEFT_UPPER_LEG.ordinal] = floatArrayOf(-40f, 0f, 0f)
+        val fly = BodyMotion("fly", false, 0f, 1f, true, floatArrayOf(0f), bones, null)
+        return MotionLibrary(MotionSlot.entries.map { if (it == MotionSlot.FLY) BodyMotionTrack(fly) else MotionLibrary.builtIn[it] })
+    }
+
+    @Test
+    fun flyingUsesTheFlyMotionOnlyWhenTheAvatarHasOne() {
+        val r = Rigged(TestAvatars.humanoid(), withFly())
+        repeat(30) { r.step(MotionInput(onGround = false, flying = true)) }
+        assertTrue(r.player.floating)
+        assertFalse(r.player.airborne)
+        assertEquals(1f, r.player.weight(MotionSlot.FLY), 1e-3f)
+        assertTrue(r.dir(HumanBone.LEFT_UPPER_LEG, HumanBone.LEFT_LOWER_LEG).z > 0.5f, "the thigh comes forward")
+
+        val plain = Rigged(TestAvatars.humanoid())
+        repeat(30) { plain.step(MotionInput(onGround = false, flying = true)) }
+        assertEquals(1f, plain.player.weight(MotionSlot.IDLE), 1e-3f)
+        assertEquals(0f, plain.player.weight(MotionSlot.FLY))
+    }
+
+    /** ほかのプレイヤーの飛行は分からないので、足が地面を離れたまま跳ぶ・落ちるでなければ飛んでいるとみなす */
+    @Test
+    fun hoveringInTheAirCountsAsFlying() {
+        val r = Rigged(TestAvatars.humanoid(), withFly())
+        repeat(12) { r.step(MotionInput(onGround = false)) }
+        assertFalse(r.player.floating, "0.2 秒ではまだ")
+        repeat(6) { r.step(MotionInput(onGround = false)) }
+        assertTrue(r.player.floating)
+        repeat(30) { r.step(MotionInput(onGround = false)) }
+        assertEquals(1f, r.player.weight(MotionSlot.FLY), 1e-3f)
+        // 跳んでいる間は jump
+        r.step(MotionInput(onGround = false, verticalSpeed = 5f))
+        assertTrue(r.player.airborne)
+        assertFalse(r.player.floating)
+        r.step(MotionInput(onGround = true))
+        assertFalse(r.player.floating)
+        assertFalse(r.player.airborne)
     }
 }

@@ -9,6 +9,8 @@ import kotlin.test.assertTrue
 class MotionLibraryTest {
     private val lib = MotionLibrary.load()
 
+    private fun motion(slot: MotionSlot) = (lib[slot] as BodyMotionTrack).motion
+
     /** どのモーションも、体を動かす主な骨と腰のずれを書いている（書かないと T ポーズのまま混ざる） */
     private val main = listOf(
         HumanBone.HIPS, HumanBone.SPINE, HumanBone.CHEST, HumanBone.NECK, HumanBone.HEAD,
@@ -20,21 +22,25 @@ class MotionLibraryTest {
     @Test
     fun everyBundledMotionReadsAndCoversTheMainBones() {
         for (slot in MotionSlot.entries) {
-            val m = lib[slot]
+            if (slot.file == null) {
+                assertEquals(null, lib[slot], "$slot は同梱しない")
+                continue
+            }
+            val m = motion(slot)
             assertEquals(slot.file, m.name)
             for (b in main) assertTrue(m.bones[b.ordinal] != null, "$slot: $b")
             assertTrue(m.hips != null, "$slot: hips")
         }
-        for (slot in listOf(MotionSlot.WALK, MotionSlot.RUN, MotionSlot.CROUCH_WALK)) assertTrue(lib[slot].cycle, "$slot")
-        for (slot in listOf(MotionSlot.IDLE, MotionSlot.CROUCH_IDLE, MotionSlot.SIT)) assertTrue(!lib[slot].cycle && lib[slot].loop, "$slot")
-        assertFalse(lib[MotionSlot.JUMP].loop)
+        for (slot in listOf(MotionSlot.WALK, MotionSlot.RUN, MotionSlot.CROUCH_WALK)) assertTrue(motion(slot).cycle, "$slot")
+        for (slot in listOf(MotionSlot.IDLE, MotionSlot.CROUCH_IDLE, MotionSlot.SIT)) assertTrue(!motion(slot).cycle && motion(slot).loop, "$slot")
+        assertFalse(motion(MotionSlot.JUMP).loop)
     }
 
     /** 歩きと走りの右脚は、左脚を半周期ずらして左右を反転したもの */
     @Test
     fun rightLegIsTheLeftLegHalfACycleLater() {
         for (slot in listOf(MotionSlot.WALK, MotionSlot.RUN)) {
-            val m = lib[slot]
+            val m = motion(slot)
             val l = FloatArray(3)
             val r = FloatArray(3)
             for (k in 0 until 20) {

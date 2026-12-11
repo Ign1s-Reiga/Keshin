@@ -26,8 +26,10 @@ data class MotionInput(
     val sitting: Boolean = false,
     val sprinting: Boolean = false,
     val onGround: Boolean = true,
-    /** 地面に立っていなくても体が支えられている（水の中・はしご・飛行・エリトラ）。跳ぶ・落ちるのモーションにしない */
+    /** 地面に立っていなくても体が支えられている（水の中・はしご・エリトラ）。跳ぶ・落ちる・飛ぶのモーションにしない */
     val supported: Boolean = false,
+    /** 自分がクリエイティブなどで飛んでいる。そのクライアントのプレイヤーにしか分からない（ほかのプレイヤーは宙で止まっているかで見分ける） */
+    val flying: Boolean = false,
     /** 上下の速さ（ブロック/秒。上が正） */
     val verticalSpeed: Float = 0f,
     /** 体の前への速さ（ブロック/秒）。負なら後ろへ歩いている */
@@ -38,7 +40,8 @@ data class MotionInput(
 )
 
 /**
- * プレイヤーの状態から同梱のモーションを選んで混ぜ、Humanoid ボーンを置く（設計書「モーション」）。
+ * プレイヤーの状態からモーションを選んで混ぜ、Humanoid ボーンを置く（設計書「モーション」）。
+ * モーションは、アバター自身のものがあればそれ、無ければ同梱のもの（[MotionLibrary.withAvatar]）。
  *
  * 1. 状態から、モーションごとの目標の重みを決める
  * 2. 重みを目標へなめらかに近づける
@@ -67,12 +70,12 @@ class MotionPlayer(
     /** 跳んだり落ちたりしている（跳ぶ・落ちるのモーションを使う） */
     var airborne = false
         private set
+
+    /** 飛んでいる、または宙で止まっている（fly のモーションがあれば使う） */
+    var floating = false
+        private set
     private var airTime = 0f
     private var hoverTime = 0f
-
-    /** 脚の長さ（T ポーズでの股関節の高さ）。モーションの腰のずれはこれを 1 として書く */
-    private val legLength = listOfNotNull(rig.tposePosition(HumanBone.LEFT_UPPER_LEG), rig.tposePosition(HumanBone.RIGHT_UPPER_LEG))
-        .map { it.y }.average().toFloat().takeIf { it > 0.05f } ?: 0.8f
 
     private val local = Array(HumanBone.entries.size) { Quat.IDENTITY }
     private val world = Array(HumanBone.entries.size) { Quat.IDENTITY }
@@ -91,10 +94,19 @@ class MotionPlayer(
     /**
      * 足が地面を離れたら、上へ速く動いていれば跳んだとみなし、下へ速く動き続けていれば落ちているとみなす。
      * 段差を下りるときの短い落下ではモーションを変えない。宙で止まっている（ほかのプレイヤーの飛行は分からない）ときは戻す。
+     * 自分が飛んでいるとき、または離れてから [FALL_DELAY] 秒たっても跳ぶ・落ちるとみなしていないときは、宙に浮いているとする。
      */
     private fun updateAir(input: MotionInput, dt: Float) {
         if (input.onGround || input.supported || input.sitting) {
             airborne = false
+            floating = false
+            airTime = 0f
+            hoverTime = 0f
+            return
+        }
+        if (input.flying) {
+            airborne = false
+            floating = true
             airTime = 0f
             hoverTime = 0f
             return
@@ -109,6 +121,7 @@ class MotionPlayer(
             hoverTime = if (abs(vy) < HOVER_SPEED) hoverTime + dt else 0f
             if (hoverTime >= HOVER_DELAY) airborne = false
         }
+        floating = !airborne && airTime >= FALL_DELAY
     }
 
     private fun chooseTargets(input: MotionInput) {
@@ -121,6 +134,7 @@ class MotionPlayer(
                 targets[MotionSlot.JUMP.ordinal] = up
                 targets[MotionSlot.FALL.ordinal] = 1f - up
             }
+            floating && library[MotionSlot.FLY] != null -> targets[MotionSlot.FLY.ordinal] = 1f
             input.crouching -> {
                 val walk = (amount / CROUCH_WALK_FULL).coerceIn(0f, 1f)
                 targets[MotionSlot.CROUCH_WALK.ordinal] = walk
@@ -135,7 +149,8 @@ class MotionPlayer(
         // 止まる姿勢（繰り返さないもの）は、使い始めるときに頭から流す
         for (s in slots) {
             val i = s.ordinal
-            if (!library[s].cycle && !library[s].loop && weights[i] < MIN_WEIGHT && targets[i] > 0f) times[i] = 0f
+            val m = library[s] ?: continue
+            if (!m.cycle && !m.loop && weights[i] < MIN_WEIGHT && targets[i] > 0f) times[i] = 0f
         }
     }
 
@@ -157,7 +172,7 @@ class MotionPlayer(
         var w = 0f
         var c = 0f
         for (s in slots) {
-            val m = library[s]
+            val m = library[s] ?: continue
             if (!m.cycle) continue
             w += weights[s.ordinal]
             c += weights[s.ordinal] * m.cadence
@@ -168,11 +183,11 @@ class MotionPlayer(
         phase = p - floor(p)
 
         for (s in slots) {
-            val m = library[s]
+            val m = library[s] ?: continue
             if (m.cycle) continue
             val i = s.ordinal
             val t = times[i] + dt.coerceAtLeast(0f)
-            times[i] = if (m.loop) t % m.length else minOf(t, m.length)
+            times[i] = if (m.loop && m.length > 0f) t % m.length else minOf(t, m.length)
         }
     }
 
@@ -186,7 +201,8 @@ class MotionPlayer(
             for (s in slots) {
                 val w = weights[s.ordinal]
                 if (w < MIN_WEIGHT) continue
-                val r = if (library[s].sampleBone(bone, timeOf(s), sample)) euler(sample) else Quat.IDENTITY
+                val m = library[s] ?: continue
+                val r = m.rotation(bone, timeOf(s)) ?: Quat.IDENTITY
                 acc += w
                 q = if (acc <= w) r else Quat.slerp(q, r, w / acc)
             }
@@ -199,8 +215,9 @@ class MotionPlayer(
         for (s in slots) {
             val w = weights[s.ordinal]
             if (w < MIN_WEIGHT) continue
+            val m = library[s] ?: continue
             total += w
-            if (!library[s].sampleHips(timeOf(s), sample)) continue
+            if (!m.hips(timeOf(s), sample)) continue
             hx += sample[0] * w
             hy += sample[1] * w
             hz += sample[2] * w
@@ -221,19 +238,14 @@ class MotionPlayer(
             world[bone.ordinal] = w.normalized()
         }
         rig.poseNormalized(world)
-        if (total > MIN_WEIGHT) rig.offsetHips(Vec3(hx, hy, hz) * (legLength / total))
+        if (total > MIN_WEIGHT) rig.offsetHips(Vec3(hx, hy, hz) * (rig.legLength / total))
     }
 
-    private fun timeOf(s: MotionSlot): Float = if (library[s].cycle) phase else times[s.ordinal]
-
-    /** [x, y, z]（度）を、z → y → x の順に回す回転にする（q = Rx·Ry·Rz） */
-    private fun euler(v: FloatArray): Quat =
-        Quat.axisAngle(X, v[0] * TO_RAD) * Quat.axisAngle(Y, v[1] * TO_RAD) * Quat.axisAngle(Z, v[2] * TO_RAD)
+    private fun timeOf(s: MotionSlot): Float = if (library[s]?.cycle == true) phase else times[s.ordinal]
 
     private companion object {
         val X = Vec3(1f, 0f, 0f)
         val Y = Vec3(0f, 1f, 0f)
-        val Z = Vec3(0f, 0f, 1f)
         val TO_RAD = (PI / 180.0).toFloat()
 
         /** バニラの脚の振り（limbSwing × 0.6662 ラジアン）を、周期の数へ直す係数 */

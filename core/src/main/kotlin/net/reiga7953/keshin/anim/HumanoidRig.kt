@@ -35,6 +35,13 @@ class HumanoidRig(private val avatar: Avatar, private val skinner: Skinner) {
     /** アバターが持っている Humanoid ボーン（ノード番号と、ノードの親をたどって最初に見つかる Humanoid ボーン） */
     private val placed: List<Placed>
 
+    /** Humanoid の骨のノードと、その先祖のノード（親が先の順）。[normalizedFromLocal] はこれだけを計算する */
+    private val chain: IntArray
+
+    /** ノードごとの Humanoid の骨の番号。骨でなければ -1 */
+    private val boneOfNodeIndex = IntArray(nodes.size) { -1 }
+    private val scratchRot = arrayOfNulls<Quat>(nodes.size)
+
     private class Placed(val bone: HumanBone, val node: Int, val humanParent: HumanBone?)
 
     init {
@@ -69,7 +76,22 @@ class HumanoidRig(private val avatar: Avatar, private val skinner: Skinner) {
             while (p >= 0 && p !in boneOfNode) p = nodes[p].parent
             Placed(bone, i, if (p < 0) null else boneOfNode.getValue(p))
         }
+
+        for ((b, i) in humanIndex) boneOfNodeIndex[i] = b.ordinal
+        val needed = BooleanArray(nodes.size)
+        for (i in humanIndex.values) {
+            var n = i
+            while (n >= 0 && !needed[n]) {
+                needed[n] = true
+                n = nodes[n].parent
+            }
+        }
+        chain = avatar.nodeOrder.filter { needed[it] }.toIntArray()
     }
+
+    /** 脚の長さ（T ポーズでの股関節の高さ。左右の平均）。モーションの腰のずれはこれを 1 として書く */
+    val legLength: Float = listOfNotNull(tposePosition(HumanBone.LEFT_UPPER_LEG), tposePosition(HumanBone.RIGHT_UPPER_LEG))
+        .map { it.y }.average().toFloat().takeIf { it > 0.05f } ?: 0.8f
 
     /** ローカルの姿勢から、モデル空間の回転（拡縮は無視して回転だけを掛ける）と行列を出す */
     private fun forward(locals: Array<Transform>): Pair<Array<Quat>, Array<Mat4>> {
@@ -98,6 +120,31 @@ class HumanoidRig(private val avatar: Avatar, private val skinner: Skinner) {
 
     /** T ポーズでのモデル空間の回転 */
     fun tposeRotation(bone: HumanBone): Quat? = humanIndex[bone]?.let { tposeGlobalRot[it] }
+
+    /**
+     * 骨のローカルの回転 [local]（[HumanBone] の番号ごと。null の骨と Humanoid でないノードは初期姿勢のまま）で置いたときの、
+     * T ポーズを基準にしたモデル空間の回転（骨のモデル空間の回転 = これ × T ポーズの回転）を [out] に入れる。アバターに無い骨は null。
+     * [poseNormalized] の逆で、アバター自身のモーションを直すのに使う
+     */
+    fun normalizedFromLocal(local: Array<Quat?>, out: Array<Quat?>) {
+        val rot = scratchRot
+        for (i in chain) {
+            val b = boneOfNodeIndex[i]
+            val l = (if (b >= 0) local[b] else null) ?: nodes[i].rest.r
+            val p = nodes[i].parent
+            rot[i] = if (p < 0) l else (rot[p]!! * l).normalized()
+        }
+        out.fill(null)
+        for ((bone, i) in humanIndex) out[bone.ordinal] = (rot[i]!! * tposeGlobalRot[i].conjugate()).normalized()
+    }
+
+    /** hips の骨のノードのローカルの位置 [t] を、初期姿勢からのモデル空間のずれにする（[offsetHips] の逆） */
+    fun hipsOffset(t: Vec3): Vec3 {
+        val i = humanIndex[HumanBone.HIPS] ?: return Vec3.ZERO
+        val p = nodes[i].parent
+        val pos = if (p < 0) t else restGlobal[p].transformPoint(t)
+        return pos - restGlobalPos[i]
+    }
 
     /**
      * 正規化した回転で Humanoid ボーンを置く。[world] は [HumanBone] の番号ごとの、T ポーズからモデル空間でどれだけ回ったか。

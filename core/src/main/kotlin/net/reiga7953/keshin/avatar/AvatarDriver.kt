@@ -4,6 +4,7 @@ import net.reiga7953.keshin.anim.BodyEmote
 import net.reiga7953.keshin.anim.EmotePlayer
 import net.reiga7953.keshin.anim.HumanoidRig
 import net.reiga7953.keshin.anim.MotionInput
+import net.reiga7953.keshin.anim.MotionLibrary
 import net.reiga7953.keshin.anim.MotionPlayer
 import net.reiga7953.keshin.constraint.ConstraintSolver
 import net.reiga7953.keshin.gimmick.GimmickRuntime
@@ -40,7 +41,7 @@ data class BuiltinInput(
 class AvatarDriver(val avatar: Avatar) {
     val skinned = SkinnedAvatar(avatar)
     val rig = HumanoidRig(avatar, skinned.skinner)
-    val motions = MotionPlayer(skinned.skinner, rig)
+    val motions = MotionPlayer(skinned.skinner, rig, MotionLibrary.builtIn.withAvatar(avatar.motions, rig))
     val emotes = EmotePlayer(rig)
     val gimmicks = GimmickRuntime(avatar)
     val springs = SpringSimulator(avatar, skinned.skinner)
