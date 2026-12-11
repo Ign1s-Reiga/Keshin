@@ -218,6 +218,40 @@ public class GltfImporterTest
     }
 
     [Fact]
+    public void TellsSameNamedSiblingsApartByTheirNumber()
+    {
+        // 衣装を重ねたアバターのように、同じ親の下に Spine が 2 つ並ぶ。2 つ目の Spine の子を「Spine[1]」で指す
+        var g = new TestGltf();
+        g.Json["nodes"] = new JsonArray(
+            new JsonObject { ["name"] = "Root", ["children"] = TestGltf.Ints(1, 2, 3) },
+            new JsonObject { ["name"] = "Spine" },
+            new JsonObject { ["name"] = "Spine", ["children"] = TestGltf.Ints(4) },
+            new JsonObject { ["name"] = "Other" },
+            new JsonObject { ["name"] = "Tip" });
+        g.Scene(0);
+        JsonObject Rotation(string node, string source) => new()
+        {
+            ["type"] = "rotation", ["name"] = node, ["enabled"] = true, ["active"] = true, ["isActive"] = true, ["locked"] = false,
+            ["node"] = node, ["weight"] = 1f, ["sources"] = new JsonArray(new JsonObject { ["node"] = source, ["weight"] = 1f }),
+            ["rotationAtRest"] = TestGltf.Numbers(0, 0, 0), ["rotationOffset"] = TestGltf.Numbers(0, 0, 0), ["rotationAxis"] = new JsonArray(true, true, true),
+        };
+        var constraints = ConstraintsImport.Parse(System.Text.Encoding.UTF8.GetBytes(new JsonObject
+        {
+            ["format"] = "keshin-constraints-unity",
+            ["version"] = 1,
+            ["constraints"] = new JsonArray(Rotation("Root/Spine[1]/Tip", "Root/Spine[0]"), Rotation("Root/Other", "Root/Spine")),
+        }.ToJsonString()), "test");
+        var (a, warnings) = Import(g, new ImportOptions { Humanoid = new(), Height = 1f, Constraints = constraints });
+        var tip = Assert.Single(a.Constraints.Constraints, c => c.Name == "Root/Spine[1]/Tip");
+        Assert.Equal("Tip", a.Nodes[tip.Node].Name);
+        Assert.Equal(2, a.Nodes.FindIndex(n => n.Children.Contains(tip.Node)));
+        Assert.Equal(1, tip.Sources.Single().Node);
+        // 番号の無い「Spine」は 2 つに当てはまるので、その source は外れる
+        Assert.DoesNotContain(a.Constraints.Constraints, c => c.Name == "Root/Other");
+        Assert.Contains(warnings, w => w.Contains("source が残らなかったコンストレイント 1 個"));
+    }
+
+    [Fact]
     public void BakesTextureTransformsIntoUvs()
     {
         var g = new TestGltf();

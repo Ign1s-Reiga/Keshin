@@ -37,6 +37,7 @@ public sealed class GltfImporter
     private int[] parents = Array.Empty<int>();
     private Matrix4x4[]? worlds;
     private string[]? paths;
+    private string[]? indexedPaths;
 
     public GltfImporter(G.ModelRoot model, ImportOptions options)
     {
@@ -587,17 +588,52 @@ public sealed class GltfImporter
         return paths = result;
     }
 
-    /// <summary>「/」を含めば道筋の末尾で、含まなければ名前で探す。当てはまるノードの番号をすべて返す</summary>
+    /// <summary>
+    /// 同じ名前の兄弟を区別した道筋。同じ名前の兄弟がいるノードだけ、名前のあとに同じ名前の兄弟の中での順番（0 から、glb の子の並び）を
+    /// 「[番号]」で付ける（Unity の書き出しスクリプトの KeshinPaths と同じ決まり）
+    /// </summary>
+    private string[] IndexedPaths()
+    {
+        if (indexedPaths != null) return indexedPaths;
+        var segment = new string[avatar.Nodes.Count];
+        var roots = Enumerable.Range(0, avatar.Nodes.Count).Where(i => parents[i] < 0).ToList();
+        for (var i = 0; i < avatar.Nodes.Count; i++)
+        {
+            var siblings = parents[i] < 0 ? roots : avatar.Nodes[parents[i]].Children;
+            var name = avatar.Nodes[i].Name;
+            var same = 0;
+            var index = 0;
+            foreach (var s in siblings)
+            {
+                if (avatar.Nodes[s].Name != name) continue;
+                if (s == i) index = same;
+                same++;
+            }
+            segment[i] = same > 1 ? $"{name}[{index}]" : name;
+        }
+        var result = new string[avatar.Nodes.Count];
+        string PathOf(int i) => result[i] ??= parents[i] < 0 ? segment[i] : PathOf(parents[i]) + "/" + segment[i];
+        for (var i = 0; i < result.Length; i++) PathOf(i);
+        return indexedPaths = result;
+    }
+
+    /// <summary>
+    /// 「/」を含めば道筋の末尾で、含まなければ名前で探す。当てはまるノードの番号をすべて返す。
+    /// 道筋は、まず同じ名前の兄弟を区別した形（<see cref="IndexedPaths"/>）で探し、無ければ名前だけの形で探す
+    /// </summary>
     private List<int> FindByPath(string value)
     {
-        var all = Paths();
         var byPath = value.Contains('/');
         var matches = new List<int>();
         if (value.Length == 0) return matches;
-        for (var i = 0; i < avatar.Nodes.Count; i++)
+        foreach (var all in new[] { IndexedPaths(), Paths() })
         {
-            var hit = byPath ? all[i] == value || all[i].EndsWith("/" + value, StringComparison.Ordinal) : avatar.Nodes[i].Name == value;
-            if (hit) matches.Add(i);
+            for (var i = 0; i < avatar.Nodes.Count; i++)
+            {
+                var hit = byPath ? all[i] == value || all[i].EndsWith("/" + value, StringComparison.Ordinal) : avatar.Nodes[i].Name == value;
+                if (hit) matches.Add(i);
+            }
+            if (matches.Count > 0 || !byPath) break;
         }
         return matches;
     }
