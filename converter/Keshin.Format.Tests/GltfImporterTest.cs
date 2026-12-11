@@ -192,12 +192,12 @@ public class GltfImporterTest
     public void MapsHumanoidBonesByNodeName()
     {
         var map = TestGltf.HumanoidNames.Select(n => new KeyValuePair<string, string>(char.ToLowerInvariant(n[0]) + n.Substring(1), n)).ToList();
-        map.Add(new("leftThumbProximal", "LeftHand"));
+        map.Add(new("leftThumbIntermediate", "LeftHand"));
         var (a, warnings) = Import(TestGltf.HumanoidAvatar(), new ImportOptions { Humanoid = map });
         Assert.Equal(0, a.Humanoid[HumanBone.Hips]);
         Assert.Equal(14, a.Humanoid[HumanBone.RightFoot]);
         Assert.False(a.Humanoid.ContainsKey(HumanBone.Chest));
-        Assert.Contains(warnings, w => w.Contains("対応表の骨のうち、Keshin で使わない 1 個は使いません（leftThumbProximal）"));
+        Assert.Contains(warnings, w => w.Contains("対応表の骨のうち、Keshin で使わない 1 個は使いません（leftThumbIntermediate）"));
 
         string Fails(List<KeyValuePair<string, string>>? humanoid, Action<TestGltf>? edit = null)
         {

@@ -268,30 +268,7 @@ class MotionPlayer(
         /** 攻撃・使用で腕を前へ振り上げるいちばん大きい角度（ラジアン） */
         const val ATTACK_SWING = 1.3f
 
-        /** Humanoid の骨の親（アバターが持っていない骨も含めた、決まった親子関係）。無ければ -1 */
-        val PARENT: IntArray = IntArray(HumanBone.entries.size) { i ->
-            when (HumanBone.entries[i]) {
-                HumanBone.HIPS -> null
-                HumanBone.SPINE -> HumanBone.HIPS
-                HumanBone.CHEST -> HumanBone.SPINE
-                HumanBone.UPPER_CHEST -> HumanBone.CHEST
-                HumanBone.NECK -> HumanBone.UPPER_CHEST
-                HumanBone.HEAD -> HumanBone.NECK
-                HumanBone.LEFT_SHOULDER, HumanBone.RIGHT_SHOULDER -> HumanBone.UPPER_CHEST
-                HumanBone.LEFT_UPPER_ARM -> HumanBone.LEFT_SHOULDER
-                HumanBone.LEFT_LOWER_ARM -> HumanBone.LEFT_UPPER_ARM
-                HumanBone.LEFT_HAND -> HumanBone.LEFT_LOWER_ARM
-                HumanBone.RIGHT_UPPER_ARM -> HumanBone.RIGHT_SHOULDER
-                HumanBone.RIGHT_LOWER_ARM -> HumanBone.RIGHT_UPPER_ARM
-                HumanBone.RIGHT_HAND -> HumanBone.RIGHT_LOWER_ARM
-                HumanBone.LEFT_UPPER_LEG, HumanBone.RIGHT_UPPER_LEG -> HumanBone.HIPS
-                HumanBone.LEFT_LOWER_LEG -> HumanBone.LEFT_UPPER_LEG
-                HumanBone.LEFT_FOOT -> HumanBone.LEFT_LOWER_LEG
-                HumanBone.LEFT_TOES -> HumanBone.LEFT_FOOT
-                HumanBone.RIGHT_LOWER_LEG -> HumanBone.RIGHT_UPPER_LEG
-                HumanBone.RIGHT_FOOT -> HumanBone.RIGHT_LOWER_LEG
-                HumanBone.RIGHT_TOES -> HumanBone.RIGHT_FOOT
-            }?.ordinal ?: -1
-        }
+        /** Humanoid の骨の親の番号（アバターが持っていない骨も含めた、決まった親子関係）。無ければ -1 */
+        val PARENT: IntArray = IntArray(HumanBone.entries.size) { i -> HumanBone.PARENT[HumanBone.entries[i]]?.ordinal ?: -1 }
     }
 }

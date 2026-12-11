@@ -136,7 +136,7 @@ class TestKeshin {
 
         val humanoid = obj()
         for (i in 2..16) humanoid[names[i].replaceFirstChar { it.lowercaseChar() }] = "$i-${names[i]}"
-        humanoid["leftThumbProximal"] = "6-LeftLowerArm" // 知らない骨は読み飛ばす
+        humanoid["leftThumbIntermediate"] = "6-LeftLowerArm" // 知らない骨は読み飛ばす（Unity にだけある名前）
         manifest = obj(
             "format" to "keshin", "version" to 1, "name" to "テスト", "author" to "me", "source" to "unity",
             "licenseConfirmed" to true, "baseHeight" to 1.5f, "humanoid" to humanoid,

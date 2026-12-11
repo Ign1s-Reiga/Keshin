@@ -3,7 +3,10 @@ using System.Collections.Generic;
 
 namespace Keshin.Format.Model
 {
-    /// <summary>Humanoid の骨。名前は VRM 1.0 と同じ（manifest.json の humanoid のキー）</summary>
+    /// <summary>
+    /// Humanoid の骨。名前は VRM 1.0 と同じ（manifest.json の humanoid のキー）。並びは Kotlin 側と同じにし、足すときは後ろに足す。
+    /// 目・顎・指は 2026-12-12 に足した（どれも無くてよい）
+    /// </summary>
     public enum HumanBone
     {
         Hips, Spine, Chest, UpperChest, Neck, Head,
@@ -11,6 +14,17 @@ namespace Keshin.Format.Model
         RightShoulder, RightUpperArm, RightLowerArm, RightHand,
         LeftUpperLeg, LeftLowerLeg, LeftFoot, LeftToes,
         RightUpperLeg, RightLowerLeg, RightFoot, RightToes,
+        LeftEye, RightEye, Jaw,
+        LeftThumbMetacarpal, LeftThumbProximal, LeftThumbDistal,
+        LeftIndexProximal, LeftIndexIntermediate, LeftIndexDistal,
+        LeftMiddleProximal, LeftMiddleIntermediate, LeftMiddleDistal,
+        LeftRingProximal, LeftRingIntermediate, LeftRingDistal,
+        LeftLittleProximal, LeftLittleIntermediate, LeftLittleDistal,
+        RightThumbMetacarpal, RightThumbProximal, RightThumbDistal,
+        RightIndexProximal, RightIndexIntermediate, RightIndexDistal,
+        RightMiddleProximal, RightMiddleIntermediate, RightMiddleDistal,
+        RightRingProximal, RightRingIntermediate, RightRingDistal,
+        RightLittleProximal, RightLittleIntermediate, RightLittleDistal,
     }
 
     public static class HumanBones

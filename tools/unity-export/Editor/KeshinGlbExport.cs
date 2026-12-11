@@ -57,7 +57,10 @@ public static class KeshinGlbExport
         }
     }
 
-    /// <summary>Humanoid の骨の名前（VRM と同じ）からノードへの対応。同じ名前の骨があるので、根からの道筋で書く</summary>
+    /// <summary>
+    /// Humanoid の骨の名前（VRM 1.0 と同じ）からノードへの対応。同じ名前の骨があるので、根からの道筋で書く。
+    /// 親指だけは Unity と VRM で名前が 1 つずれる（Unity の Proximal・Intermediate・Distal が VRM の Metacarpal・Proximal・Distal）
+    /// </summary>
     private static void WriteHumanoid(GameObject go, string path)
     {
         var animator = go.GetComponentInChildren<Animator>(true);
@@ -70,8 +73,7 @@ public static class KeshinGlbExport
                 if (bone == HumanBodyBones.LastBone) continue;
                 var t = animator.GetBoneTransform(bone);
                 if (t == null) continue;
-                var key = bone.ToString();
-                key = char.ToLowerInvariant(key[0]) + key.Substring(1);
+                var key = VrmName(bone);
                 if (!first) json.Append(",\n");
                 first = false;
                 var bonePath = KeshinPaths.Of(t, go.transform) ?? t.name;
@@ -84,6 +86,17 @@ public static class KeshinGlbExport
         }
         json.Append("\n}\n");
         File.WriteAllText(path, json.ToString(), new UTF8Encoding(false));
+    }
+
+    /// <summary>Unity の Humanoid の骨の、VRM 1.0 での名前</summary>
+    public static string VrmName(HumanBodyBones bone)
+    {
+        var key = bone.ToString();
+        if (key.Contains("Thumb"))
+        {
+            key = key.Replace("ThumbProximal", "ThumbMetacarpal").Replace("ThumbIntermediate", "ThumbProximal");
+        }
+        return char.ToLowerInvariant(key[0]) + key.Substring(1);
     }
 
     /// <summary>Keshin はアバターが +Z を向く右手系なので、X を反転する</summary>
