@@ -55,6 +55,8 @@ namespace Keshin.Format
         /// <summary>設計書に値がないので、gimmick.json と同じにした（読む側と同じ）</summary>
         public int MaxSpringsBytes { get; set; } = 16 * 1024 * 1024;
 
+        public int MaxConstraintsBytes { get; set; } = 16 * 1024 * 1024;
+
         /// <summary>画像 1 枚のファイル（テクスチャ・透明度・アイコン）</summary>
         public int MaxImageFileBytes { get; set; } = 32 * 1024 * 1024;
 
@@ -65,5 +67,7 @@ namespace Keshin.Format
         public int MaxSubParameters { get; set; } = 4;
         public int MaxColliders { get; set; } = 64;
         public int MaxGlobalColliders { get; set; } = 4;
+        public int MaxConstraints { get; set; } = 256;
+        public int MaxConstraintSources { get; set; } = 16;
     }
 }

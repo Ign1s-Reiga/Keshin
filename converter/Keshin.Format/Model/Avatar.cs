@@ -31,6 +31,9 @@ namespace Keshin.Format.Model
 
         /// <summary>空なら springs.json を書かない</summary>
         public SpringSet Springs { get; } = new SpringSet();
+
+        /// <summary>空なら constraints.json を書かない</summary>
+        public ConstraintSet Constraints { get; } = new ConstraintSet();
     }
 
     public sealed class AvatarMeta

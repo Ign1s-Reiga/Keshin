@@ -144,6 +144,7 @@ internal static class TestAvatars
 
         SampleGimmick(a.Gimmick);
         SampleSprings(a.Springs);
+        SampleConstraints(a.Constraints);
         return a;
     }
 
@@ -222,6 +223,22 @@ internal static class TestAvatars
         s.Springs.Add(hair);
         s.Colliders.Add(new SpringCollider("Head", 4, ColliderShape.Sphere) { Radius = 0.09f, Position = new Vector3(0, 0.07f, 0), Global = true });
         s.Colliders.Add(new SpringCollider("Floor", 1, ColliderShape.Plane));
+    }
+
+    private static void SampleConstraints(ConstraintSet s)
+    {
+        var hat = new Constraint("Hat", ConstraintType.Parent, 0)
+        {
+            Weight = 0.5f,
+            RotationAxes = new[] { true, false, true },
+            RestPosition = new Vector3(0, 0.1f, 0),
+        };
+        hat.Sources.Add(new ConstraintSource(7, 1f) { Position = new Vector3(0, 0.05f, 0), Rotation = new Quaternion(0, 0, 0.70710677f, 0.70710677f) });
+        s.Constraints.Add(hat);
+        var head = new Constraint("Head", ConstraintType.LookAt, 4) { Roll = 15f, UpNode = 3 };
+        head.Sources.Add(new ConstraintSource(10, 0.25f));
+        head.Sources.Add(new ConstraintSource(7, 0.75f));
+        s.Constraints.Add(head);
     }
 
     /// <summary>
@@ -349,6 +366,7 @@ internal static class TestAvatars
 
         FullGimmick(a.Gimmick);
         FullSprings(a.Springs);
+        FullConstraints(a.Constraints);
         return a;
     }
 
@@ -436,5 +454,29 @@ internal static class TestAvatars
         hair.Colliders.Add(0);
         hair.Colliders.Add(1);
         s.Springs.Add(hair);
+    }
+
+    /// <summary>6 種類を 1 つずつ</summary>
+    private static void FullConstraints(ConstraintSet s)
+    {
+        var position = new Constraint("HatPosition", ConstraintType.Position, 6) { PositionAxes = new[] { true, false, true }, PositionOffset = new Vector3(0, 0, 0.25f) };
+        position.Sources.Add(new ConstraintSource(20, 1f));
+        s.Constraints.Add(position);
+        var rotation = new Constraint("HairRotation", ConstraintType.Rotation, 7) { Weight = 0.5f, RestRotation = new Quaternion(0, 0.70710677f, 0, 0.70710677f) };
+        rotation.Sources.Add(new ConstraintSource(5, 1f));
+        s.Constraints.Add(rotation);
+        var scale = new Constraint("HatScale", ConstraintType.Scale, 6) { ScaleOffset = new Vector3(2, 2, 2) };
+        scale.Sources.Add(new ConstraintSource(3, 1f));
+        s.Constraints.Add(scale);
+        var parent = new Constraint("HatParent", ConstraintType.Parent, 6);
+        parent.Sources.Add(new ConstraintSource(17, 0.5f) { Position = new Vector3(0, 0.125f, 0) });
+        parent.Sources.Add(new ConstraintSource(20, 0.5f));
+        s.Constraints.Add(parent);
+        var aim = new Constraint("NeckAim", ConstraintType.Aim, 4) { AimAxis = Vector3.UnitY, UpAxis = Vector3.UnitZ, WorldUp = WorldUp.NodeRotation, WorldUpVector = Vector3.UnitX, UpNode = 3 };
+        aim.Sources.Add(new ConstraintSource(17, 1f));
+        s.Constraints.Add(aim);
+        var lookAt = new Constraint("HeadLookAt", ConstraintType.LookAt, 5) { Roll = 30f };
+        lookAt.Sources.Add(new ConstraintSource(20, 1f));
+        s.Constraints.Add(lookAt);
     }
 }

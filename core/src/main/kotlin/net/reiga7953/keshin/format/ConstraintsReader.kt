@@ -1,0 +1,126 @@
+package net.reiga7953.keshin.format
+
+import net.reiga7953.keshin.math.Quat
+import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.model.Constraint
+import net.reiga7953.keshin.model.ConstraintSource
+import net.reiga7953.keshin.model.ConstraintType
+import net.reiga7953.keshin.model.Constraints
+import net.reiga7953.keshin.model.WorldUp
+
+/**
+ * `constraints.json` を読む（設計書「constraints.json」）。ノードの参照を番号に直し、種類で使う欄だけを読む。
+ * 省いた欄は表の既定値にする。
+ */
+internal object ConstraintsReader {
+    const val SOURCE = "constraints.json"
+
+    fun read(bytes: ByteArray, nodeNames: List<String>, limits: KeshinLimits): Constraints {
+        val o = StrictJson.parse(bytes, SOURCE)
+        val list = o.arrayOrNull("constraints")?.limit(limits.maxConstraints, "コンストレイント")?.objects()?.map { c ->
+            readConstraint(c, nodeNames, limits)
+        } ?: emptyList()
+        return Constraints(list)
+    }
+
+    private fun readConstraint(c: JsonObject, names: List<String>, limits: KeshinLimits): Constraint {
+        val name = c.text("name", limits.maxStringBytes, allowEmpty = false)
+        val type = c.choice("type", TYPES)
+        val node = c.namedRef("node", names, "ノード")
+        val weight = c.float("weight", 0f..1f)
+        val parent = type == ConstraintType.PARENT
+        val list = c.array("sources")
+        if (list.size == 0) reject("${list.path} が空です")
+        val sources = list.limit(limits.maxConstraintSources, " source ").objects().map { s ->
+            val n = s.namedRef("node", names, "ノード")
+            if (n == node) reject("${s.at("node")} に自分のノードは指せません")
+            ConstraintSource(
+                n,
+                s.float("weight", 0f..1f),
+                if (parent) s.vec3OrNull("position") ?: Vec3.ZERO else Vec3.ZERO,
+                if (parent) s.quat("rotation") else Quat.IDENTITY,
+            )
+        }
+        fun upNode(): Int {
+            val ref = c["upNode"] ?: return -1
+            val n = ref.asNamedRef(c.at("upNode"), names, "ノード")
+            if (n == node) reject("${c.at("upNode")} に自分のノードは指せません")
+            return n
+        }
+        return when (type) {
+            ConstraintType.POSITION -> Constraint(
+                name, type, node, weight, sources,
+                positionAxes = c.axes("axes"),
+                restPosition = c.vec3OrNull("rest") ?: Vec3.ZERO,
+                positionOffset = c.vec3OrNull("offset") ?: Vec3.ZERO,
+            )
+            ConstraintType.ROTATION -> Constraint(
+                name, type, node, weight, sources,
+                rotationAxes = c.axes("axes"),
+                restRotation = c.quat("rest"),
+                rotationOffset = c.quat("offset"),
+            )
+            ConstraintType.SCALE -> Constraint(
+                name, type, node, weight, sources,
+                scaleAxes = c.axes("axes"),
+                restScale = c.vec3OrNull("rest") ?: Vec3.ONE,
+                scaleOffset = c.vec3OrNull("offset") ?: Vec3.ONE,
+            )
+            ConstraintType.PARENT -> Constraint(
+                name, type, node, weight, sources,
+                positionAxes = c.axes("positionAxes"),
+                rotationAxes = c.axes("rotationAxes"),
+                restPosition = c.vec3OrNull("restPosition") ?: Vec3.ZERO,
+                restRotation = c.quat("restRotation"),
+            )
+            ConstraintType.AIM -> {
+                val worldUp = c.choiceOrNull("worldUp", WORLD_UPS) ?: WorldUp.SCENE
+                val usesVector = worldUp == WorldUp.VECTOR || worldUp == WorldUp.NODE_ROTATION
+                val usesNode = worldUp == WorldUp.NODE || worldUp == WorldUp.NODE_ROTATION
+                Constraint(
+                    name, type, node, weight, sources,
+                    rotationAxes = c.axes("axes"),
+                    restRotation = c.quat("rest"),
+                    rotationOffset = c.quat("offset"),
+                    aimAxis = c.nonZero("aim", Vec3(0f, 0f, 1f)),
+                    upAxis = c.nonZero("up", Vec3.UP),
+                    worldUp = worldUp,
+                    worldUpVector = if (usesVector) c.nonZero("worldUpVector", Vec3.UP) else Vec3.UP,
+                    upNode = if (usesNode) upNode().takeIf { it >= 0 } ?: reject("${c.at("upNode")} がありません") else -1,
+                )
+            }
+            ConstraintType.LOOK_AT -> Constraint(
+                name, type, node, weight, sources,
+                restRotation = c.quat("rest"),
+                rotationOffset = c.quat("offset"),
+                roll = c.floatOrNull("roll") ?: 0f,
+                upNode = upNode(),
+            )
+        }
+    }
+
+    /** 動かす成分（x, y, z）。省けばすべて真 */
+    private fun JsonObject.axes(key: String): BooleanArray {
+        val a = arrayOrNull(key) ?: return booleanArrayOf(true, true, true)
+        if (a.size != 3) reject("${a.path} の要素は 3 個です（${a.size} 個あります）")
+        return BooleanArray(3) { a.items[it].asBool(a.at(it)) }
+    }
+
+    private fun JsonObject.quat(key: String): Quat = arrayOrNull(key)?.unitQuat() ?: Quat.IDENTITY
+
+    /** 長さ 0 を拒む向き。省けば [default] */
+    private fun JsonObject.nonZero(key: String, default: Vec3): Vec3 {
+        val v = vec3OrNull(key) ?: return default
+        if (v.length() == 0f) reject("${at(key)} の長さが 0 です")
+        return v
+    }
+
+    private val TYPES = mapOf(
+        "position" to ConstraintType.POSITION, "rotation" to ConstraintType.ROTATION, "scale" to ConstraintType.SCALE,
+        "parent" to ConstraintType.PARENT, "aim" to ConstraintType.AIM, "lookAt" to ConstraintType.LOOK_AT,
+    )
+    private val WORLD_UPS = mapOf(
+        "scene" to WorldUp.SCENE, "vector" to WorldUp.VECTOR, "node" to WorldUp.NODE,
+        "nodeRotation" to WorldUp.NODE_ROTATION, "none" to WorldUp.NONE,
+    )
+}

@@ -17,6 +17,7 @@ class TestKeshin {
     val manifest: MutableMap<String, Any?>
     var gimmick: MutableMap<String, Any?>?
     var springs: MutableMap<String, Any?>?
+    var constraints: MutableMap<String, Any?>?
 
     /** tar に入れる画像（名前と中身） */
     val images: MutableList<Pair<String, ByteArray>> = mutableListOf()
@@ -225,6 +226,21 @@ class TestKeshin {
                 obj("name" to "Floor", "node" to "1-Root", "shape" to "plane", "rotation" to arr(0, 0, 0, 1)),
             ),
         )
+
+        constraints = obj(
+            "constraints" to arr(
+                obj(
+                    "name" to "Hat", "type" to "parent", "node" to "0-Hat", "weight" to 0.5f,
+                    "sources" to arr(obj("node" to "7-LeftHand", "weight" to 1, "position" to arr(0, 0.05f, 0), "rotation" to arr(0, 0, 0.70710677f, 0.70710677f))),
+                    "rotationAxes" to arr(true, false, true), "restPosition" to arr(0, 0.1f, 0),
+                ),
+                obj(
+                    "name" to "Head", "type" to "lookAt", "node" to "4-Head", "weight" to 1,
+                    "sources" to arr(obj("node" to "10-RightHand", "weight" to 0.25f), obj("node" to "7-LeftHand", "weight" to 0.75f)),
+                    "roll" to 15, "upNode" to "3-Spine",
+                ),
+            ),
+        )
     }
 
     /** tar に入れる順の名前と中身。[model] を渡すと model.glb をそれに替える */
@@ -232,6 +248,7 @@ class TestKeshin {
         val list = mutableListOf("manifest.json" to TestJson.bytes(manifest), "model.glb" to model)
         gimmick?.let { list += "gimmick.json" to TestJson.bytes(it) }
         springs?.let { list += "springs.json" to TestJson.bytes(it) }
+        constraints?.let { list += "constraints.json" to TestJson.bytes(it) }
         list += images
         return list
     }

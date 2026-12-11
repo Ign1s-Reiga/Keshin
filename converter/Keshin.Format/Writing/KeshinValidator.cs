@@ -80,6 +80,7 @@ namespace Keshin.Format.Writing
                 Humanoid();
                 Gimmick();
                 Springs();
+                Constraints();
             }
 
             // ------------------------------------------------------------ 共通
@@ -636,6 +637,77 @@ namespace Keshin.Format.Writing
                 }
                 Number($"{what}の {key}", v.Value);
                 if (v.Curve != null) Keys($"{what}の {key}Curve", v.Curve, true);
+            }
+
+            // ------------------------------------------------------------ constraints.json
+
+            private void Constraints()
+            {
+                var list = a.Constraints.Constraints;
+                Count("コンストレイント", list.Count, l.MaxConstraints, "個");
+                for (var i = 0; i < list.Count; i++)
+                {
+                    var c = list[i];
+                    var what = $"コンストレイント {Label(i, c.Name ?? "")}";
+                    Text($"コンストレイント {i} 番の名前", c.Name, true);
+                    var nodeOk = Index($"{what}のノード", c.Node, a.Nodes.Count, "ノード");
+                    Range($"{what}の weight", c.Weight, 0f, 1f);
+                    if (c.Sources.Count == 0) Problem($"{what}に source がありません");
+                    Count($"{what}の source", c.Sources.Count, l.MaxConstraintSources, "個");
+                    for (var k = 0; k < c.Sources.Count; k++)
+                    {
+                        var s = c.Sources[k];
+                        var sw = $"{what}の source の {k} 番目";
+                        if (Index($"{sw}のノード", s.Node, a.Nodes.Count, "ノード") && nodeOk && s.Node == c.Node) Problem($"{sw}が自分のノードを指しています");
+                        Range($"{sw}の weight", s.Weight, 0f, 1f);
+                        if (c.Type != ConstraintType.Parent) continue;
+                        Vec($"{sw}の位置のずれ", s.Position);
+                        Quat($"{sw}の回転のずれ", s.Rotation);
+                    }
+                    Axes($"{what}の位置の成分", c.PositionAxes);
+                    Axes($"{what}の回転の成分", c.RotationAxes);
+                    Axes($"{what}の拡大率の成分", c.ScaleAxes);
+                    Vec($"{what}の rest の位置", c.RestPosition);
+                    Quat($"{what}の rest の回転", c.RestRotation);
+                    Vec($"{what}の rest の拡大率", c.RestScale);
+                    Vec($"{what}の位置の offset", c.PositionOffset);
+                    Quat($"{what}の回転の offset", c.RotationOffset);
+                    Vec($"{what}の拡大率の offset", c.ScaleOffset);
+                    switch (c.Type)
+                    {
+                        case ConstraintType.Aim:
+                            NonZero($"{what}の aim", c.AimAxis);
+                            NonZero($"{what}の up", c.UpAxis);
+                            if (ConstraintsWriter.UsesVector(c.WorldUp)) NonZero($"{what}の worldUpVector", c.WorldUpVector);
+                            if (ConstraintsWriter.UsesNode(c.WorldUp)) UpNode(what, c, nodeOk, false);
+                            break;
+                        case ConstraintType.LookAt:
+                            Number($"{what}の roll", c.Roll);
+                            UpNode(what, c, nodeOk, true);
+                            break;
+                    }
+                }
+            }
+
+            private void Axes(string what, bool[]? axes)
+            {
+                if (axes == null || axes.Length != 3) Problem($"{what}が 3 つの真偽ではありません");
+            }
+
+            private void Quat(string what, Quaternion q)
+            {
+                if (!Finite(q.X) || !Finite(q.Y) || !Finite(q.Z) || !Finite(q.W) || q.LengthSquared() == 0f) Problem($"{what}が正しいクォータニオンではありません");
+            }
+
+            private void NonZero(string what, Vector3 v)
+            {
+                Vec(what, v);
+                if (v.LengthSquared() == 0f) Problem($"{Sp(what)}の長さが 0 です");
+            }
+
+            private void UpNode(string what, Constraint c, bool nodeOk, bool optional)
+            {
+                if (Index($"{what}の upNode", c.UpNode, a.Nodes.Count, "ノード", optional) && nodeOk && c.UpNode == c.Node) Problem($"{what}の upNode が自分のノードを指しています");
             }
         }
     }

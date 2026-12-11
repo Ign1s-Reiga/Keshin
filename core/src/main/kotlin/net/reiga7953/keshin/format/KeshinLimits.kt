@@ -51,6 +51,10 @@ data class KeshinLimits(
     val maxSubParameters: Int = 4,
     val maxColliders: Int = 64,
     val maxGlobalColliders: Int = 4,
+    val maxConstraints: Int = 256,
+    val maxConstraintSources: Int = 16,
+    /** 設計書「画像と大きさの上限」 */
+    val maxConstraintsBytes: Int = 16 * 1024 * 1024,
 ) {
     companion object {
         val DEFAULT = KeshinLimits()

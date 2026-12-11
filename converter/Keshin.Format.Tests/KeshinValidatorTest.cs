@@ -169,4 +169,27 @@ public class KeshinValidatorTest
         Rejects("揺れもの 0 番「Hair」の endpoint に実数でない値があります", a => a.Springs.Springs[0].Endpoint = new Vector3(float.PositiveInfinity, 0, 0));
         Rejects("揺れもの 0 番「Hair」の limit.maxAngle が実数ではありません", a => a.Springs.Springs[0].Limit!.MaxAngle = float.NaN);
     }
+
+    [Fact]
+    public void ChecksConstraints()
+    {
+        Rejects("コンストレイントが多すぎます（6 個。5 個まで）", _ => { }, new KeshinLimits { MaxConstraints = 5 });
+        Rejects("コンストレイント 0 番の名前が空です", a => a.Constraints.Constraints[0].Name = "");
+        Rejects("コンストレイント 0 番「HatPosition」のノードの番号 40 が範囲外です", a => a.Constraints.Constraints[0].Node = 40);
+        Rejects("コンストレイント 0 番「HatPosition」の weight 1.5 が範囲外です（0～1）", a => a.Constraints.Constraints[0].Weight = 1.5f);
+        Rejects("コンストレイント 0 番「HatPosition」に source がありません", a => a.Constraints.Constraints[0].Sources.Clear());
+        Rejects("コンストレイント 0 番「HatPosition」の source が多すぎます（2 個。1 個まで）",
+            a => a.Constraints.Constraints[0].Sources.Add(new ConstraintSource(3, 1f)), new KeshinLimits { MaxConstraintSources = 1 });
+        Rejects("コンストレイント 0 番「HatPosition」の source の 0 番目が自分のノードを指しています", a => a.Constraints.Constraints[0].Sources[0].Node = 6);
+        Rejects("コンストレイント 0 番「HatPosition」の source の 0 番目の weight -1 が範囲外です（0～1）", a => a.Constraints.Constraints[0].Sources[0].Weight = -1f);
+        Rejects("コンストレイント 0 番「HatPosition」の位置の成分が 3 つの真偽ではありません", a => a.Constraints.Constraints[0].PositionAxes = new[] { true });
+        Rejects("コンストレイント 1 番「HairRotation」の rest の回転が正しいクォータニオンではありません", a => a.Constraints.Constraints[1].RestRotation = new Quaternion(0, 0, 0, 0));
+        Rejects("コンストレイント 3 番「HatParent」の source の 0 番目の位置のずれに実数でない値があります",
+            a => a.Constraints.Constraints[3].Sources[0].Position = new Vector3(float.NaN, 0, 0));
+        Rejects("コンストレイント 4 番「NeckAim」の aim の長さが 0 です", a => a.Constraints.Constraints[4].AimAxis = Vector3.Zero);
+        Rejects("コンストレイント 4 番「NeckAim」の worldUpVector の長さが 0 です", a => a.Constraints.Constraints[4].WorldUpVector = Vector3.Zero);
+        Rejects("コンストレイント 4 番「NeckAim」の upNode の番号 -1 が範囲外です", a => a.Constraints.Constraints[4].UpNode = -1);
+        Rejects("コンストレイント 5 番「HeadLookAt」の upNode が自分のノードを指しています", a => a.Constraints.Constraints[5].UpNode = 5);
+        Rejects("コンストレイント 5 番「HeadLookAt」の roll が実数ではありません", a => a.Constraints.Constraints[5].Roll = float.NaN);
+    }
 }

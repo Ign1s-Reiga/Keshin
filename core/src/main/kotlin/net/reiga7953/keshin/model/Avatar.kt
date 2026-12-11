@@ -26,6 +26,7 @@ class Avatar(
     val humanoid: Humanoid,
     val gimmick: Gimmick,
     val springs: Springs,
+    val constraints: Constraints = Constraints.EMPTY,
 ) {
     /** プリミティブの通し番号の数（ギミックのマテリアルの差し替えはこの番号で指す） */
     val primitiveCount: Int get() = meshes.sumOf { it.primitives.size }

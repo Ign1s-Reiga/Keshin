@@ -1,0 +1,65 @@
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using Keshin.Format.Model;
+using Keshin.Format.Writing;
+
+namespace Keshin.Format.Tests;
+
+public class ConstraintsWriterTest
+{
+    /// <summary>その種類で使う欄は既定値でもすべて書き、ほかの種類の欄は書かない</summary>
+    [Fact]
+    public void WritesTheKeysOfEachKindInTheOrderOfTheSpec()
+    {
+        var a = TestAvatars.TwoBone();
+        var look = new Constraint("Look", ConstraintType.LookAt, 1) { Roll = 15f, UpNode = 0 };
+        look.Sources.Add(new ConstraintSource(0, 0.5f));
+        a.Constraints.Constraints.Add(look);
+        var follow = new Constraint("Follow", ConstraintType.Parent, 1) { Weight = 0.25f, RotationAxes = new[] { true, false, true } };
+        follow.Sources.Add(new ConstraintSource(0, 1f) { Position = new Vector3(0, 0.5f, 0), Rotation = new Quaternion(0, 0, 0, 2) });
+        a.Constraints.Constraints.Add(follow);
+
+        Assert.Equal(
+            """{"constraints":[{"name":"Look","type":"lookAt","node":"1-tip","weight":1,"sources":[{"node":"0-root","weight":0.5}],"rest":[0,0,0,1],"offset":[0,0,0,1],"roll":15,"upNode":"0-root"},{"name":"Follow","type":"parent","node":"1-tip","weight":0.25,"sources":[{"node":"0-root","weight":1,"position":[0,0.5,0],"rotation":[0,0,0,1]}],"positionAxes":[true,true,true],"rotationAxes":[true,false,true],"restPosition":[0,0,0],"restRotation":[0,0,0,1]}]}""",
+            Encoding.UTF8.GetString(ConstraintsWriter.Write(a)));
+    }
+
+    [Fact]
+    public void WritesTheOtherKinds()
+    {
+        var c = JsonDocument.Parse(ConstraintsWriter.Write(TestAvatars.Full())).RootElement.GetProperty("constraints");
+        Assert.Equal(6, c.GetArrayLength());
+        string[] Keys(JsonElement e) => e.EnumerateObject().Select(p => p.Name).ToArray();
+        Assert.Equal(new[] { "name", "type", "node", "weight", "sources", "axes", "rest", "offset" }, Keys(c[0]));
+        Assert.Equal("position", c[0].GetProperty("type").GetString());
+        Assert.Equal(3, c[0].GetProperty("rest").GetArrayLength());
+        Assert.Equal("rotation", c[1].GetProperty("type").GetString());
+        Assert.Equal(4, c[1].GetProperty("rest").GetArrayLength());
+        Assert.Equal("scale", c[2].GetProperty("type").GetString());
+        Assert.Equal(new[] { 2f, 2f, 2f }, c[2].GetProperty("offset").EnumerateArray().Select(e => e.GetSingle()));
+        Assert.Equal(new[] { "node", "weight" }, Keys(c[0].GetProperty("sources")[0]));
+        Assert.Equal(new[] { "node", "weight", "position", "rotation" }, Keys(c[3].GetProperty("sources")[1]));
+        Assert.Equal(
+            new[] { "name", "type", "node", "weight", "sources", "axes", "rest", "offset", "aim", "up", "worldUp", "worldUpVector", "upNode" },
+            Keys(c[4]));
+        Assert.Equal("nodeRotation", c[4].GetProperty("worldUp").GetString());
+        Assert.Equal("3-Chest", c[4].GetProperty("upNode").GetString());
+        Assert.False(c[5].TryGetProperty("upNode", out _));
+        Assert.Equal(30f, c[5].GetProperty("roll").GetSingle());
+        Assert.Equal(new[] { "scene", "vector", "node", "nodeRotation", "none" }, Enum.GetValues<WorldUp>().Select(ConstraintsWriter.WorldUpName));
+    }
+
+    [Fact]
+    public void AimWritesOnlyTheUpValuesItsWayUses()
+    {
+        var a = TestAvatars.TwoBone();
+        var aim = new Constraint("Aim", ConstraintType.Aim, 1) { UpNode = 0 };
+        aim.Sources.Add(new ConstraintSource(0, 1f));
+        a.Constraints.Constraints.Add(aim);
+        var o = JsonDocument.Parse(ConstraintsWriter.Write(a)).RootElement.GetProperty("constraints")[0];
+        Assert.Equal("scene", o.GetProperty("worldUp").GetString());
+        Assert.False(o.TryGetProperty("worldUpVector", out _));
+        Assert.False(o.TryGetProperty("upNode", out _));
+    }
+}
