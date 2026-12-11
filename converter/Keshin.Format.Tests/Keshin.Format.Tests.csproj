@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Keshin.Format\Keshin.Format.csproj" />
+    <ProjectReference Include="..\Keshin.Cli\Keshin.Cli.csproj" />
   </ItemGroup>
 
 </Project>

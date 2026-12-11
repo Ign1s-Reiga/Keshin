@@ -1,0 +1,599 @@
+using System.Numerics;
+using System.Text.Json.Nodes;
+using Keshin.Format.Writing;
+using G = SharpGLTF.Schema2;
+using K = Keshin.Format.Model;
+
+namespace Keshin.Cli;
+
+/// <summary>
+/// glTF 2.0 を読み、`.keshin` の使ってよい範囲に直して <see cref="K.Avatar"/> にする（設計書「CLI の読み込み（glTF・VRM）」）。
+/// 直せるものは直して <see cref="Warnings"/> に書き、直せないものは <see cref="ConvertException"/> で止める。
+/// 決まりに合うかどうかの最後の確かめは、書き出すときの検査（KeshinValidator）に任せる。
+/// </summary>
+public sealed class GltfImporter
+{
+    private static readonly HashSet<string> KnownAttributes = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "POSITION", "NORMAL", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0", "JOINTS_0", "WEIGHTS_0", "JOINTS_1", "WEIGHTS_1",
+    };
+
+    private readonly G.ModelRoot model;
+    private readonly ImportOptions options;
+    private readonly K.Avatar avatar = new K.Avatar();
+
+    /// <summary>glTF のノードの番号 → 書き出すノードの番号</summary>
+    private readonly Dictionary<int, int> nodeMap = new Dictionary<int, int>();
+
+    private readonly Dictionary<int, int> skinMap = new Dictionary<int, int>();
+    private readonly Dictionary<int, int> imageMap = new Dictionary<int, int>();
+    private readonly HashSet<int> usedMeshes = new HashSet<int>();
+    private readonly HashSet<string> warnedOnce = new HashSet<string>(StringComparer.Ordinal);
+    private List<G.Node> nodes = new List<G.Node>();
+    private int[] parents = Array.Empty<int>();
+    private Matrix4x4[]? worlds;
+
+    public GltfImporter(G.ModelRoot model, ImportOptions options)
+    {
+        this.model = model;
+        this.options = options;
+    }
+
+    /// <summary>直したことと、落としたもの</summary>
+    public List<string> Warnings { get; } = new List<string>();
+
+    /// <summary>.glb・.gltf を読む。glTF として読めなければ <see cref="ConvertException"/></summary>
+    public static G.ModelRoot Load(string path, List<string> warnings) => Read(s => G.ModelRoot.Load(path, s), path, warnings);
+
+    /// <summary>glb のバイト列を読む</summary>
+    public static G.ModelRoot ParseGlb(byte[] glb, List<string> warnings) => Read(s => G.ModelRoot.ParseGLB(glb, s), "glb", warnings);
+
+    /// <summary>
+    /// 決まりに合わないところを直しながら読み、それでも読めなければ検査を省いて読み直す
+    /// （値の範囲などを少し外れたファイルも変換できるように。外れた値はこのあと直す）
+    /// </summary>
+    private static G.ModelRoot Read(Func<G.ReadSettings, G.ModelRoot> read, string what, List<string> warnings)
+    {
+        try
+        {
+            return read(new G.ReadSettings { Validation = SharpGLTF.Validation.ValidationMode.TryFix });
+        }
+        catch (Exception first) when (!(first is ConvertException))
+        {
+            G.ModelRoot model;
+            try
+            {
+                model = read(new G.ReadSettings { Validation = SharpGLTF.Validation.ValidationMode.Skip });
+            }
+            catch (Exception)
+            {
+                throw new ConvertException($"{what} を glTF として読めません: {first.Message}");
+            }
+            warnings.Add($"glTF の決まりに合わないところがあるので、検査を省いて読みました（{first.Message}）");
+            return model;
+        }
+    }
+
+    public K.Avatar Run()
+    {
+        var scene = model.DefaultScene ?? (model.LogicalScenes.Count > 0 ? model.LogicalScenes[0] : null)
+            ?? throw new ConvertException("シーンがありません");
+        Nodes(scene);
+        Materials();
+        Meshes();
+        Humanoid();
+        avatar.Meta.Name = options.Name;
+        avatar.Meta.Author = options.Author;
+        avatar.Meta.Source = "gltf";
+        avatar.Meta.LicenseConfirmed = options.LicenseConfirmed;
+        avatar.Meta.BaseHeight = options.Height ?? MeshHeight();
+        return avatar;
+    }
+
+    private void Warn(string message) => Warnings.Add(message);
+
+    private void WarnOnce(string key, string message)
+    {
+        if (warnedOnce.Add(key)) Warn(message);
+    }
+
+    private static string Label(string? name, string kind, int index) => string.IsNullOrEmpty(name) ? $"{kind} {index} 番" : $"「{name}」";
+
+    // ------------------------------------------------------------ ノード
+
+    /// <summary>シーンから辿れるノードだけを、glTF の番号の順に書く</summary>
+    private void Nodes(G.Scene scene)
+    {
+        var seen = new HashSet<int>();
+        var reachable = new List<G.Node>();
+        void Visit(G.Node n)
+        {
+            if (!seen.Add(n.LogicalIndex)) return;
+            reachable.Add(n);
+            foreach (var c in n.VisualChildren) Visit(c);
+        }
+        foreach (var root in scene.VisualChildren) Visit(root);
+        if (reachable.Count == 0) throw new ConvertException("シーンにノードがありません");
+        reachable.Sort((x, y) => x.LogicalIndex.CompareTo(y.LogicalIndex));
+        var dropped = model.LogicalNodes.Count - reachable.Count;
+        if (dropped > 0) Warn($"シーンから辿れないノード {dropped} 個を落としました");
+
+        nodes = reachable;
+        for (var i = 0; i < nodes.Count; i++) nodeMap[nodes[i].LogicalIndex] = i;
+        parents = new int[nodes.Count];
+        for (var i = 0; i < parents.Length; i++) parents[i] = -1;
+        foreach (var n in nodes)
+        {
+            var k = new K.Node(string.IsNullOrEmpty(n.Name) ? $"node{n.LogicalIndex}" : n.Name);
+            var (s, r, t) = Transform(n);
+            k.Scale = s;
+            k.Rotation = r;
+            k.Translation = t;
+            avatar.Nodes.Add(k);
+        }
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            foreach (var c in nodes[i].VisualChildren)
+            {
+                var child = nodeMap[c.LogicalIndex];
+                avatar.Nodes[i].Children.Add(child);
+                parents[child] = i;
+            }
+        }
+    }
+
+    /// <summary>ノードの姿勢。matrix で書かれていれば位置・回転・拡縮に分ける</summary>
+    private static (Vector3 S, Quaternion R, Vector3 T) Transform(G.Node n)
+    {
+        var local = n.LocalTransform;
+        if (!local.IsMatrix) return (local.Scale, local.Rotation, local.Translation);
+        if (!Matrix4x4.Decompose(n.LocalMatrix, out var s, out var r, out var t))
+        {
+            throw new ConvertException($"ノード{Label(n.Name, "ノード", n.LogicalIndex)}の matrix を位置・回転・拡縮に分けられません");
+        }
+        return (s, Quaternion.Normalize(r), t);
+    }
+
+    /// <summary>初期姿勢での各ノードの世界の行列（System.Numerics の並び。親の行列を右から掛ける）</summary>
+    private Matrix4x4 World(int node)
+    {
+        if (worlds == null)
+        {
+            worlds = new Matrix4x4[avatar.Nodes.Count];
+            var done = new bool[worlds.Length];
+            Matrix4x4 Compute(int i)
+            {
+                if (done[i]) return worlds[i];
+                var n = avatar.Nodes[i];
+                var local = Matrix4x4.CreateScale(n.Scale) * Matrix4x4.CreateFromQuaternion(n.Rotation) * Matrix4x4.CreateTranslation(n.Translation);
+                worlds[i] = parents[i] < 0 ? local : local * Compute(parents[i]);
+                done[i] = true;
+                return worlds[i];
+            }
+            for (var i = 0; i < worlds.Length; i++) Compute(i);
+        }
+        return worlds[node];
+    }
+
+    // ------------------------------------------------------------ マテリアルと画像
+
+    /// <summary>マテリアルは glTF の並びのまま、すべて書く（番号を変えないため）</summary>
+    private void Materials()
+    {
+        foreach (var m in model.LogicalMaterials)
+        {
+            var name = string.IsNullOrEmpty(m.Name) ? $"material{m.LogicalIndex}" : m.Name;
+            var k = new K.Material(name)
+            {
+                Shading = m.Unlit ? K.Shading.Unlit : K.Shading.Toon,
+                DoubleSided = m.DoubleSided,
+                AlphaMode = m.Alpha switch
+                {
+                    G.AlphaMode.MASK => K.AlphaMode.Mask,
+                    G.AlphaMode.BLEND => K.AlphaMode.Blend,
+                    _ => K.AlphaMode.Opaque,
+                },
+                AlphaCutoff = Math.Max(0f, m.AlphaCutoff),
+            };
+            if (m.FindChannel("BaseColor") is G.MaterialChannel baseColor)
+            {
+                var c = Clamp01($"マテリアル「{name}」の基本の色", baseColor.Color);
+                k.BaseColor = c;
+                if (baseColor.Texture != null)
+                {
+                    if (baseColor.TextureCoordinate != 0) Warn($"マテリアル「{name}」のテクスチャは 2 つ目の UV を使っていますが、1 つ目の UV として扱います");
+                    if (baseColor.TextureTransform != null) Warn($"マテリアル「{name}」のテクスチャの変換（KHR_texture_transform）は使いません");
+                    var image = ImageOf(baseColor.Texture, name);
+                    if (image >= 0)
+                    {
+                        k.Image = image;
+                        k.Sampler = SamplerOf(baseColor.TextureSampler ?? baseColor.Texture.Sampler);
+                    }
+                }
+            }
+            if (m.FindChannel("Emissive") is G.MaterialChannel emissive)
+            {
+                var c = Clamp01($"マテリアル「{name}」の発光の色", new Vector4(emissive.Color.X, emissive.Color.Y, emissive.Color.Z, 0f));
+                k.Emissive = new Vector3(c.X, c.Y, c.Z);
+                if (emissive.Texture != null) Warn($"マテリアル「{name}」の発光のテクスチャは使いません");
+            }
+            avatar.Materials.Add(k);
+        }
+    }
+
+    private Vector4 Clamp01(string what, Vector4 v)
+    {
+        var c = Vector4.Clamp(v, Vector4.Zero, Vector4.One);
+        if (c != v) Warn($"{what}を 0～1 に収めました");
+        return c;
+    }
+
+    /// <summary>テクスチャの画像の番号。PNG・JPEG でなければ代わりの画像を探し、無ければ -1（テクスチャなし）</summary>
+    private int ImageOf(G.Texture texture, string material)
+    {
+        foreach (var img in new[] { texture.PrimaryImage, texture.FallbackImage })
+        {
+            if (img == null) continue;
+            if (imageMap.TryGetValue(img.LogicalIndex, out var known)) return known;
+            var content = img.Content;
+            if (!content.IsPng && !content.IsJpg) continue;
+            var bytes = content.Content.ToArray();
+            var png = content.IsPng;
+            var size = png ? ImageInfo.PngSize(bytes) : ImageInfo.JpegSize(bytes);
+            if (size == null)
+            {
+                Warn($"画像{Label(img.Name, "画像", img.LogicalIndex)}の見出しが読めないので使いません");
+                continue;
+            }
+            avatar.Images.Add(new K.Image(png ? K.ImageFormat.Png : K.ImageFormat.Jpeg, bytes, size.Value.Width, size.Value.Height));
+            imageMap[img.LogicalIndex] = avatar.Images.Count - 1;
+            return avatar.Images.Count - 1;
+        }
+        Warn($"マテリアル「{material}」のテクスチャは PNG でも JPEG でもないので使いません");
+        return -1;
+    }
+
+    private static K.Sampler SamplerOf(G.TextureSampler? s)
+    {
+        if (s == null) return K.Sampler.Default;
+        int? Filter(int v, params int[] allowed) => Array.IndexOf(allowed, v) >= 0 ? v : (int?)null;
+        int Wrap(int v) => v == K.Sampler.ClampToEdge || v == K.Sampler.MirroredRepeat ? v : K.Sampler.Repeat;
+        var sampler = new K.Sampler(
+            Filter((int)s.MagFilter, 9728, 9729),
+            Filter((int)s.MinFilter, 9728, 9729, 9984, 9985, 9986, 9987),
+            Wrap((int)s.WrapS),
+            Wrap((int)s.WrapT));
+        return sampler.IsDefault ? K.Sampler.Default : sampler;
+    }
+
+    // ------------------------------------------------------------ メッシュ
+
+    private void Meshes()
+    {
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var gNode = nodes[i];
+            var gMesh = gNode.Mesh;
+            if (gMesh == null)
+            {
+                if (gNode.Skin != null) Warn($"ノード「{avatar.Nodes[i].Name}」はメッシュがないので、スキンを使いません");
+                continue;
+            }
+            var label = Label(gMesh.Name, "メッシュ", gMesh.LogicalIndex);
+            if (!usedMeshes.Add(gMesh.LogicalIndex)) Warn($"メッシュ{label}を複数のノードが使っているので、ノード「{avatar.Nodes[i].Name}」の分を複製しました");
+            var skin = gNode.Skin != null ? SkinOf(gNode.Skin) : -1;
+            var mesh = Mesh(gMesh, gNode, label, skin);
+            if (mesh == null) continue;
+            avatar.Meshes.Add(mesh);
+            avatar.Nodes[i].Mesh = avatar.Meshes.Count - 1;
+            avatar.Nodes[i].Skin = skin;
+        }
+    }
+
+    private int SkinOf(G.Skin gSkin)
+    {
+        if (skinMap.TryGetValue(gSkin.LogicalIndex, out var known)) return known;
+        var label = Label(gSkin.Name, "スキン", gSkin.LogicalIndex);
+        var hasMatrices = gSkin.GetInverseBindMatricesAccessor() != null;
+        var skin = new K.Skin();
+        for (var j = 0; j < gSkin.JointsCount; j++)
+        {
+            var (joint, inverseBind) = gSkin.GetJoint(j);
+            if (!nodeMap.TryGetValue(joint.LogicalIndex, out var node))
+            {
+                throw new ConvertException($"スキン{label}の骨{Label(joint.Name, "ノード", joint.LogicalIndex)}がシーンから辿れません");
+            }
+            skin.Joints.Add(node);
+            if (hasMatrices)
+            {
+                skin.InverseBindMatrices.Add(inverseBind);
+            }
+            else
+            {
+                Matrix4x4.Invert(World(node), out var inverse);
+                skin.InverseBindMatrices.Add(inverse);
+            }
+        }
+        if (!hasMatrices) Warn($"スキン{label}に逆バインド行列がないので、初期姿勢から作りました");
+        avatar.Skins.Add(skin);
+        skinMap[gSkin.LogicalIndex] = avatar.Skins.Count - 1;
+        return avatar.Skins.Count - 1;
+    }
+
+    private K.Mesh? Mesh(G.Mesh gMesh, G.Node gNode, string label, int skin)
+    {
+        var targetCount = gMesh.Primitives.Count > 0 ? gMesh.Primitives[0].MorphTargetsCount : 0;
+        if (gMesh.Primitives.Any(p => p.MorphTargetsCount != targetCount)) throw new ConvertException($"メッシュ{label}のプリミティブごとにシェイプキーの数が違います");
+        var jointCount = skin >= 0 ? avatar.Skins[skin].Joints.Count : 0;
+        var mesh = new K.Mesh();
+        foreach (var p in gMesh.Primitives)
+        {
+            var prim = Primitive(p, label, skin >= 0, jointCount, targetCount);
+            if (prim != null) mesh.Primitives.Add(prim);
+        }
+        if (mesh.Primitives.Count == 0)
+        {
+            Warn($"メッシュ{label}に三角形がないので落としました");
+            return null;
+        }
+        mesh.MorphNames.AddRange(TargetNames(gMesh, targetCount));
+        var weights = gNode.MorphWeights != null && gNode.MorphWeights.Count == targetCount ? gNode.MorphWeights : gMesh.MorphWeights;
+        if (weights != null && weights.Count == targetCount && weights.Any(w => w != 0f))
+        {
+            foreach (var w in weights) mesh.MorphWeights.Add(Math.Clamp(w, 0f, 1f));
+            if (weights.Any(w => w < 0f || w > 1f)) Warn($"メッシュ{label}のシェイプキーの最初の重みを 0～1 に収めました");
+        }
+        return mesh;
+    }
+
+    /// <summary>シェイプキーの名前。extras.targetNames が無いか空なら morph&lt;番号&gt;</summary>
+    private static List<string> TargetNames(G.Mesh gMesh, int count)
+    {
+        var names = new List<string>();
+        var array = gMesh.Extras is System.Text.Json.Nodes.JsonObject extras ? extras["targetNames"] as JsonArray : null;
+        for (var k = 0; k < count; k++)
+        {
+            string? name = null;
+            if (array != null && array.Count == count && array[k] is JsonValue v && v.TryGetValue<string>(out var s)) name = s;
+            names.Add(string.IsNullOrEmpty(name) ? $"morph{k}" : name!);
+        }
+        return names;
+    }
+
+    private K.Primitive? Primitive(G.MeshPrimitive p, string label, bool skinned, int jointCount, int targetCount)
+    {
+        switch (p.DrawPrimitiveType)
+        {
+            case G.PrimitiveType.TRIANGLES:
+            case G.PrimitiveType.TRIANGLE_STRIP:
+            case G.PrimitiveType.TRIANGLE_FAN:
+                break;
+            default:
+                Warn($"メッシュ{label}の {p.DrawPrimitiveType} のプリミティブは三角形ではないので落としました");
+                return null;
+        }
+        var position = p.GetVertexAccessor("POSITION");
+        if (position == null)
+        {
+            Warn($"メッシュ{label}に POSITION のないプリミティブがあるので落としました");
+            return null;
+        }
+        var positions = position.AsVector3Array().ToArray();
+        var n = positions.Length;
+        var indices = new List<int>();
+        foreach (var (a, b, c) in p.GetTriangleIndices())
+        {
+            indices.Add(a);
+            indices.Add(b);
+            indices.Add(c);
+        }
+        if (indices.Count == 0)
+        {
+            Warn($"メッシュ{label}に三角形のないプリミティブがあるので落としました");
+            return null;
+        }
+        foreach (var key in p.VertexAccessors.Keys)
+        {
+            if (!KnownAttributes.Contains(key)) WarnOnce("attr:" + key, $"頂点の属性 {key} は使わないので落としました");
+        }
+
+        var prim = new K.Primitive
+        {
+            Material = p.Material?.LogicalIndex ?? -1,
+            Positions = positions,
+            Indices = indices.ToArray(),
+        };
+        prim.Normals = Vectors3(p, "NORMAL", n, label) ?? ComputeNormals(positions, prim.Indices);
+        prim.Uv0 = Vectors2(p, "TEXCOORD_0", n, label) ?? new Vector2[n];
+        prim.Uv1 = Vectors2(p, "TEXCOORD_1", n, label);
+        var colors = p.GetVertexAccessor("COLOR_0");
+        if (colors != null)
+        {
+            prim.Colors = colors.AsColorArray(1f).ToArray();
+            if (prim.Colors.Length != n) throw new ConvertException($"メッシュ{label}の COLOR_0 の数が頂点数と違います");
+        }
+        if (skinned)
+        {
+            SkinWeights(p, prim, n, jointCount, label);
+        }
+        else if (p.GetVertexAccessor("JOINTS_0") != null)
+        {
+            Warn($"メッシュ{label}はスキンがないので、骨の重みを落としました");
+        }
+        for (var k = 0; k < targetCount; k++)
+        {
+            var target = p.GetMorphTargetAccessors(k);
+            var dp = target.TryGetValue("POSITION", out var pa) ? pa.AsVector3Array().ToArray() : new Vector3[n];
+            var dn = target.TryGetValue("NORMAL", out var na) ? na.AsVector3Array().ToArray() : null;
+            if (dp.Length != n || (dn != null && dn.Length != n)) throw new ConvertException($"メッシュ{label}のシェイプキー {k} 番の頂点数がメッシュと違います");
+            foreach (var key in target.Keys)
+            {
+                if (key != "POSITION" && key != "NORMAL") WarnOnce("morph:" + key, $"シェイプキーの {key} は使わないので落としました");
+            }
+            prim.Morphs.Add(new K.MorphTarget(dp, dn));
+        }
+        return prim;
+    }
+
+    private static Vector3[]? Vectors3(G.MeshPrimitive p, string key, int n, string label)
+    {
+        var a = p.GetVertexAccessor(key);
+        if (a == null) return null;
+        var v = a.AsVector3Array().ToArray();
+        if (v.Length != n) throw new ConvertException($"メッシュ{label}の {key} の数が頂点数と違います");
+        return v;
+    }
+
+    private static Vector2[]? Vectors2(G.MeshPrimitive p, string key, int n, string label)
+    {
+        var a = p.GetVertexAccessor(key);
+        if (a == null) return null;
+        var v = a.AsVector2Array().ToArray();
+        if (v.Length != n) throw new ConvertException($"メッシュ{label}の {key} の数が頂点数と違います");
+        return v;
+    }
+
+    /// <summary>面の向きと広さで重みを付けた頂点の法線</summary>
+    public static Vector3[] ComputeNormals(Vector3[] positions, int[] indices)
+    {
+        var normals = new Vector3[positions.Length];
+        for (var i = 0; i + 2 < indices.Length; i += 3)
+        {
+            var a = indices[i];
+            var b = indices[i + 1];
+            var c = indices[i + 2];
+            if (a >= positions.Length || b >= positions.Length || c >= positions.Length) continue;
+            var face = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]);
+            normals[a] += face;
+            normals[b] += face;
+            normals[c] += face;
+        }
+        for (var i = 0; i < normals.Length; i++)
+        {
+            normals[i] = normals[i].LengthSquared() > 0f ? Vector3.Normalize(normals[i]) : Vector3.UnitY;
+        }
+        return normals;
+    }
+
+    /// <summary>骨の番号と重み。JOINTS_1・WEIGHTS_1 があれば、重い順に 4 本へまとめる</summary>
+    private void SkinWeights(G.MeshPrimitive p, K.Primitive prim, int n, int jointCount, string label)
+    {
+        var j0 = p.GetVertexAccessor("JOINTS_0");
+        var w0 = p.GetVertexAccessor("WEIGHTS_0");
+        prim.Joints = new int[n * 4];
+        prim.Weights = new float[n * 4];
+        if (j0 == null || w0 == null)
+        {
+            Warn($"メッシュ{label}はスキンがあるのに骨の重みがないので、すべて 1 本目の骨に付けました");
+            for (var v = 0; v < n; v++) prim.Weights[v * 4] = 1f;
+            return;
+        }
+        var joints = new List<IList<Vector4>> { j0.AsVector4Array() };
+        var weights = new List<IList<Vector4>> { w0.AsVector4Array() };
+        var j1 = p.GetVertexAccessor("JOINTS_1");
+        var w1 = p.GetVertexAccessor("WEIGHTS_1");
+        if (j1 != null && w1 != null)
+        {
+            joints.Add(j1.AsVector4Array());
+            weights.Add(w1.AsVector4Array());
+        }
+        if (joints.Any(a => a.Count != n) || weights.Any(a => a.Count != n)) throw new ConvertException($"メッシュ{label}の骨の番号か重みの数が頂点数と違います");
+
+        var merged = 0;
+        var sum = new Dictionary<int, float>();
+        for (var v = 0; v < n; v++)
+        {
+            sum.Clear();
+            for (var set = 0; set < joints.Count; set++)
+            {
+                var jv = joints[set][v];
+                var wv = weights[set][v];
+                Add((int)jv.X, wv.X);
+                Add((int)jv.Y, wv.Y);
+                Add((int)jv.Z, wv.Z);
+                Add((int)jv.W, wv.W);
+            }
+            var top = sum.Where(kv => kv.Value > 0f).OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).ToList();
+            if (top.Count > 4) merged++;
+            for (var k = 0; k < Math.Min(4, top.Count); k++)
+            {
+                if (top[k].Key < 0 || top[k].Key >= jointCount) throw new ConvertException($"メッシュ{label}の骨の番号 {top[k].Key} がスキンの骨の数 {jointCount} を超えています");
+                prim.Joints[v * 4 + k] = top[k].Key;
+                prim.Weights[v * 4 + k] = top[k].Value;
+            }
+        }
+        if (merged > 0) Warn($"メッシュ{label}の骨の重みを、重い順に 4 本へまとめました（{merged} 頂点）");
+
+        void Add(int joint, float weight)
+        {
+            if (!(weight > 0f)) return;
+            sum[joint] = sum.TryGetValue(joint, out var w) ? w + weight : weight;
+        }
+    }
+
+    // ------------------------------------------------------------ Humanoid と身長
+
+    private void Humanoid()
+    {
+        if (options.Humanoid == null) throw new ConvertException("Humanoid の骨の対応がありません。--humanoid で対応表（骨の名前からノードの名前へ）を渡してください");
+        foreach (var kv in options.Humanoid)
+        {
+            if (!K.HumanBones.TryParse(kv.Key, out var bone))
+            {
+                Warn($"対応表の骨の名前 {kv.Key} は知らないので使いません");
+                continue;
+            }
+            var matches = new List<int>();
+            for (var i = 0; i < avatar.Nodes.Count; i++) if (avatar.Nodes[i].Name == kv.Value) matches.Add(i);
+            if (matches.Count == 0) throw new ConvertException($"対応表の {kv.Key} のノード「{kv.Value}」が見つかりません");
+            if (matches.Count > 1) throw new ConvertException($"対応表の {kv.Key} のノード「{kv.Value}」と同じ名前のノードが {matches.Count} 個あります");
+            avatar.Humanoid[bone] = matches[0];
+        }
+    }
+
+    /// <summary>初期姿勢でのメッシュの高さ（頂点の Y の最大 − 最小）</summary>
+    private float MeshHeight()
+    {
+        float min = float.MaxValue, max = float.MinValue;
+        for (var i = 0; i < avatar.Nodes.Count; i++)
+        {
+            var node = avatar.Nodes[i];
+            if (node.Mesh < 0) continue;
+            Matrix4x4[]? bones = null;
+            if (node.Skin >= 0)
+            {
+                var skin = avatar.Skins[node.Skin];
+                bones = new Matrix4x4[skin.Joints.Count];
+                for (var j = 0; j < bones.Length; j++) bones[j] = skin.InverseBindMatrices[j] * World(skin.Joints[j]);
+            }
+            foreach (var p in avatar.Meshes[node.Mesh].Primitives)
+            {
+                for (var v = 0; v < p.Positions.Length; v++)
+                {
+                    Vector3 w;
+                    if (bones != null && p.Joints != null && p.Weights != null)
+                    {
+                        w = Vector3.Zero;
+                        var total = 0f;
+                        for (var k = 0; k < 4; k++)
+                        {
+                            var weight = p.Weights[v * 4 + k];
+                            if (weight <= 0f) continue;
+                            w += Vector3.Transform(p.Positions[v], bones[p.Joints[v * 4 + k]]) * weight;
+                            total += weight;
+                        }
+                        w = total > 0f ? w / total : Vector3.Transform(p.Positions[v], World(i));
+                    }
+                    else
+                    {
+                        w = Vector3.Transform(p.Positions[v], World(i));
+                    }
+                    min = Math.Min(min, w.Y);
+                    max = Math.Max(max, w.Y);
+                }
+            }
+        }
+        if (!(max > min)) throw new ConvertException("初期姿勢でのメッシュの高さが 0 なので、基準身長を決められません。--height で渡してください");
+        return max - min;
+    }
+}
