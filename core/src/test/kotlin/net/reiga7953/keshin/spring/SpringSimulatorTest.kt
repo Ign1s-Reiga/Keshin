@@ -36,8 +36,10 @@ class SpringSimulatorTest {
     private fun spring(
         root: Int,
         version: PhysBoneVersion = PhysBoneVersion.V1_0,
+        integration: Integration = Integration.SIMPLIFIED,
         pull: Float = 0f,
         keep: Float = 0f,
+        stiffness: Float = 0f,
         gravity: Float = 0f,
         falloff: Float = 0f,
         immobile: Float = 0f,
@@ -49,8 +51,8 @@ class SpringSimulatorTest {
         multiChild: MultiChild = MultiChild.IGNORE,
     ) = Spring(
         name = "s$root", version = version, root = root, ignore = IntArray(0), endpoint = endpoint, multiChild = multiChild,
-        integration = Integration.SIMPLIFIED, pull = value(pull), spring = value(keep), momentum = value(keep),
-        stiffness = value(0f), gravity = value(gravity), gravityFalloff = value(falloff), immobile = value(immobile),
+        integration = integration, pull = value(pull), spring = value(keep), momentum = value(keep),
+        stiffness = value(stiffness), gravity = value(gravity), gravityFalloff = value(falloff), immobile = value(immobile),
         immobileType = immobileType, limit = limit, radius = value(radius), allowCollision = true, colliders = colliders,
         stretchMotion = value(0f), maxStretch = value(0f), maxSquish = value(0f), allowGrabbing = Permission.ALL,
         allowPosing = Permission.ALL, grabMovement = value(0f), snapToHand = false, parameter = null, isAnimated = false,
@@ -218,5 +220,42 @@ class SpringSimulatorTest {
         val average = run(build(MultiChild.AVERAGE), 100)
         assertTrue(!Quat.approxEquals(Quat.IDENTITY, average.pose[1].r))
         assertEquals(0.1f, sqrt((average.at(2) - average.at(1)).dot(average.at(2) - average.at(1))), 1e-4f)
+    }
+
+    @Test
+    fun stiffnessCalmsTheSwing() {
+        // 歩いて止まったあと、stiffness があるほうが早く落ち着く
+        val walkThenStop = { f: Int -> Placement(0.0, 0.0, minOf(f, 30) * 0.07, Quat.IDENTITY, 1f) }
+        fun swing(stiffness: Float): Float {
+            val a = avatar(down, listOf(spring(1, integration = Integration.ADVANCED, pull = 0.05f, keep = 0.9f, stiffness = stiffness)))
+            return (run(a, 90, walkThenStop).at(3) - Vec3(0f, 1.3f, 0f)).length()
+        }
+        val loose = swing(0f)
+        val stiff = swing(0.3f)
+        assertTrue(stiff < loose * 0.5f, "stiffness 0.3: $stiff、なし: $loose")
+    }
+
+    @Test
+    fun bonesWithoutLengthDoNotSpin() {
+        // 長さの無い骨（Hair2 が Hair1 と同じ位置）は回さない
+        val parents = listOf(-1, 0, 1, 2)
+        val rests = listOf(Transform(Vec3(0f, 1f, 0f)), Transform(Vec3(0f, 0.5f, 0f)), Transform(down), Transform(Vec3.ZERO))
+        val nodes = parents.indices.map { i -> Node("n$i", parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i], -1) }
+        val a = Avatar(
+            AvatarMeta("t", "t", "t", true, 1.6f), nodes, IntArray(nodes.size) { it },
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+            Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY,
+            Springs(listOf(spring(1, pull = 0.1f, keep = 0.8f)), emptyList()),
+        )
+        val s = run(a, 120) { f -> Placement(f * 0.05, 0.0, 0.0, Quat.IDENTITY, 1f) }
+        assertTrue(Quat.approxEquals(Quat.IDENTITY, s.pose[2].r), "${s.pose[2].r}")
+    }
+
+    @Test
+    fun rootInsideAColliderDoesNotThrowTheStrand() {
+        // 根元が球の中にあっても、骨の先は球の外へ出るだけで、暴れない
+        val ball = SpringCollider("ball", 1, ColliderShape.SPHERE, 0.06f, 0f, Vec3.ZERO, Quat.IDENTITY, false, false, false)
+        val s = run(avatar(down, listOf(spring(1, pull = 0.2f, keep = 0.5f, radius = 0.01f, colliders = intArrayOf(0))), listOf(ball)), 200)
+        close(Vec3(0f, 1.3f, 0f), s.at(3), 1e-3f)
     }
 }

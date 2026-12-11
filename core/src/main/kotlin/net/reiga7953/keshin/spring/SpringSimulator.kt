@@ -136,11 +136,14 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         private val node: IntArray
         private val parent: IntArray
 
-        /** 根元に鎖が複数あるとき、計算せずに根元に付いて動く点 */
+        /** 計算せずに親に付いて動く点（根元に鎖が複数あるときの根元の子と、長さがほとんど無い骨） */
         private val pinned: BooleanArray
 
         /** 骨の向きを決めるときに向く子（計算する子） */
-        private val aim: Array<IntArray>
+        private var aim: Array<IntArray>
+
+        /** 長さがほとんど無い骨を [pinned] に入れたか（最初のフレームで、モデル空間の長さを見て決める） */
+        private var shaped = false
         val size: Int
 
         // 鎖の位置ごとの値（曲線を掛けたもの）
@@ -171,7 +174,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         // 点の状態
         private val pos: Array<Vec3>
         private val prev: Array<Vec3>
-        private val dir: Array<Vec3>
+
+        /** 前の刻みの骨の向き（親の元の姿勢から見た向き）。stiffness で保つ */
+        private val held: Array<Vec3>
 
         /** 置き直したときの、元の姿勢の向きと重力のなす角（gravityFalloff に使う） */
         private val restAngle: FloatArray
@@ -247,7 +252,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             segLen = FloatArray(size)
             pos = Array(size) { Vec3.ZERO }
             prev = Array(size) { Vec3.ZERO }
-            dir = Array(size) { Vec3.ZERO }
+            held = Array(size) { Vec3.UP }
             restAngle = FloatArray(size)
             rotMemo = Array(size) { Quat.IDENTITY }
             rotStamp = IntArray(size) { -1 }
@@ -258,13 +263,20 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             val parentWorld = if (rootParent < 0) Mat4.identity() else worldOf(rootParent)
             parentRot = parentWorld.rotation()
             prepare(parentWorld)
+            if (!shaped) {
+                // 長さがほとんど無い骨は向きが決まらないので、計算せずに親に付いて動かす
+                for (k in 1 until size) if (segLen[k] < MIN_LENGTH) pinned[k] = true
+                aim = Array(size) { k -> (1 until size).filter { parent[it] == k && !pinned[it] }.toIntArray() }
+                shaped = true
+            }
             val last = lastParent
             if (free == null || turn == null || last == null) {
                 for (k in 0 until size) {
                     pos[k] = anim[k]
                     prev[k] = anim[k]
-                    dir[k] = if (k == 0) Vec3.ZERO else (anim[k] - anim[parent[k]]).normalized()
-                    restAngle[k] = angle(dir[k], down)
+                    if (k == 0) continue
+                    held[k] = mul(scaleW[parent[k]], lt[k]).normalized()
+                    restAngle[k] = angle(anim[k] - anim[parent[k]], down)
                 }
             } else {
                 // 前のフレームからの動き。immobile の割合だけ、根元の親（world なら移動だけ）に付いていく
@@ -366,29 +378,20 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 val cur = pos[k]
                 var next = cur + (cur - prev[k]) * keep[k] + (target - cur) * pull[k]
                 if (!v11 && g != 0f) next += down * (g * len)
-                if (stiffness[k] > 0f) {
-                    next = if (v11) {
-                        // 前の向きを保つ割合
-                        lerp(next, bp + dir[k] * len, stiffness[k])
-                    } else {
-                        // 元の姿勢から離れられる距離を縮める
-                        val away = next - target
-                        val most = len * (1f - stiffness[k]) * 2f
-                        if (away.length() > most) target + away.normalized() * most else next
-                    }
-                }
+                // stiffness: 親から見た前の刻みの向きを、その割合だけ保つ（動きを抑える）
+                if (stiffness[k] > 0f) next = lerp(next, bp + base.rotate(held[k]) * len, stiffness[k])
                 next = limit(k, p, base, bp, next)
                 var d = (next - bp).normalized()
                 if (d == Vec3.ZERO) d = targetDir
                 // 押し出したあと骨の長さに戻すと少し入り込むので、2 回繰り返す
                 repeat(2) {
-                    val pushed = collide(k, bp, bp + d * len, len)
+                    val pushed = collide(k, p, bp, bp + d * len, len)
                     val e = (pushed - bp).normalized()
                     if (e != Vec3.ZERO) d = e
                 }
                 prev[k] = cur
                 pos[k] = bp + d * len
-                dir[k] = d
+                held[k] = base.conjugate().rotate(d)
             }
         }
 
@@ -404,11 +407,12 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                     continue
                 }
                 var d = (pos[k] - bp).normalized()
-                if (d == Vec3.ZERO) d = base(p).rotate(mul(scaleW[p], lt[k])).normalized()
+                val base = base(p)
+                if (d == Vec3.ZERO) d = base.rotate(mul(scaleW[p], lt[k])).normalized()
                 val fixed = bp + d * segLen[k]
                 prev[k] += fixed - pos[k]
                 pos[k] = fixed
-                dir[k] = d
+                held[k] = base.conjugate().rotate(d)
             }
         }
 
@@ -450,11 +454,13 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
 
         /**
          * コライダーから押し出す。骨は親から点までのカプセル（コライダーが bonesAsSphere なら点の球）。
+         * 親の端がもうコライダーの中にあるとき（髪の根元が頭の中にあるなど）は、骨を回しても抜けないので、点の球だけで見る。
          * 平面は、骨の長さを保ったまま、先が平面の上に出るところまで骨を回す
          */
-        private fun collide(k: Int, bp: Vec3, next: Vec3, len: Float): Vec3 {
+        private fun collide(k: Int, p: Int, bp: Vec3, next: Vec3, len: Float): Vec3 {
             var q = next
             val r = radius[k] * radiusScale
+            val rootR = radius[p] * radiusScale
             for (c in colliders.indices) {
                 val kind = shapeKind[c]
                 if (kind == ColliderShape.PLANE) {
@@ -462,12 +468,12 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                     continue
                 }
                 val collider = avatar.springs.colliders[colliders[c]]
-                val s: Float
-                val t: Float
-                if (collider.bonesAsSphere) {
-                    s = 1f
-                    t = closest(q, q, shapeA[c], shapeB[c]).second
-                } else {
+                val rootCore = shapeA[c] + (shapeB[c] - shapeA[c]) * closest(bp, bp, shapeA[c], shapeB[c]).second
+                val rootDist = (bp - rootCore).length()
+                val rootStuck = if (collider.insideBounds) rootDist > shapeRadius[c] - rootR else rootDist < shapeRadius[c] + rootR
+                var s = 1f
+                var t = closest(q, q, shapeA[c], shapeB[c]).second
+                if (!collider.bonesAsSphere && !rootStuck) {
                     val st = closest(bp, q, shapeA[c], shapeB[c])
                     s = st.first
                     t = st.second
@@ -486,8 +492,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                     if (dist <= most) continue
                     away * (-(dist - most) / dist)
                 }
-                // 骨の途中が当たったときは、点を大きめに動かして当たったところを押し出す
-                q += push * (1f / max(s, 0.25f))
+                // 骨の途中が当たったときは、点を大きめに動かして当たったところを押し出す（2 倍まで）
+                q += push * (1f / max(s, 0.5f))
             }
             return q
         }
@@ -502,6 +508,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
 
         /** これより遠くへ 1 フレームで動いたら、瞬間移動として点を置き直す（ブロック） */
         const val TELEPORT = 8f
+
+        /** これより短い骨（m）は向きが決まらないので計算しない */
+        const val MIN_LENGTH = 1e-4f
 
         private val DOWN = Vec3(0f, -1f, 0f)
         private const val PI_F = PI.toFloat()
