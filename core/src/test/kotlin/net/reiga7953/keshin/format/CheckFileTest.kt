@@ -15,7 +15,8 @@ import kotlin.test.assertTrue
  * `./gradlew :core:test --tests "*CheckFileTest*" -Dkeshin.check=<ファイル>` で走らせ、指定がなければ何もしない。
  * サーバー設定で上限を上げたときと同じように読むには `-Dkeshin.maxTriangles=<数>` などを足す
  * （maxTriangles・maxVertices・maxFileBytes・maxModelBytes・maxSpringChains・maxColliders）。
- * `-Dkeshin.simulate=<フレーム数>` を足すと、歩いて回る動きで揺れものを動かし、1 フレームの時間と骨の長さの狂いを出す。
+ * `-Dkeshin.simulate=<フレーム数>` を足すと、歩いて回る動きで揺れものとコンストレイントを動かし（Mod と同じ順番）、
+ * 1 フレームの時間と骨の長さの狂い、コンストレイントで動くノードがいちばん大きく動いた距離を出す。
  * コンストレイントがあれば、初期姿勢のまま解いたときに、動かすノードが初期姿勢からどれだけずれるかを出す
  * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
  * 結果はテストの結果（build/test-results）の標準出力に残る。
@@ -45,8 +46,11 @@ class CheckFileTest {
         if (frames <= 0) return
         val skinner = Skinner(a)
         val sim = SpringSimulator(a, skinner)
+        val solver = ConstraintSolver(a, skinner)
         skinner.update()
         val rest = Array(a.nodes.size) { skinner.globals[it].translation() }
+        val constrained = a.constraints.list.map { it.node }.distinct()
+        val moved = FloatArray(a.nodes.size)
         var nanos = 0L
         for (f in 0 until frames) {
             // 3 m/s で円を描いて歩く
@@ -55,9 +59,13 @@ class CheckFileTest {
             skinner.resetToRest()
             skinner.update()
             val start = System.nanoTime()
+            solver.solveBeforeSprings()
             sim.update(where, 1f / 60f)
+            skinner.update()
+            solver.solveAfterSprings()
             if (f >= frames / 2) nanos += System.nanoTime() - start
             skinner.update()
+            for (n in constrained) moved[n] = maxOf(moved[n], (skinner.globals[n].translation() - rest[n]).length())
         }
         // 揺れものは回すだけなので、どの骨も親からの長さは初期姿勢と同じ
         var worst = 0f
@@ -73,10 +81,13 @@ class CheckFileTest {
                 worstNode = n
             }
         }
-        println("揺れもの: 1 フレーム平均 ${"%.3f".format(nanos / 1e6 / (frames - frames / 2))} ms、骨の長さのずれの最大 ${"%.6f".format(worst)} m")
+        println("揺れもの・コンストレイント: 1 フレーム平均 ${"%.3f".format(nanos / 1e6 / (frames - frames / 2))} ms、骨の長さのずれの最大 ${"%.6f".format(worst)} m")
         if (worstNode >= 0) {
             val p = a.nodes[worstNode].parent
             println("  いちばんずれた骨: ${a.nodes[worstNode].name}（親 ${a.nodes[p].name}、親の拡大 ${skinner.globals[p].scale()}、初期の長さ ${(rest[worstNode] - rest[p]).length()} m）")
+        }
+        for (n in constrained.sortedByDescending { moved[it] }.take(8)) {
+            println("  コンストレイントで動くノード ${a.nodes[n].name}: 初期姿勢からいちばん離れた距離 ${"%.4f".format(moved[n])} m")
         }
     }
 
