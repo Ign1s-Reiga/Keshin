@@ -13,4 +13,6 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // C# の変換ツールが書いた見本（samples/）を読むテストがあるので、見本が変われば走り直す
+    inputs.dir(rootProject.file("samples"))
 }

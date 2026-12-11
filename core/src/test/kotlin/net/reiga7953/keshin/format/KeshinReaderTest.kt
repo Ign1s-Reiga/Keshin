@@ -4,6 +4,7 @@ import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.AlphaMode
+import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.ImageFormat
 import net.reiga7953.keshin.model.MagFilter
@@ -31,8 +32,16 @@ class KeshinReaderTest {
     }
 
     @Test
-    fun readsTheModel() {
-        val a = KeshinReader.read(TestKeshin().build())
+    fun readsTheModel() = checkModel(KeshinReader.read(TestKeshin().build()))
+
+    /**
+     * [TestKeshin] の中身を読んだ値。C# が書いた同じ中身の見本（[SampleFilesTest]）にも使う。
+     * [weights] は頂点ごとに 4 つの骨の重みで、読み込みは合計を 1 に直し、全部 0 なら 1 本目を 1 にする。
+     */
+    fun checkModel(
+        a: Avatar,
+        weights: FloatArray = floatArrayOf(1f, 0f, 0f, 0f, 128 / 255f, 127 / 255f, 0f, 0f, 1f, 0f, 0f, 0f, 0.5f, 0.5f, 0f, 0f),
+    ) {
         assertEquals("テスト", a.meta.name)
         assertEquals("me", a.meta.author)
         assertEquals("unity", a.meta.source)
@@ -74,8 +83,7 @@ class KeshinReaderTest {
         assertEquals(4, p.vertexCount)
         assertContentEquals(intArrayOf(0, 1, 2, 0, 2, 3), p.indices)
         assertContentEquals(intArrayOf(0, 1, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 3, 14, 0, 0), p.joints)
-        // 合計を 1 に直す。全部 0 なら 1 本目を 1 にする
-        assertClose(floatArrayOf(1f, 0f, 0f, 0f, 128 / 255f, 127 / 255f, 0f, 0f, 1f, 0f, 0f, 0f, 0.5f, 0.5f, 0f, 0f), p.weights)
+        assertClose(weights, p.weights)
         assertClose(floatArrayOf(-0.1f, 1f, 0f, 0.1f, 1f, 0f, 0.1f, 1.2f, 0f, -0.1f, 1.2f, 0f), p.positions)
         assertClose(floatArrayOf(0f, 1f, 1f, 1f, 1f, 0f, 0f, 0f), p.uv0)
         assertNull(p.uv1)
@@ -101,8 +109,10 @@ class KeshinReaderTest {
     }
 
     @Test
-    fun readsMaterialsImagesAndHumanoid() {
-        val a = KeshinReader.read(TestKeshin().build())
+    fun readsMaterialsImagesAndHumanoid() = checkMaterialsImagesAndHumanoid(KeshinReader.read(TestKeshin().build()))
+
+    /** [TestKeshin] のマテリアル・画像・Humanoid を読んだ値。C# が書いた見本にも使う */
+    fun checkMaterialsImagesAndHumanoid(a: Avatar) {
         val (body, hat, blue) = a.materials
         assertEquals("Body", body.name)
         assertEquals(Shading.TOON, body.shading)

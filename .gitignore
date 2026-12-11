@@ -11,3 +11,5 @@ mod/run-server/
 # 生成物
 *.ksn
 *.keshin
+# 見本のファイルはコミットする（C# のテストが作り、Kotlin のテストが読む）
+!samples/*.keshin

@@ -1,9 +1,11 @@
-using System.IO.Compression;
 using Keshin.Format.Writing;
 
 namespace Keshin.Format.Tests;
 
-/// <summary>テスト用の小さな画像</summary>
+/// <summary>
+/// テスト用の小さな画像。見本のファイル（samples/）にも入るので、.NET の版で中身が変わらないように
+/// 圧縮はせず、zlib の「圧縮なし」のブロックで書く。
+/// </summary>
 internal static class TestImages
 {
     /// <summary>4×2 の JPEG（Pillow で作ったもの）</summary>
@@ -28,9 +30,6 @@ internal static class TestImages
                 for (var c = 0; c < channels; c++) raw.WriteByte((byte)(x * 40 + y * 20 + c * 60));
             }
         }
-        var z = new MemoryStream();
-        using (var zs = new ZLibStream(z, CompressionLevel.Optimal, leaveOpen: true)) raw.WriteTo(zs);
-
         var o = new MemoryStream();
         o.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
         var ihdr = new byte[13];
@@ -39,8 +38,49 @@ internal static class TestImages
         ihdr[8] = 8;
         ihdr[9] = (byte)colorType;
         Chunk(o, "IHDR", ihdr);
-        Chunk(o, "IDAT", z.ToArray());
+        Chunk(o, "IDAT", ZlibStored(raw.ToArray()));
         Chunk(o, "IEND", Array.Empty<byte>());
+        return o.ToArray();
+    }
+
+    /// <summary>見出し（SOF0）だけの JPEG。検査も読み込みも見出しから大きさを読むだけなので、これで足りる（Kotlin の TestKeshin と同じ）</summary>
+    public static byte[] FakeJpeg(int width, int height) => new byte[]
+    {
+        0xFF, 0xD8,
+        0xFF, 0xC0, 0, 17, 8, (byte)(height >> 8), (byte)height, (byte)(width >> 8), (byte)width,
+        3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
+        0xFF, 0xD9,
+    };
+
+    /// <summary>zlib（RFC 1950）で、Deflate の「圧縮なし」のブロックだけを使って包む</summary>
+    private static byte[] ZlibStored(byte[] data)
+    {
+        var o = new MemoryStream();
+        o.WriteByte(0x78);
+        o.WriteByte(0x01);
+        var pos = 0;
+        do
+        {
+            var len = Math.Min(65535, data.Length - pos);
+            var last = pos + len >= data.Length;
+            o.WriteByte((byte)(last ? 1 : 0));
+            o.WriteByte((byte)len);
+            o.WriteByte((byte)(len >> 8));
+            o.WriteByte((byte)~len);
+            o.WriteByte((byte)(~len >> 8));
+            o.Write(data, pos, len);
+            pos += len;
+        }
+        while (pos < data.Length);
+        uint a = 1, b = 0;
+        foreach (var x in data)
+        {
+            a = (a + x) % 65521;
+            b = (b + a) % 65521;
+        }
+        var adler = new byte[4];
+        BigEndian(adler, 0, (int)((b << 16) | a));
+        o.Write(adler);
         return o.ToArray();
     }
 

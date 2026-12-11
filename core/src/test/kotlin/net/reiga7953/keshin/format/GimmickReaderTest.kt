@@ -5,6 +5,7 @@ import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.ColliderShape
 import net.reiga7953.keshin.model.ConditionMode
 import net.reiga7953.keshin.model.ControlType
+import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.ImmobileType
 import net.reiga7953.keshin.model.Integration
 import net.reiga7953.keshin.model.LimitType
@@ -13,6 +14,7 @@ import net.reiga7953.keshin.model.MultiChild
 import net.reiga7953.keshin.model.ParamType
 import net.reiga7953.keshin.model.Permission
 import net.reiga7953.keshin.model.PhysBoneVersion
+import net.reiga7953.keshin.model.Springs
 import net.reiga7953.keshin.model.TrackKind
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -30,8 +32,10 @@ class GimmickReaderTest {
     private fun TestKeshin.track(clip: Int, track: Int = 0) = gimmick.a("clips").at(clip).a("tracks").at(track)
 
     @Test
-    fun readsTheGimmick() {
-        val g = KeshinReader.read(TestKeshin().build()).gimmick
+    fun readsTheGimmick() = checkGimmick(KeshinReader.read(TestKeshin().build()).gimmick)
+
+    /** [TestKeshin] の gimmick.json を読んだ値。C# が書いた見本（[SampleFilesTest]）にも使う */
+    fun checkGimmick(g: Gimmick) {
         assertContentEquals(intArrayOf(0), g.hidden)
         assertEquals(listOf("Hat", "Smile", "Outfit"), g.parameters.map { it.name })
         assertEquals(listOf(ParamType.BOOL, ParamType.FLOAT, ParamType.INT), g.parameters.map { it.type })
@@ -166,8 +170,10 @@ class GimmickReaderTest {
     }
 
     @Test
-    fun readsSprings() {
-        val s = KeshinReader.read(TestKeshin().build()).springs
+    fun readsSprings() = checkSprings(KeshinReader.read(TestKeshin().build()).springs)
+
+    /** [TestKeshin] の springs.json を読んだ値。C# が書いた見本にも使う */
+    fun checkSprings(s: Springs) {
         val hair = s.springs.single()
         assertEquals("Hair", hair.name)
         assertEquals(PhysBoneVersion.V1_1, hair.version)

@@ -54,6 +54,219 @@ internal static class TestAvatars
     private const float Inf = float.PositiveInfinity;
 
     /// <summary>
+    /// 見本 samples/full.keshin の中身。Kotlin の TestKeshin と同じアバター（ノード 18 個、スキンとシェイプキー付きの体、
+    /// 帽子、マテリアル 3 つ、PNG と透明度付き JPEG、アイコン、ギミック、揺れもの）。
+    /// 違うのは骨の重みだけで、書き出しは合計 255 に丸めるので (100, 100) ではなく (128, 127) になる。
+    /// </summary>
+    public static Avatar Sample()
+    {
+        var a = new Avatar();
+        a.Meta.Name = "テスト";
+        a.Meta.Author = "me";
+        a.Meta.Source = "unity";
+        a.Meta.LicenseConfirmed = true;
+        a.Meta.BaseHeight = 1.5f;
+
+        string[] names =
+        {
+            "Hat", "Root", "Hips", "Spine", "Head",
+            "LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand",
+            "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot", "Body",
+        };
+        int[] parent = { 4, -1, 1, 2, 3, 3, 5, 6, 3, 8, 9, 2, 11, 12, 2, 14, 15, 1 };
+        for (var i = 0; i < names.Length; i++)
+        {
+            var node = new Node(names[i]) { Translation = new Vector3(0, i == 2 ? 0.9f : 0.1f, 0) };
+            for (var c = 0; c < parent.Length; c++) if (parent[c] == i) node.Children.Add(c);
+            a.Nodes.Add(node);
+        }
+        a.Nodes[0].Rotation = new Quaternion(0, 0.70710677f, 0, 0.70710677f);
+        a.Nodes[0].Mesh = 1;
+        a.Nodes[1].Scale = new Vector3(2, 2, 2);
+        a.Nodes[17].Mesh = 0;
+        a.Nodes[17].Skin = 0;
+        for (var i = 2; i <= 16; i++) a.Humanoid[Enum.Parse<HumanBone>(names[i])] = i;
+
+        // 骨 15 本（Hips～RightFoot）。逆バインド行列は j 番の骨の平行移動を (0, -j, 0) にしたもの
+        var skin = new Skin();
+        for (var j = 0; j < 15; j++)
+        {
+            skin.Joints.Add(2 + j);
+            skin.InverseBindMatrices.Add(Matrix4x4.CreateTranslation(0, -j, 0));
+        }
+        a.Skins.Add(skin);
+
+        // 体: 4 頂点の四角形
+        var body = new Primitive
+        {
+            Material = 0,
+            Positions = new[] { new Vector3(-0.1f, 1f, 0), new Vector3(0.1f, 1f, 0), new Vector3(0.1f, 1.2f, 0), new Vector3(-0.1f, 1.2f, 0) },
+            Normals = new[] { Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ },
+            Uv0 = new[] { new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0), new Vector2(0, 0) },
+            Joints = new[] { 0, 1, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 3, 14, 0, 0 },
+            Weights = new[] { 1f, 0, 0, 0, 128 / 255f, 127 / 255f, 0, 0, 0, 0, 0, 0, 0.5f, 0.5f, 0, 0 },
+            Indices = new[] { 0, 1, 2, 0, 2, 3 },
+        };
+        var smile = new Vector3(0, 0.01f, 0);
+        body.Morphs.Add(new MorphTarget(new[] { smile, smile, smile, smile }));
+        var bodyMesh = new Mesh();
+        bodyMesh.Primitives.Add(body);
+        bodyMesh.MorphNames.Add("Smile");
+        bodyMesh.MorphWeights.Add(0.25f);
+        a.Meshes.Add(bodyMesh);
+
+        // 帽子: スキンのない三角形。2 つ目の UV と頂点カラー
+        var hat = new Primitive
+        {
+            Material = 1,
+            Positions = new[] { new Vector3(0, 0, 0), new Vector3(0.1f, 0, 0), new Vector3(0, 0.1f, 0) },
+            Normals = new[] { Vector3.UnitY, Vector3.UnitY, Vector3.UnitY },
+            Uv0 = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 1) },
+            Uv1 = new[] { new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f) },
+            Colors = new[] { new Vector4(1, 0, 0, 1), new Vector4(0, 1, 0, 1), new Vector4(0, 0, 1, 51 / 255f) },
+            Indices = new[] { 0, 1, 2 },
+        };
+        var hatMesh = new Mesh();
+        hatMesh.Primitives.Add(hat);
+        a.Meshes.Add(hatMesh);
+
+        a.Materials.Add(new Material("Body")
+        {
+            Image = 0, Sampler = new Sampler(Sampler.Nearest, 9984, Sampler.ClampToEdge, Sampler.Repeat),
+            AlphaMode = AlphaMode.Mask, AlphaCutoff = 0.3f, DoubleSided = true, ShadeColor = new Vector3(0.5f, 0.4f, 0.6f),
+        });
+        a.Materials.Add(new Material("Hat") { Shading = Shading.Unlit, BaseColor = new Vector4(1, 0, 0, 1) });
+        a.Materials.Add(new Material("Hat-Blue") { Image = 1, Emissive = new Vector3(0.1f, 0.2f, 0.3f), AlphaMode = AlphaMode.Blend });
+
+        a.Images.Add(new Image(ImageFormat.Png, TestImages.Png(4, 2), 4, 2));
+        a.Images.Add(new Image(ImageFormat.Jpeg, TestImages.FakeJpeg(8, 6), 8, 6, TestImages.Png(8, 6, 0)));
+        a.Icons.Add(new Image(ImageFormat.Png, TestImages.Png(2, 2), 2, 2));
+
+        SampleGimmick(a.Gimmick);
+        SampleSprings(a.Springs);
+        return a;
+    }
+
+    private static void SampleGimmick(Gimmick g)
+    {
+        g.Hidden.Add(0);
+        g.Parameters.Add(new AvatarParameter("Hat", ParamType.Bool) { Saved = true, Synced = true });
+        g.Parameters.Add(new AvatarParameter("Smile", ParamType.Float) { Default = 0.5f });
+        g.Parameters.Add(new AvatarParameter("Outfit", ParamType.Int) { Default = 2 });
+
+        var hatOn = new AnimClip("HatOn", 0f);
+        hatOn.Tracks.Add(new Track(TrackKind.Active, 0, new[] { 0f, 1f, Inf, Inf }));
+        g.Clips.Add(hatOn);
+        var hatBlue = new AnimClip("HatBlue", 1f);
+        var swap = new Track(TrackKind.Material, 0, new[] { 0f, 0f, Inf, Inf, 0.5f, 1f, Inf, Inf }) { Slot = 0 };
+        swap.Materials.AddRange(new[] { 1, 2 });
+        hatBlue.Tracks.Add(swap);
+        g.Clips.Add(hatBlue);
+        var smile = new AnimClip("Smile", 1f) { Loop = true };
+        smile.Tracks.Add(new Track(TrackKind.Morph, 17, new[] { 0f, 0f, 0f, 0f, 1f, 1f, 0f, 0f }) { Morph = 0 });
+        smile.Tracks.Add(new Track(TrackKind.Rotation, 4, new[] { 0f, 1f, 0f, 0f }) { Component = 3 });
+        g.Clips.Add(smile);
+
+        var hat = new AnimLayer("Hat");
+        var off = new AnimState("Off");
+        var toOn = new Transition { Destination = 1 };
+        toOn.Conditions.Add(new Condition(0, ConditionMode.If));
+        off.Transitions.Add(toOn);
+        var on = new AnimState("On") { Motion = new ClipMotion(0) };
+        var exit = new Transition();
+        exit.Conditions.Add(new Condition(0, ConditionMode.IfNot));
+        on.Transitions.Add(exit);
+        hat.States.Add(off);
+        hat.States.Add(on);
+        g.Layers.Add(hat);
+
+        var face = new AnimLayer("Face") { Weight = 0.5f };
+        var blend = new Blend1DMotion(1);
+        blend.Children.Add(new BlendChild(0f, 1));
+        blend.Children.Add(new BlendChild(1f, 2));
+        face.States.Add(new AnimState("Blend") { Speed = 2f, WriteDefaults = false, TimeParameter = 1, Motion = blend });
+        var any = new Transition { Destination = 0, Duration = 0.25f, HasExitTime = true, ExitTime = 0.75f };
+        any.Conditions.Add(new Condition(2, ConditionMode.Greater, 1f));
+        face.AnyState.Add(any);
+        g.Layers.Add(face);
+
+        var root = new ExpressionMenu("Root");
+        root.Controls.Add(new MenuControl("帽子", ControlType.Toggle) { Parameter = 0, Icon = 0 });
+        root.Controls.Add(new MenuControl("Face", ControlType.SubMenu) { SubMenu = 1 });
+        g.Menus.Add(root);
+        var faceMenu = new ExpressionMenu("Face");
+        var radial = new MenuControl("Smile", ControlType.Radial);
+        radial.SubParameters.Add(1);
+        faceMenu.Controls.Add(radial);
+        g.Menus.Add(faceMenu);
+        g.Expressions.Add(new Expression("Happy") { Gesture = 3, Clip = 2 });
+        g.Expressions.Add(new Expression("Default"));
+    }
+
+    private static void SampleSprings(SpringSet s)
+    {
+        var hair = new Spring("Hair", PhysBoneVersion.V1_1, 4)
+        {
+            Integration = Integration.Advanced,
+            Pull = new SpringValue(0.2f, new[] { 0f, 1f, 0f, 0f, 1f, 0.5f, 0f, 0f }),
+            SpringForce = 0.8f,
+            Gravity = 0.1f,
+            Radius = 0.02f,
+            Endpoint = new Vector3(0, 0.1f, 0),
+            Limit = new SpringLimit(LimitType.Angle) { MaxAngle = new SpringValue(45f, new[] { 0f, 1f, Inf, Inf }), Rotation = new Vector3(0, 10, 0) },
+            AllowGrabbing = Permission.Self,
+            Parameter = "Hair",
+        };
+        hair.Ignore.Add(0);
+        hair.Colliders.Add(0);
+        s.Springs.Add(hair);
+        s.Colliders.Add(new SpringCollider("Head", 4, ColliderShape.Sphere) { Radius = 0.09f, Position = new Vector3(0, 0.07f, 0), Global = true });
+        s.Colliders.Add(new SpringCollider("Floor", 1, ColliderShape.Plane));
+    }
+
+    /// <summary>
+    /// 見本 samples/minimal.keshin の中身。Humanoid の必須の骨 15 個と体のノード、骨 1 本のスキン、三角形 1 枚。
+    /// マテリアル・画像・ギミック・揺れものはない（必須の骨はノードが要るので、ノードはこれより減らせない）。
+    /// </summary>
+    public static Avatar Minimal()
+    {
+        var a = new Avatar();
+        a.Meta.Name = "minimal";
+        a.Meta.BaseHeight = 1f;
+        string[] names =
+        {
+            "Hips", "Spine", "Head", "LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand",
+            "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot", "Body",
+        };
+        int[] parent = { -1, 0, 1, 1, 3, 4, 1, 6, 7, 0, 9, 10, 0, 12, 13, 0 };
+        for (var i = 0; i < names.Length; i++)
+        {
+            var node = new Node(names[i]);
+            for (var c = 0; c < parent.Length; c++) if (parent[c] == i) node.Children.Add(c);
+            a.Nodes.Add(node);
+            if (i < 15) a.Humanoid[Enum.Parse<HumanBone>(names[i])] = i;
+        }
+        a.Nodes[15].Mesh = 0;
+        a.Nodes[15].Skin = 0;
+        var skin = new Skin();
+        skin.Joints.Add(0);
+        skin.InverseBindMatrices.Add(Matrix4x4.Identity);
+        a.Skins.Add(skin);
+        var mesh = new Mesh();
+        mesh.Primitives.Add(new Primitive
+        {
+            Positions = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0) },
+            Normals = new[] { Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ },
+            Uv0 = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 1) },
+            Joints = new int[12],
+            Weights = new[] { 1f, 0, 0, 0, 1f, 0, 0, 0, 1f, 0, 0, 0 },
+            Indices = new[] { 0, 1, 2 },
+        });
+        a.Meshes.Add(mesh);
+        return a;
+    }
+
+    /// <summary>
     /// 書き出す前の検査を通る、ひととおりそろったアバター。
     /// ノードは 22 個（Armature の下に Humanoid の骨、頭に帽子 Hat と髪 Hair_Root・Hair_Tip、根に体 Body）。
     /// 体はスキンとシェイプキー付き、帽子はスキンなし。マテリアル 3 つ、PNG と透明度付き JPEG、アイコン 1 枚、ギミック、揺れもの。
