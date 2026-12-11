@@ -22,6 +22,7 @@ import net.minecraft.util.Mth
 import net.minecraft.world.entity.HumanoidArm
 import net.minecraft.world.entity.player.Player
 import net.neoforged.bus.api.IEventBus
+import net.neoforged.neoforge.client.event.RenderArmEvent
 import net.neoforged.neoforge.client.event.RenderPlayerEvent
 
 /**
@@ -41,6 +42,10 @@ object AvatarRenderHook {
 
     fun register(bus: IEventBus) {
         bus.addListener(RenderPlayerEvent.Pre::class.java) { e -> onRenderPlayer(e) }
+        // 一人称の素手の腕（バニラのスキン）は、アバターを着ている間は出さない。アバターの腕を出すのはまだ
+        bus.addListener(RenderArmEvent::class.java) { e ->
+            if (ClientAvatarManager.loaded.containsKey(e.avatar.uuid)) e.isCanceled = true
+        }
     }
 
     /** フレームの初めに呼ぶ（RenderFrameEvent.Pre。鏡を描くより前） */
