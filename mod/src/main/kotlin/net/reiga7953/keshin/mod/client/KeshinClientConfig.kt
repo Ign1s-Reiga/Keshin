@@ -45,6 +45,17 @@ object KeshinClientConfig {
 
     init { BUILDER.pop() }
 
+    init { BUILDER.push("display") }
+
+    val MAX_TEXTURE_SIZE: ModConfigSpec.IntValue = BUILDER
+        .comment(
+            "ほかの人のアバターを表示するとき、1 辺がこれより大きいテクスチャを縮小する（px）。",
+            "自分のアバターには掛けない。受け取ったファイルは元のまま残す。メモリが足りないときに下げる。",
+        )
+        .defineInRange("maxTextureSize", 2048, 64, 2048)
+
+    init { BUILDER.pop() }
+
     val SPEC: ModConfigSpec = BUILDER.build()
 
     /** 今の設定。設定を読めないとき（読み込み前など）は初期値 */
@@ -58,4 +69,7 @@ object KeshinClientConfig {
             stunServers = STUN_SERVERS.get(),
         )
     }.getOrDefault(P2pSettings())
+
+    /** ほかの人のアバターのテクスチャの上限（px）。設定を読めないときは初期値 */
+    fun maxTextureSize(): Int = runCatching { MAX_TEXTURE_SIZE.get() }.getOrDefault(2048)
 }

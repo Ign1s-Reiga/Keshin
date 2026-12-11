@@ -48,5 +48,8 @@
   "keshin.configuration.whitelist": "Whitelist (UUIDs)",
   "keshin.configuration.maxPeers": "Max peers",
   "keshin.configuration.uploadKiBPerSec": "Upload limit (KB/s)",
-  "keshin.configuration.stunServers": "STUN servers"
+  "keshin.configuration.stunServers": "STUN servers",
+  "keshin.configuration.display": "Display",
+  "keshin.configuration.display.button": "Open",
+  "keshin.configuration.maxTextureSize": "Texture size limit for others' avatars (px)"
 }

@@ -40,8 +40,9 @@ import java.util.concurrent.Executors
 /**
  * 読み込み済みのアバター 1 体ぶん。姿勢・ギミック・エモートの計算は [driver] がまとめて行う。
  * [hash] はアバターの識別子（目録の SHA-256）。
+ * [own] は自分のアバターか。ほかの人のアバターだけ、テクスチャをクライアント設定の上限まで縮める。
  */
-class LoadedAvatar(val hash: String, val avatar: Avatar) {
+class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = false) {
     val driver = AvatarDriver(avatar)
 
     /** GPU 側のテクスチャ。描画スレッドで初めて使うときに作る（AvatarRenderHook） */
@@ -154,7 +155,7 @@ object ClientAvatarManager {
                     }
                     saveParams()
                     mine = Mine(manifest)
-                    val la = LoadedAvatar(manifest.id, avatar)
+                    val la = LoadedAvatar(manifest.id, avatar, own = true)
                     loadParams(la)
                     replace(selfId, la)
                     ClientP2p.serve(manifest, cache.path(manifest.fileHashHex))

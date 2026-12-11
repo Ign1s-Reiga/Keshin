@@ -48,5 +48,8 @@
   "keshin.configuration.whitelist": "ホワイトリスト（UUID）",
   "keshin.configuration.maxPeers": "同時接続数",
   "keshin.configuration.uploadKiBPerSec": "上りの上限（KB/秒）",
-  "keshin.configuration.stunServers": "STUN サーバー"
+  "keshin.configuration.stunServers": "STUN サーバー",
+  "keshin.configuration.display": "表示",
+  "keshin.configuration.display.button": "開く",
+  "keshin.configuration.maxTextureSize": "ほかの人のテクスチャの上限（px）"
 }
