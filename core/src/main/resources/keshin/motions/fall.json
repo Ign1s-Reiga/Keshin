@@ -1,0 +1,31 @@
+{
+  "format": "keshin-motion",
+  "version": 1,
+  "name": "fall",
+  "length": 1.0,
+  "keys": [0.0],
+  "bones": {
+    "hips": [[0.0, 0.0, 0.0]],
+    "spine": [[-3.0, 0.0, 0.0]],
+    "chest": [[-2.0, 0.0, 0.0]],
+    "neck": [[2.5, 0.0, 0.0]],
+    "head": [[2.5, 0.0, 0.0]],
+    "leftShoulder": [[0.0, 0.0, 0.0]],
+    "leftUpperArm": [[-10.0, 0.0, -45.0]],
+    "leftLowerArm": [[0.0, -20.0, 0.0]],
+    "leftHand": [[0.0, 0.0, 0.0]],
+    "rightShoulder": [[0.0, 0.0, 0.0]],
+    "rightUpperArm": [[-10.0, 0.0, 45.0]],
+    "rightLowerArm": [[0.0, 20.0, 0.0]],
+    "rightHand": [[0.0, 0.0, 0.0]],
+    "leftUpperLeg": [[-15.0, 0.0, 0.0]],
+    "leftLowerLeg": [[25.0, 0.0, 0.0]],
+    "leftFoot": [[10.0, 0.0, 0.0]],
+    "leftToes": [[0.0, 0.0, 0.0]],
+    "rightUpperLeg": [[-5.0, 0.0, 0.0]],
+    "rightLowerLeg": [[35.0, 0.0, 0.0]],
+    "rightFoot": [[15.0, 0.0, 0.0]],
+    "rightToes": [[0.0, 0.0, 0.0]]
+  },
+  "hips": [[0.0, 0.0334, 0.0]]
+}
