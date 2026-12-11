@@ -1,0 +1,57 @@
+package net.reiga7953.keshin.mod.client
+
+import com.mojang.blaze3d.platform.InputConstants
+import net.reiga7953.keshin.mod.KeshinMod
+import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
+import net.minecraft.client.KeyMapping
+import net.neoforged.api.distmarker.Dist
+import net.neoforged.bus.api.IEventBus
+import net.neoforged.fml.ModContainer
+import net.neoforged.fml.common.Mod
+import net.neoforged.fml.config.ModConfig
+import net.neoforged.neoforge.client.gui.ConfigurationScreen
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent
+import net.neoforged.neoforge.client.event.ClientTickEvent
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent
+import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent
+import net.neoforged.neoforge.common.NeoForge
+import org.lwjgl.glfw.GLFW
+
+/** クライアントだけの入口。専用サーバーでは読み込まれない。 */
+@Mod(value = KeshinMod.MOD_ID, dist = [Dist.CLIENT])
+class KeshinModClient(modBus: IEventBus, container: ModContainer) {
+
+    init {
+        // P2P とホワイトリストの設定。Mod 一覧の「設定」から変えられるようにする（26.2 要確認: ConfigurationScreen）
+        container.registerConfig(ModConfig.Type.CLIENT, KeshinClientConfig.SPEC)
+        container.registerExtensionPoint(IConfigScreenFactory::class.java, IConfigScreenFactory { c, parent -> ConfigurationScreen(c, parent) })
+
+        modBus.addListener(RegisterKeyMappingsEvent::class.java) { e ->
+            e.registerCategory(KeshinKeys.CATEGORY)
+            e.register(KeshinKeys.ACTION_MENU)
+        }
+        modBus.addListener(RegisterClientPayloadHandlersEvent::class.java, ClientNetwork::register)
+        modBus.addListener(RegisterGuiLayersEvent::class.java) { e ->
+            e.registerAboveAll(KeshinMod.id("action_menu")) { graphics, delta -> ActionMenuOverlay.render(graphics, delta) }
+        }
+
+        val bus = NeoForge.EVENT_BUS
+        bus.addListener(ClientTickEvent.Post::class.java) { _ ->
+            ActionMenuController.tick()
+            ClientAvatarManager.tick()
+        }
+        bus.addListener(ClientPlayerNetworkEvent.LoggingIn::class.java) { _ -> ClientAvatarManager.onJoin() }
+        bus.addListener(ClientPlayerNetworkEvent.LoggingOut::class.java) { _ -> ClientAvatarManager.onLeave() }
+        ActionMenuController.registerInputEvents(bus)
+        AvatarRenderHook.register(bus)
+    }
+}
+
+object KeshinKeys {
+    val CATEGORY = KeyMapping.Category(KeshinMod.id("main"))
+
+    /** 押すたびに ActionMenu を開閉する */
+    val ACTION_MENU = KeyMapping("key.keshin.action_menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, CATEGORY)
+}

@@ -1,0 +1,60 @@
+package net.reiga7953.keshin.format
+
+/**
+ * `.keshin` の上限。サーバー設定から上書きできる。
+ * 既定値は設計書の「上限の案」。マテリアル枠の多さは上限ではなく変換時の注意で知らせる。
+ */
+data class KeshinLimits(
+    val maxFileBytes: Int = 100 * 1024 * 1024,
+    val maxTriangles: Int = 70_000,
+    val maxVertices: Int = 120_000,
+    /** 差し替え用のマテリアルも含む */
+    val maxMaterials: Int = 512,
+    /** プリミティブ（物体×マテリアル枠）の数 */
+    val maxMeshes: Int = 512,
+    /** 骨にするノードの数。衣装を足した改変アバターを考えた値 */
+    val maxBones: Int = 1024,
+    val maxTextures: Int = 512,
+    val maxTextureSize: Int = 2048,
+    /** 全テクスチャを展開したときのメモリの合計（RGBA）。数ではなくこれで重さを縛る */
+    val maxTextureMemoryBytes: Long = 256L * 1024 * 1024,
+    val maxMorphs: Int = 512,
+    val maxSpringChains: Int = 64,
+    val maxParameters: Int = 256,
+    val maxClips: Int = 512,
+    val maxTracksPerClip: Int = 512,
+    val maxKeysPerTrack: Int = 4096,
+    val maxLayers: Int = 64,
+    val maxStatesPerLayer: Int = 256,
+    val maxTransitions: Int = 64,
+    val maxMenus: Int = 128,
+    val maxIcons: Int = 128,
+    val maxIconSize: Int = 256,
+    val maxStringBytes: Int = 256,
+    // ---- 設計書「画像と大きさの上限」と「上限の案」
+    /** ノード（骨と物体）の数 */
+    val maxNodes: Int = 4096,
+    /** 展開した tar 全体。展開しながら数え、超えた時点で止める */
+    val maxExtractedBytes: Long = 256L * 1024 * 1024,
+    val maxManifestBytes: Int = 64 * 1024,
+    val maxModelBytes: Int = 128 * 1024 * 1024,
+    val maxGimmickBytes: Int = 16 * 1024 * 1024,
+    /** 設計書に値がないので、gimmick.json と同じにした */
+    val maxSpringsBytes: Int = 16 * 1024 * 1024,
+    /** 画像 1 枚のファイル（テクスチャ・透明度・アイコン） */
+    val maxImageFileBytes: Int = 32 * 1024 * 1024,
+    val maxExpressions: Int = 64,
+    val maxMenuControls: Int = 16,
+    val maxConditions: Int = 16,
+    val maxBlendChildren: Int = 32,
+    val maxSubParameters: Int = 4,
+    val maxColliders: Int = 64,
+    val maxGlobalColliders: Int = 4,
+) {
+    companion object {
+        val DEFAULT = KeshinLimits()
+    }
+}
+
+/** 形式違反や上限超えのときに投げる。メッセージはログやチャットにそのまま出せる。 */
+class KeshinFormatException(message: String) : Exception(message)

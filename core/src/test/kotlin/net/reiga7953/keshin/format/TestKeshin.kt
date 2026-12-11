@@ -1,0 +1,274 @@
+package net.reiga7953.keshin.format
+
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.util.zip.CRC32
+import java.util.zip.DeflaterOutputStream
+
+/**
+ * テスト用の `.keshin` の見本。設計書の仕様どおりの正しいファイルを組み、テストは JSON や中身を少し書き換えてから [build] する。
+ *
+ * ノード（番号・名前・親）:
+ * 0 Hat（親は Head。親より番号が小さい）、1 Root、2 Hips、3 Spine、4 Head、
+ * 5〜7 左腕、8〜10 右腕、11〜13 左脚、14〜16 右脚、17 Body（スキン付きのメッシュ）
+ */
+class TestKeshin {
+    val glb = TestGlb()
+    val manifest: MutableMap<String, Any?>
+    var gimmick: MutableMap<String, Any?>?
+    var springs: MutableMap<String, Any?>?
+
+    /** tar に入れる画像（名前と中身） */
+    val images: MutableList<Pair<String, ByteArray>> = mutableListOf()
+
+    /** 体のメッシュの accessor の番号 */
+    val bodyPositions: Int
+    val bodyJoints: Int
+    val bodyWeights: Int
+
+    init {
+        val names = listOf(
+            "Hat", "Root", "Hips", "Spine", "Head",
+            "LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand",
+            "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot", "Body",
+        )
+        val parent = intArrayOf(4, -1, 1, 2, 3, 3, 5, 6, 3, 8, 9, 2, 11, 12, 2, 14, 15, 1)
+        val nodes = names.mapIndexed { i, name ->
+            val n = obj("name" to name)
+            val children = parent.indices.filter { parent[it] == i }
+            if (children.isNotEmpty()) n["children"] = arr(*children.toTypedArray())
+            n["translation"] = arr(0f, if (i == 2) 0.9f else 0.1f, 0f)
+            n
+        }.toMutableList<Any?>()
+        nodes.at(0)["rotation"] = arr(0f, 0.70710677f, 0f, 0.70710677f)
+        nodes.at(0)["mesh"] = 1
+        nodes.at(1)["scale"] = arr(2f, 2f, 2f)
+        nodes.at(17)["mesh"] = 0
+        nodes.at(17)["skin"] = 0
+
+        // 体: 4 頂点の四角形。重みは (1,0)、(128,127)、全部 0、(100,100)
+        bodyPositions = glb.floats("VEC3", -0.1f, 1f, 0f, 0.1f, 1f, 0f, 0.1f, 1.2f, 0f, -0.1f, 1.2f, 0f)
+        val bodyNormals = glb.floats("VEC3", 0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f)
+        val bodyUv = glb.floats("VEC2", 0f, 1f, 1f, 1f, 1f, 0f, 0f, 0f)
+        bodyJoints = glb.shorts4(0, 1, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 3, 14, 0, 0)
+        bodyWeights = glb.bytes4(true, 255, 0, 0, 0, 128, 127, 0, 0, 0, 0, 0, 0, 100, 100, 0, 0)
+        val bodyIndices = glb.indices16(0, 1, 2, 0, 2, 3)
+        val smile = glb.floats("VEC3", 0f, 0.01f, 0f, 0f, 0.01f, 0f, 0f, 0.01f, 0f, 0f, 0.01f, 0f)
+        // 帽子: スキンのない三角形。2 つ目の UV と頂点カラー、unsigned int の三角形
+        val hatPositions = glb.floats("VEC3", 0f, 0f, 0f, 0.1f, 0f, 0f, 0f, 0.1f, 0f)
+        val hatNormals = glb.floats("VEC3", 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f, 0f)
+        val hatUv = glb.floats("VEC2", 0f, 0f, 1f, 0f, 0f, 1f)
+        val hatUv2 = glb.floats("VEC2", 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f)
+        val hatColors = glb.bytes4(true, 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 51)
+        val hatIndices = glb.indices32(0, 1, 2)
+        // 骨 15 本（Hips〜RightFoot）。逆バインド行列は j 番の骨の平行移動を (0, -j, 0) にしたもの
+        val ibm = FloatArray(15 * 16)
+        for (j in 0 until 15) {
+            for (d in 0 until 4) ibm[j * 16 + d * 5] = 1f
+            ibm[j * 16 + 13] = -j.toFloat()
+        }
+        val ibmAccessor = glb.floats("MAT4", *ibm)
+
+        glb.json["extensionsUsed"] = arr(GlbReader.EXT_UNLIT, GlbReader.EXT_TOON, GlbReader.EXT_ALPHA)
+        glb.json["scene"] = 0
+        glb.json["scenes"] = arr(obj("nodes" to arr(1)))
+        glb.json["nodes"] = nodes
+        glb.json["skins"] = arr(obj("joints" to arr(*(2..16).toList().toTypedArray()), "inverseBindMatrices" to ibmAccessor))
+        glb.json["meshes"] = arr(
+            obj(
+                "primitives" to arr(
+                    obj(
+                        "attributes" to obj(
+                            "POSITION" to bodyPositions, "NORMAL" to bodyNormals, "TEXCOORD_0" to bodyUv,
+                            "JOINTS_0" to bodyJoints, "WEIGHTS_0" to bodyWeights,
+                        ),
+                        "indices" to bodyIndices, "material" to 0, "mode" to 4,
+                        "targets" to arr(obj("POSITION" to smile)),
+                    ),
+                ),
+                "weights" to arr(0.25f),
+                "extras" to obj("targetNames" to arr("Smile")),
+            ),
+            obj(
+                "primitives" to arr(
+                    obj(
+                        "attributes" to obj(
+                            "POSITION" to hatPositions, "NORMAL" to hatNormals, "TEXCOORD_0" to hatUv,
+                            "TEXCOORD_1" to hatUv2, "COLOR_0" to hatColors,
+                        ),
+                        "indices" to hatIndices, "material" to 1,
+                    ),
+                ),
+            ),
+        )
+        glb.json["materials"] = arr(
+            obj(
+                "name" to "Body",
+                "pbrMetallicRoughness" to obj("baseColorTexture" to obj("index" to 0), "metallicFactor" to 0f),
+                "alphaMode" to "MASK", "alphaCutoff" to 0.3f, "doubleSided" to true,
+                "extensions" to obj(GlbReader.EXT_TOON to obj("shadeColorFactor" to arr(0.5f, 0.4f, 0.6f))),
+            ),
+            obj(
+                "name" to "Hat",
+                "pbrMetallicRoughness" to obj("baseColorFactor" to arr(1f, 0f, 0f, 1f)),
+                "extensions" to obj(GlbReader.EXT_UNLIT to obj()),
+            ),
+            obj(
+                "name" to "Hat-Blue",
+                "pbrMetallicRoughness" to obj("baseColorTexture" to obj("index" to 1, "texCoord" to 0)),
+                "emissiveFactor" to arr(0.1f, 0.2f, 0.3f), "alphaMode" to "BLEND",
+            ),
+        )
+        glb.json["samplers"] = arr(obj("magFilter" to 9728, "minFilter" to 9984, "wrapS" to 33071))
+        glb.json["textures"] = arr(obj("source" to 0, "sampler" to 0), obj("source" to 1))
+        glb.json["images"] = arr(
+            obj("uri" to "textures/0.png", "mimeType" to "image/png"),
+            obj(
+                "uri" to "textures/1.jpg", "mimeType" to "image/jpeg",
+                "extensions" to obj(GlbReader.EXT_ALPHA to obj("uri" to "textures/1.alpha.png")),
+            ),
+        )
+        images += "textures/0.png" to png(4, 2)
+        images += "textures/1.jpg" to jpeg(8, 6)
+        images += "textures/1.alpha.png" to grayPng(8, 6)
+        images += "icons/0.png" to png(2, 2)
+
+        val humanoid = obj()
+        for (i in 2..16) humanoid[names[i].replaceFirstChar { it.lowercaseChar() }] = "$i-${names[i]}"
+        humanoid["leftThumbProximal"] = "6-LeftLowerArm" // 知らない骨は読み飛ばす
+        manifest = obj(
+            "format" to "keshin", "version" to 1, "name" to "テスト", "author" to "me", "source" to "unity",
+            "licenseConfirmed" to true, "baseHeight" to 1.5f, "humanoid" to humanoid,
+        )
+
+        gimmick = obj(
+            "hidden" to arr("0-Hat"),
+            "parameters" to arr(
+                obj("name" to "Hat", "type" to "bool", "saved" to true, "synced" to true),
+                obj("name" to "Smile", "type" to "float", "default" to 0.5f),
+                obj("name" to "Outfit", "type" to "int", "default" to 2),
+            ),
+            "clips" to arr(
+                obj("name" to "HatOn", "length" to 0, "tracks" to arr(obj("kind" to "active", "node" to "0-Hat", "keys" to arr(0, 1, null, null)))),
+                obj(
+                    "name" to "HatBlue", "length" to 1,
+                    "tracks" to arr(
+                        obj(
+                            "kind" to "material", "node" to "0-Hat", "slot" to 0, "materials" to arr("1-Hat", "2-Hat-Blue"),
+                            "keys" to arr(0, 0, null, null, 0.5f, 1, null, null),
+                        ),
+                    ),
+                ),
+                obj(
+                    "name" to "Smile", "length" to 1, "loop" to true,
+                    "tracks" to arr(
+                        obj("kind" to "morph", "node" to "17-Body", "morph" to "0-Smile", "keys" to arr(0, 0, 0, 0, 1, 1, 0, 0)),
+                        obj("kind" to "rotation", "node" to "4-Head", "component" to 3, "keys" to arr(0, 1, 0, 0)),
+                    ),
+                ),
+            ),
+            "layers" to arr(
+                obj(
+                    "name" to "Hat", "defaultState" to 0,
+                    "states" to arr(
+                        obj("name" to "Off", "transitions" to arr(obj("destination" to 1, "conditions" to arr(obj("parameter" to 0, "mode" to "if"))))),
+                        obj(
+                            "name" to "On", "motion" to obj("type" to "clip", "clip" to 0),
+                            "transitions" to arr(obj("conditions" to arr(obj("parameter" to 0, "mode" to "ifNot")))),
+                        ),
+                    ),
+                ),
+                obj(
+                    "name" to "Face", "weight" to 0.5f,
+                    "states" to arr(
+                        obj(
+                            "name" to "Blend", "speed" to 2, "writeDefaults" to false, "timeParameter" to 1,
+                            "motion" to obj(
+                                "type" to "blend1d", "parameter" to 1,
+                                "children" to arr(obj("threshold" to 0, "clip" to 1), obj("threshold" to 1, "clip" to 2)),
+                            ),
+                        ),
+                    ),
+                    "anyState" to arr(
+                        obj(
+                            "destination" to 0, "duration" to 0.25f, "hasExitTime" to true, "exitTime" to 0.75f,
+                            "conditions" to arr(obj("parameter" to 2, "mode" to "greater", "threshold" to 1)),
+                        ),
+                    ),
+                ),
+            ),
+            "menus" to arr(
+                obj(
+                    "name" to "Root",
+                    "controls" to arr(
+                        obj("name" to "帽子", "type" to "toggle", "parameter" to 0, "icon" to 0),
+                        obj("name" to "Face", "type" to "subMenu", "subMenu" to 1),
+                    ),
+                ),
+                obj("name" to "Face", "controls" to arr(obj("name" to "Smile", "type" to "radial", "subParameters" to arr(1)))),
+            ),
+            "expressions" to arr(obj("name" to "Happy", "gesture" to 3, "clip" to 2), obj("name" to "Default")),
+        )
+
+        springs = obj(
+            "springs" to arr(
+                obj(
+                    "name" to "Hair", "version" to "1.1", "root" to "4-Head", "ignore" to arr("0-Hat"),
+                    "integration" to "advanced", "pull" to 0.2f, "pullCurve" to arr(0, 1, 0, 0, 1, 0.5f, 0, 0),
+                    "spring" to 0.8f, "gravity" to 0.1f, "radius" to 0.02f, "endpoint" to arr(0, 0.1f, 0),
+                    "limit" to obj("type" to "angle", "maxAngle" to 45, "maxAngleCurve" to arr(0, 1, null, null), "rotation" to arr(0, 10, 0)),
+                    "colliders" to arr(0), "allowGrabbing" to "self", "parameter" to "Hair",
+                ),
+            ),
+            "colliders" to arr(
+                obj("name" to "Head", "node" to "4-Head", "shape" to "sphere", "radius" to 0.09f, "position" to arr(0, 0.07f, 0), "global" to true),
+                obj("name" to "Floor", "node" to "1-Root", "shape" to "plane", "rotation" to arr(0, 0, 0, 1)),
+            ),
+        )
+    }
+
+    /** tar に入れる順の名前と中身。[model] を渡すと model.glb をそれに替える */
+    fun entries(model: ByteArray = glb.build()): MutableList<Pair<String, ByteArray>> {
+        val list = mutableListOf("manifest.json" to TestJson.bytes(manifest), "model.glb" to model)
+        gimmick?.let { list += "gimmick.json" to TestJson.bytes(it) }
+        springs?.let { list += "springs.json" to TestJson.bytes(it) }
+        list += images
+        return list
+    }
+
+    fun build(): ByteArray = pack(entries())
+
+    companion object {
+        fun pack(entries: List<Pair<String, ByteArray>>): ByteArray = TestArchives.gzip(TestArchives.tar(entries))
+
+        fun png(w: Int, h: Int): ByteArray = PngWriter.rgba(w, h, IntArray(w * h) { 0xFF336699.toInt() })
+
+        /** グレースケール（色の種類 0）の PNG */
+        fun grayPng(w: Int, h: Int): ByteArray {
+            val raw = ByteArrayOutputStream()
+            repeat(h) { raw.write(0); raw.write(ByteArray(w) { 0x80.toByte() }) }
+            val out = ByteArrayOutputStream()
+            val d = DataOutputStream(out)
+            d.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+            fun chunk(type: String, data: ByteArray) {
+                d.writeInt(data.size)
+                val t = type.toByteArray(Charsets.US_ASCII)
+                d.write(t); d.write(data)
+                d.writeInt(CRC32().apply { update(t); update(data) }.value.toInt())
+            }
+            val ihdr = ByteArrayOutputStream().also { o -> DataOutputStream(o).apply { writeInt(w); writeInt(h); write(byteArrayOf(8, 0, 0, 0, 0)) } }
+            chunk("IHDR", ihdr.toByteArray())
+            chunk("IDAT", ByteArrayOutputStream().also { z -> DeflaterOutputStream(z).use { it.write(raw.toByteArray()) } }.toByteArray())
+            chunk("IEND", ByteArray(0))
+            return out.toByteArray()
+        }
+
+        /** 見出し（SOF0）だけの JPEG。読み込みは見出しから大きさを読むだけなので、これで足りる */
+        fun jpeg(w: Int, h: Int): ByteArray = byteArrayOf(
+            0xFF.toByte(), 0xD8.toByte(),
+            0xFF.toByte(), 0xC0.toByte(), 0, 17, 8, (h shr 8).toByte(), h.toByte(), (w shr 8).toByte(), w.toByte(),
+            3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
+            0xFF.toByte(), 0xD9.toByte(),
+        )
+    }
+}

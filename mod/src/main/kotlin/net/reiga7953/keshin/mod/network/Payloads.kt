@@ -1,0 +1,332 @@
+package net.reiga7953.keshin.mod.network
+
+import net.reiga7953.keshin.format.KeshinLimits
+import net.reiga7953.keshin.mod.KeshinMod
+import net.reiga7953.keshin.net.ChunkSplitter
+import net.minecraft.network.FriendlyByteBuf
+import net.minecraft.network.codec.StreamCodec
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload
+import java.util.UUID
+
+/*
+ * アバター配布の流れ（設計書「マルチプレイ同期」）。本体は P2P で配り、サーバーは仲介だけを扱う。
+ *
+ * 入ったとき: サーバー ─▶ 全員 AvatarRulesS2C（規約の申告を求めるか、上限）
+ *
+ *   持ち主                                サーバー                              見る人
+ *   AvatarPublishC2S(目録)            ─▶ 目録を確かめる
+ *                                         AvatarAnnounceS2C(player, 識別子, 目録) ─▶ 追跡している人へ
+ *                                                                              キャッシュになければ P2P で集める
+ *   PeerOfferS2C ◀────────────────────── 中継 ◀── PeerOfferC2S(相手, 候補と公開鍵)
+ *   PeerAnswerC2S(許可するか, 候補と公開鍵) ─▶ 中継 ──▶ PeerAnswerS2C
+ *   ◀════════════════ UDP（暗号化）で断片を配る ════════════════▶
+ *
+ * サーバー設定で本体の中継が有効なときだけ:
+ *                                     ◀─ AvatarUploadRequestS2C(本体)
+ *   AvatarChunkC2S × n                ─▶ 検証・保存
+ *                                          10 秒たっても P2P で受け取れなければ
+ *                                     ◀─ AvatarDownloadRequestC2S(本体)
+ *                                         AvatarChunkS2C × n（tick ごとの上限つき）─▶
+ *
+ * 識別子は目録の SHA-256、本体のハッシュはファイルの SHA-256。どちらも小文字 16 進 64 文字。
+ * 識別子が空なら「アバターなし（バニラのスキン）」。
+ */
+
+private const val HASH_LEN = 64
+private const val MAX_CHUNK = ChunkSplitter.DEFAULT_CHUNK_BYTES
+
+private inline fun <T : CustomPacketPayload> codec(
+    crossinline write: (FriendlyByteBuf, T) -> Unit,
+    crossinline read: (FriendlyByteBuf) -> T,
+): StreamCodec<FriendlyByteBuf, T> = StreamCodec.of({ buf, value -> write(buf, value) }, { buf -> read(buf) })
+
+/** 目録の大きさの上限。クライアント → サーバーのパケットは 32 KiB 未満なので、それに収める */
+const val MAX_MANIFEST_BYTES = 30 * 1024
+
+/**
+ * 自分のアバターを選んだ（または外した）。本体は送らず、目録だけを送る。
+ * [manifest] が空なら外した。
+ */
+class AvatarPublishC2S(val manifest: ByteArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarPublishC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarPublishC2S>(KeshinMod.id("avatar_publish"))
+        val CODEC = codec<AvatarPublishC2S>(
+            { b, p -> b.writeByteArray(p.manifest) },
+            { b -> AvatarPublishC2S(b.readByteArray(MAX_MANIFEST_BYTES)) },
+        )
+    }
+}
+
+/** サーバーが本体を持っていないので、送ってほしい（中継が有効なときだけ）。 */
+data class AvatarUploadRequestS2C(val hash: String) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarUploadRequestS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarUploadRequestS2C>(KeshinMod.id("avatar_upload_request"))
+        val CODEC = codec<AvatarUploadRequestS2C>({ b, p -> b.writeUtf(p.hash, HASH_LEN) }, { b -> AvatarUploadRequestS2C(b.readUtf(HASH_LEN)) })
+    }
+}
+
+/** アバターの 1 片（クライアント → サーバー）。32 KiB 未満に収める。 */
+class AvatarChunkC2S(val hash: String, val totalBytes: Int, val index: Int, val total: Int, val data: ByteArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarChunkC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarChunkC2S>(KeshinMod.id("avatar_chunk_up"))
+        val CODEC = codec<AvatarChunkC2S>(
+            { b, p -> b.writeUtf(p.hash, HASH_LEN); b.writeVarInt(p.totalBytes); b.writeVarInt(p.index); b.writeVarInt(p.total); b.writeByteArray(p.data) },
+            { b -> AvatarChunkC2S(b.readUtf(HASH_LEN), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readByteArray(MAX_CHUNK)) },
+        )
+    }
+}
+
+/**
+ * あるプレイヤーのアバターが変わった。[avatarId] が空ならバニラのスキンに戻す。
+ * [relayFull] が true なら、P2P でつながらないときにサーバーから本体も受け取れる。
+ */
+class AvatarAnnounceS2C(
+    val player: UUID, val avatarId: String, val manifest: ByteArray, val relayFull: Boolean,
+) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarAnnounceS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarAnnounceS2C>(KeshinMod.id("avatar_announce"))
+        val CODEC = codec<AvatarAnnounceS2C>(
+            { b, p -> b.writeUUID(p.player); b.writeUtf(p.avatarId, HASH_LEN); b.writeByteArray(p.manifest); b.writeBoolean(p.relayFull) },
+            { b -> AvatarAnnounceS2C(b.readUUID(), b.readUtf(HASH_LEN), b.readByteArray(MAX_MANIFEST_BYTES), b.readBoolean()) },
+        )
+
+        fun none(player: UUID) = AvatarAnnounceS2C(player, "", ByteArray(0), false)
+    }
+}
+
+/** 本体を送ってほしい（中継が有効なときだけ）。ハッシュはファイルの SHA-256。 */
+data class AvatarDownloadRequestC2S(val hash: String) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarDownloadRequestC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarDownloadRequestC2S>(KeshinMod.id("avatar_download_request"))
+        val CODEC = codec<AvatarDownloadRequestC2S>({ b, p -> b.writeUtf(p.hash, HASH_LEN) }, { b -> AvatarDownloadRequestC2S(b.readUtf(HASH_LEN)) })
+    }
+}
+
+/** アバターの 1 片（サーバー → クライアント）。 */
+class AvatarChunkS2C(val hash: String, val totalBytes: Int, val index: Int, val total: Int, val data: ByteArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarChunkS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarChunkS2C>(KeshinMod.id("avatar_chunk_down"))
+        val CODEC = codec<AvatarChunkS2C>(
+            { b, p -> b.writeUtf(p.hash, HASH_LEN); b.writeVarInt(p.totalBytes); b.writeVarInt(p.index); b.writeVarInt(p.total); b.writeByteArray(p.data) },
+            { b -> AvatarChunkS2C(b.readUtf(HASH_LEN), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readByteArray(MAX_CHUNK)) },
+        )
+    }
+}
+
+/**
+ * サーバーの決まり。入ったときに送る。サーバーは中継のとき以外は本体の中身を見ないので、
+ * ほかの人のアバターを読むクライアントがこれを守る。
+ */
+data class AvatarRulesS2C(
+    /** 「利用規約を確認した」と申告されたアバターだけを表示する */
+    val requireLicenseConfirmed: Boolean,
+    val maxAvatarBytes: Int,
+    val maxTriangles: Int,
+    val maxMeshes: Int,
+    val maxMaterials: Int,
+    val maxTextures: Int,
+    val maxTextureMemoryMiB: Int,
+) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarRulesS2C> = TYPE
+
+    /** 読み込みの上限。届いた値はサーバー設定で選べる範囲に収める（壊れた値やおかしなサーバー対策） */
+    fun limits(): KeshinLimits = KeshinLimits.DEFAULT.copy(
+        maxFileBytes = maxAvatarBytes.coerceIn(64 * 1024, 230 * 1024 * 1024),
+        maxTriangles = maxTriangles.coerceIn(1_000, 500_000),
+        maxMeshes = maxMeshes.coerceIn(16, 4096),
+        maxMaterials = maxMaterials.coerceIn(16, 4096),
+        maxTextures = maxTextures.coerceIn(8, 4096),
+        maxTextureMemoryBytes = maxTextureMemoryMiB.coerceIn(16, 2048) * 1024L * 1024L,
+    )
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarRulesS2C>(KeshinMod.id("avatar_rules"))
+        val CODEC = codec<AvatarRulesS2C>(
+            { b, p ->
+                b.writeBoolean(p.requireLicenseConfirmed); b.writeVarInt(p.maxAvatarBytes); b.writeVarInt(p.maxTriangles)
+                b.writeVarInt(p.maxMeshes); b.writeVarInt(p.maxMaterials); b.writeVarInt(p.maxTextures); b.writeVarInt(p.maxTextureMemoryMiB)
+            },
+            { b -> AvatarRulesS2C(b.readBoolean(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt()) },
+        )
+
+        /** サーバーから届く前に使う決まり。申告は求める側に倒す */
+        val DEFAULT = KeshinLimits.DEFAULT.let {
+            AvatarRulesS2C(
+                requireLicenseConfirmed = true,
+                maxAvatarBytes = it.maxFileBytes,
+                maxTriangles = it.maxTriangles,
+                maxMeshes = it.maxMeshes,
+                maxMaterials = it.maxMaterials,
+                maxTextures = it.maxTextures,
+                maxTextureMemoryMiB = (it.maxTextureMemoryBytes / (1024 * 1024)).toInt(),
+            )
+        }
+    }
+}
+
+/** 身長を変えたい（m）。サーバーが上限・下限で丸めて scale 属性に入れる。 */
+data class HeightRequestC2S(val meters: Float) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<HeightRequestC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<HeightRequestC2S>(KeshinMod.id("height_request"))
+        val CODEC = codec<HeightRequestC2S>({ b, p -> b.writeFloat(p.meters) }, { b -> HeightRequestC2S(b.readFloat()) })
+    }
+}
+
+// ---------------------------------------------------------------------- ギミックとエモーション
+
+/** 1 回に送るパラメーターの数の上限 */
+private const val MAX_PARAMS = 256
+
+private fun FriendlyByteBuf.writeParams(indices: IntArray, values: FloatArray) {
+    writeVarInt(indices.size)
+    for (i in indices.indices) { writeVarInt(indices[i]); writeFloat(values[i]) }
+}
+
+private fun FriendlyByteBuf.readParams(): Pair<IntArray, FloatArray> {
+    val n = readVarInt()
+    require(n in 0..MAX_PARAMS) { "too many params: $n" }
+    val idx = IntArray(n); val v = FloatArray(n)
+    for (i in 0 until n) { idx[i] = readVarInt(); v[i] = readFloat() }
+    return idx to v
+}
+
+/** 自分のアバターの、同期するパラメーターが変わった（ギミックのオン・オフなど）。 */
+class AvatarParamsC2S(val hash: String, val indices: IntArray, val values: FloatArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarParamsC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarParamsC2S>(KeshinMod.id("avatar_params_up"))
+        val CODEC = codec<AvatarParamsC2S>(
+            { b, p -> b.writeUtf(p.hash, HASH_LEN); b.writeParams(p.indices, p.values) },
+            { b -> val h = b.readUtf(HASH_LEN); val (i, v) = b.readParams(); AvatarParamsC2S(h, i, v) },
+        )
+    }
+}
+
+/** あるプレイヤーのアバターのパラメーター。 */
+class AvatarParamsS2C(val player: UUID, val hash: String, val indices: IntArray, val values: FloatArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarParamsS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarParamsS2C>(KeshinMod.id("avatar_params_down"))
+        val CODEC = codec<AvatarParamsS2C>(
+            { b, p -> b.writeUUID(p.player); b.writeUtf(p.hash, HASH_LEN); b.writeParams(p.indices, p.values) },
+            { b -> val id = b.readUUID(); val h = b.readUtf(HASH_LEN); val (i, v) = b.readParams(); AvatarParamsS2C(id, h, i, v) },
+        )
+    }
+}
+
+/** エモーションの種類 */
+object ActionKind {
+    /** 体のエモート。値は BodyEmote の id（0 で止める） */
+    const val EMOTE = 0
+
+    /** アバターの表情。値は expressions の番号（-1 で元に戻す） */
+    const val EXPRESSION = 1
+
+    /** 表情のないアバター向けのハンドジェスチャー。値は 0..7 */
+    const val GESTURE = 2
+}
+
+/** 自分がエモートや表情を出した。 */
+data class AvatarActionC2S(val kind: Int, val value: Int) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarActionC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarActionC2S>(KeshinMod.id("avatar_action_up"))
+        val CODEC = codec<AvatarActionC2S>({ b, p -> b.writeVarInt(p.kind); b.writeVarInt(p.value) }, { b -> AvatarActionC2S(b.readVarInt(), b.readVarInt()) })
+    }
+}
+
+/** あるプレイヤーがエモートや表情を出した。 */
+data class AvatarActionS2C(val player: UUID, val kind: Int, val value: Int) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<AvatarActionS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<AvatarActionS2C>(KeshinMod.id("avatar_action_down"))
+        val CODEC = codec<AvatarActionS2C>({ b, p -> b.writeUUID(p.player); b.writeVarInt(p.kind); b.writeVarInt(p.value) }, { b -> AvatarActionS2C(b.readUUID(), b.readVarInt(), b.readVarInt()) })
+    }
+}
+
+// ---------------------------------------------------------------------- P2P の仲介
+
+/** P2P の申し込みや返事の中身（候補と公開鍵）の上限 */
+private const val MAX_OFFER = 256
+
+/** 自分が P2P を使うかどうか。使わない人には申し込みを中継しない。 */
+data class P2pStateC2S(val enabled: Boolean) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<P2pStateC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<P2pStateC2S>(KeshinMod.id("p2p_state"))
+        val CODEC = codec<P2pStateC2S>({ b, p -> b.writeBoolean(p.enabled) }, { b -> P2pStateC2S(b.readBoolean()) })
+    }
+}
+
+/** サーバーの UDP 受付（外向きのアドレスを調べる口）のポート。0 なら無い。 */
+data class P2pInfoS2C(val udpPort: Int) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<P2pInfoS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<P2pInfoS2C>(KeshinMod.id("p2p_info"))
+        val CODEC = codec<P2pInfoS2C>({ b, p -> b.writeVarInt(p.udpPort) }, { b -> P2pInfoS2C(b.readVarInt()) })
+    }
+}
+
+/** [target] に接続を申し込む。[offer] は PeerOffer（候補と公開鍵） */
+class PeerOfferC2S(val target: UUID, val offer: ByteArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<PeerOfferC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<PeerOfferC2S>(KeshinMod.id("peer_offer_up"))
+        val CODEC = codec<PeerOfferC2S>({ b, p -> b.writeUUID(p.target); b.writeByteArray(p.offer) }, { b -> PeerOfferC2S(b.readUUID(), b.readByteArray(MAX_OFFER)) })
+    }
+}
+
+class PeerOfferS2C(val from: UUID, val offer: ByteArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<PeerOfferS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<PeerOfferS2C>(KeshinMod.id("peer_offer_down"))
+        val CODEC = codec<PeerOfferS2C>({ b, p -> b.writeUUID(p.from); b.writeByteArray(p.offer) }, { b -> PeerOfferS2C(b.readUUID(), b.readByteArray(MAX_OFFER)) })
+    }
+}
+
+/** 申し込みへの返事。断るときは [offer] を空にする（自分の IP アドレスを渡さない） */
+class PeerAnswerC2S(val target: UUID, val accept: Boolean, val offer: ByteArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<PeerAnswerC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<PeerAnswerC2S>(KeshinMod.id("peer_answer_up"))
+        val CODEC = codec<PeerAnswerC2S>(
+            { b, p -> b.writeUUID(p.target); b.writeBoolean(p.accept); b.writeByteArray(p.offer) },
+            { b -> PeerAnswerC2S(b.readUUID(), b.readBoolean(), b.readByteArray(MAX_OFFER)) },
+        )
+    }
+}
+
+class PeerAnswerS2C(val from: UUID, val accept: Boolean, val offer: ByteArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<PeerAnswerS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<PeerAnswerS2C>(KeshinMod.id("peer_answer_down"))
+        val CODEC = codec<PeerAnswerS2C>(
+            { b, p -> b.writeUUID(p.from); b.writeBoolean(p.accept); b.writeByteArray(p.offer) },
+            { b -> PeerAnswerS2C(b.readUUID(), b.readBoolean(), b.readByteArray(MAX_OFFER)) },
+        )
+    }
+}

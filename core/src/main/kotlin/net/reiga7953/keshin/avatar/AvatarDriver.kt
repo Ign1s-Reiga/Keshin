@@ -1,0 +1,127 @@
+package net.reiga7953.keshin.avatar
+
+import net.reiga7953.keshin.anim.BodyEmote
+import net.reiga7953.keshin.anim.EmotePlayer
+import net.reiga7953.keshin.anim.HumanoidRig
+import net.reiga7953.keshin.anim.MotionInput
+import net.reiga7953.keshin.anim.ProceduralAnimator
+import net.reiga7953.keshin.gimmick.GimmickRuntime
+import net.reiga7953.keshin.model.Avatar
+import net.reiga7953.keshin.skin.SkinnedAvatar
+
+/**
+ * VRChat が自動で入れるパラメーターのうち、こちらで用意できるもの。
+ * アバターの FX レイヤーがこれを見て動く（座っている間だけ表情を変える、など）。
+ */
+data class BuiltinInput(
+    val isLocal: Boolean = false,
+    val grounded: Boolean = true,
+    val seated: Boolean = false,
+    val afk: Boolean = false,
+    val velocityX: Float = 0f,
+    val velocityY: Float = 0f,
+    val velocityZ: Float = 0f,
+)
+
+/**
+ * 1 体のアバターの毎フレームの処理をまとめる。
+ *
+ * 1. 手続きアニメーション（歩き・頭の向き）
+ * 2. 体のエモート（手を振るなど）で一部のボーンを上書き
+ * 3. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
+ * 4. 頂点の変形
+ */
+class AvatarDriver(val avatar: Avatar) {
+    val skinned = SkinnedAvatar(avatar)
+    val rig = HumanoidRig(avatar, skinned.skinner)
+    val animator = ProceduralAnimator(skinned.skinner, rig)
+    val emotes = EmotePlayer(rig)
+    val gimmicks = GimmickRuntime(avatar)
+
+    /** 今の表情（gimmick.expressions の番号）。-1 は通常 */
+    var expression = -1
+        private set
+
+    fun setExpression(index: Int) {
+        val e = avatar.gimmick.expressions.getOrNull(index)
+        expression = if (e == null) -1 else index
+        val gesture = e?.gesture ?: 0
+        gimmicks.setParam(GESTURE_LEFT, gesture.toFloat())
+        gimmicks.setParam(GESTURE_RIGHT, gesture.toFloat())
+        gimmicks.setParam(GESTURE_LEFT_WEIGHT, if (gesture != 0) 1f else 0f)
+        gimmicks.setParam(GESTURE_RIGHT_WEIGHT, if (gesture != 0) 1f else 0f)
+        gimmicks.expressionClip = e?.clip ?: -1
+    }
+
+    /** 表情の一覧がないアバター向け: ハンドジェスチャー（0..7）を直接出す */
+    fun setGesture(gesture: Int) {
+        val g = gesture.coerceIn(0, 7)
+        expression = -1
+        gimmicks.expressionClip = -1
+        gimmicks.setParam(GESTURE_LEFT, g.toFloat())
+        gimmicks.setParam(GESTURE_RIGHT, g.toFloat())
+        gimmicks.setParam(GESTURE_LEFT_WEIGHT, if (g != 0) 1f else 0f)
+        gimmicks.setParam(GESTURE_RIGHT_WEIGHT, if (g != 0) 1f else 0f)
+    }
+
+    /** 今出しているジェスチャー（0..7） */
+    val gesture: Int get() = gimmicks.param(GESTURE_LEFT).toInt()
+
+    fun playEmote(id: Int) {
+        BodyEmote.byId(id)?.let { emotes.play(it) }
+    }
+
+    fun update(motion: MotionInput, builtins: BuiltinInput, dt: Float) {
+        val g = gimmicks
+        g.setParam(IS_LOCAL, if (builtins.isLocal) 1f else 0f)
+        g.setParam(GROUNDED, if (builtins.grounded) 1f else 0f)
+        g.setParam(SEATED, if (builtins.seated) 1f else 0f)
+        g.setParam(AFK, if (builtins.afk) 1f else 0f)
+        g.setParam(VELOCITY_X, builtins.velocityX)
+        g.setParam(VELOCITY_Y, builtins.velocityY)
+        g.setParam(VELOCITY_Z, builtins.velocityZ)
+        g.setParam(UPRIGHT, 1f)
+        g.update(dt)
+
+        animator.apply(motion)
+        emotes.update(dt)
+        emotes.apply()
+        g.applyBones(skinned.skinner)
+
+        g.morphWeights(skinned.morphWeights)
+        for (i in avatar.meshes.indices) skinned.meshVisible[i] = g.meshVisible(i)
+        skinned.skinAll()
+    }
+
+    /** プリミティブ（通し番号）を描くときのマテリアル（ギミックで差し替えられていればそちら） */
+    fun materialOf(primitive: Int): Int = gimmicks.primitiveMaterial(primitive)
+
+    companion object {
+        const val IS_LOCAL = "IsLocal"
+        const val GROUNDED = "Grounded"
+        const val SEATED = "Seated"
+        const val AFK = "AFK"
+        const val VELOCITY_X = "VelocityX"
+        const val VELOCITY_Y = "VelocityY"
+        const val VELOCITY_Z = "VelocityZ"
+        const val UPRIGHT = "Upright"
+        const val GESTURE_LEFT = "GestureLeft"
+        const val GESTURE_RIGHT = "GestureRight"
+        const val GESTURE_LEFT_WEIGHT = "GestureLeftWeight"
+        const val GESTURE_RIGHT_WEIGHT = "GestureRightWeight"
+
+        /** VRChat が用意するパラメーター（アバター側で作る必要がない） */
+        val BUILTIN_NAMES = setOf(
+            IS_LOCAL, GROUNDED, SEATED, AFK, VELOCITY_X, VELOCITY_Y, VELOCITY_Z, UPRIGHT,
+            GESTURE_LEFT, GESTURE_RIGHT, GESTURE_LEFT_WEIGHT, GESTURE_RIGHT_WEIGHT,
+            "Viseme", "Voice", "VRMode", "TrackingType", "MuteSelf", "InStation", "Earmuffs",
+            "IsOnFriendsList", "AngularY", "VelocityMagnitude", "ScaleModified", "ScaleFactor", "ScaleFactorInverse", "EyeHeightAsMeters", "EyeHeightAsPercent",
+        )
+
+        /** ハンドジェスチャーの番号と、表情メニューに出す名前の翻訳キー */
+        val GESTURE_KEYS = listOf(
+            "", "gesture.keshin.fist", "gesture.keshin.open", "gesture.keshin.point",
+            "gesture.keshin.victory", "gesture.keshin.rocknroll", "gesture.keshin.gun", "gesture.keshin.thumbsup",
+        )
+    }
+}

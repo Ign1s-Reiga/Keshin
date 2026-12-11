@@ -1,0 +1,95 @@
+package net.reiga7953.keshin.mod
+
+import net.reiga7953.keshin.format.KeshinLimits
+import net.reiga7953.keshin.mod.network.AvatarRulesS2C
+import net.neoforged.neoforge.common.ModConfigSpec
+
+/** サーバー設定（ワールドの serverconfig/keshin-server.toml）。 */
+object KeshinConfig {
+    private val BUILDER = ModConfigSpec.Builder()
+
+    val ALLOW_UPLOADS: ModConfigSpec.BooleanValue = BUILDER
+        .comment("プレイヤーがアバターを公開して、ほかのプレイヤーに見せることを許可する")
+        .define("allowUploads", true)
+
+    val REQUIRE_LICENSE_CONFIRMED: ModConfigSpec.BooleanValue = BUILDER
+        .comment(
+            "変換時に「利用規約を確認した」と申告されたアバターだけを表示させる。",
+            "サーバーは本体の中身を見ないので、入ったときにクライアントへ知らせ、受け取った側が確かめる",
+        )
+        .define("requireLicenseConfirmed", true)
+
+    val MIN_HEIGHT: ModConfigSpec.DoubleValue = BUILDER
+        .comment("身長の下限（m）")
+        .defineInRange("minHeight", 0.4, 0.1, 10.0)
+
+    val MAX_HEIGHT: ModConfigSpec.DoubleValue = BUILDER
+        .comment("身長の上限（m）")
+        .defineInRange("maxHeight", 5.0, 0.1, 10.0)
+
+    // ------------------------------------------------------------------ 上限
+    init { BUILDER.push("limits") }
+
+    val MAX_AVATAR_KIB: ModConfigSpec.IntValue = BUILDER
+        .comment("1 アバターの最大サイズ（KiB）。本体は P2P で配るので、サーバーの回線には関係しない")
+        .defineInRange("maxAvatarKiB", 100 * 1024, 64, 230 * 1024)
+
+    val MAX_TRIANGLES: ModConfigSpec.IntValue = BUILDER
+        .comment("1 アバターの最大ポリゴン数")
+        .defineInRange("maxTriangles", 70_000, 1_000, 500_000)
+
+    val MAX_MESHES: ModConfigSpec.IntValue = BUILDER
+        .comment("メッシュ（物体 × マテリアル枠）の数の上限")
+        .defineInRange("maxMeshes", 512, 16, 4096)
+
+    val MAX_MATERIALS: ModConfigSpec.IntValue = BUILDER
+        .comment("マテリアルの数の上限（差し替え用も含む）")
+        .defineInRange("maxMaterials", 512, 16, 4096)
+
+    val MAX_TEXTURES: ModConfigSpec.IntValue = BUILDER
+        .comment("テクスチャの枚数の上限")
+        .defineInRange("maxTextures", 512, 8, 4096)
+
+    val MAX_TEXTURE_MEMORY_MIB: ModConfigSpec.IntValue = BUILDER
+        .comment("テクスチャを展開したときのメモリの合計の上限（MiB）")
+        .defineInRange("maxTextureMemoryMiB", 256, 16, 2048)
+
+    init { BUILDER.pop() }
+
+    // ------------------------------------------------------------------ 配布
+    init { BUILDER.push("distribution") }
+
+    val RELAY_FULL: ModConfigSpec.BooleanValue = BUILDER
+        .comment("P2P でつながらない相手へ、サーバーが本体も中継する。サーバーの上り回線を多く使う")
+        .define("relayFull", false)
+
+    val SEND_KIB_PER_TICK: ModConfigSpec.IntValue = BUILDER
+        .comment("1 プレイヤーへ 1 tick に中継するデータの上限（KiB）。本体の中継に使う")
+        .defineInRange("relayKiBPerTickPerPlayer", 64, 8, 1024)
+
+    val UDP_PORT: ModConfigSpec.IntValue = BUILDER
+        .comment("外向きのアドレスを調べる UDP の受付のポート。0 なら開かない（クライアントは公開 STUN サーバーを使う）")
+        .defineInRange("udpPort", 0, 0, 65535)
+
+    val STORE_MIB: ModConfigSpec.IntValue = BUILDER
+        .comment("サーバーに保存する中継用の本体の合計上限（MiB）。超えたら古いものから消す")
+        .defineInRange("storeMiB", 1024, 16, 65536)
+
+    init { BUILDER.pop() }
+
+    val SPEC: ModConfigSpec = BUILDER.build()
+
+    /** 入ったときにクライアントへ知らせる決まり（規約の申告と上限） */
+    fun rules(): AvatarRulesS2C = AvatarRulesS2C(
+        requireLicenseConfirmed = REQUIRE_LICENSE_CONFIRMED.get(),
+        maxAvatarBytes = MAX_AVATAR_KIB.get() * 1024,
+        maxTriangles = MAX_TRIANGLES.get(),
+        maxMeshes = MAX_MESHES.get(),
+        maxMaterials = MAX_MATERIALS.get(),
+        maxTextures = MAX_TEXTURES.get(),
+        maxTextureMemoryMiB = MAX_TEXTURE_MEMORY_MIB.get(),
+    )
+
+    /** サーバーが中継する本体を読むときの上限。クライアントに知らせるものと同じにする */
+    fun limits(): KeshinLimits = rules().limits()
+}

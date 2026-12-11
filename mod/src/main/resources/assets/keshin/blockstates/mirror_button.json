@@ -1,0 +1,13 @@
+{
+  "variants": {
+    "mode=off": {
+      "model": "keshin:block/mirror_button_off"
+    },
+    "mode=lq": {
+      "model": "keshin:block/mirror_button_lq"
+    },
+    "mode=hq": {
+      "model": "keshin:block/mirror_button_hq"
+    }
+  }
+}

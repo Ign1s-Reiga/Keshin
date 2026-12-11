@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "pattern": [
+    "SRS",
+    "SGS",
+    "SSS"
+  ],
+  "key": {
+    "S": "minecraft:stone",
+    "G": "minecraft:glass",
+    "R": "minecraft:redstone"
+  },
+  "result": {
+    "id": "keshin:mirror_button",
+    "count": 1
+  }
+}

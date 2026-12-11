@@ -1,0 +1,237 @@
+package net.reiga7953.keshin.mod.client
+
+import net.reiga7953.keshin.anim.BodyEmote
+import net.reiga7953.keshin.avatar.AvatarDriver
+import net.reiga7953.keshin.menu.Puppets
+import net.reiga7953.keshin.menu.RadialMenu
+import net.reiga7953.keshin.model.ControlType
+import net.reiga7953.keshin.model.MenuControl
+import net.reiga7953.keshin.mod.network.HeightRequestC2S
+import net.minecraft.client.Minecraft
+import net.minecraft.network.chat.Component
+import net.neoforged.bus.api.IEventBus
+import net.neoforged.neoforge.client.event.CalculatePlayerTurnEvent
+import net.neoforged.neoforge.client.event.InputEvent
+
+/**
+ * R キーで円形メニューを開閉する（VRChat のデスクトップ版と同じトグル式）。
+ *
+ * - 画面（Screen）は開かないので、WASD での移動はそのまま効く
+ * - 開いている間はマウスで視点を回さず、移動量をメニューのカーソルに使う
+ * - 左クリック: 決定（サブページへ入る / 項目を実行する / つまみの操作を始める・終える）。実行しても開いたまま
+ * - 右クリック: つまみの操作を終える / 1 つ前のページへ戻る。ルートなら閉じる
+ * - もう一度 R を押すと閉じる。閉じるときは何も実行しない
+ */
+object ActionMenuController {
+
+    /** 項目の表示名が "#" で始まるときは翻訳せずそのまま出す（アバター名など）。 */
+    private const val LITERAL = "#"
+
+    /** アイコン名が "avatar:" で始まるときは、自分のアバターに入っているアイコン（番号） */
+    const val AVATAR_ICON = "avatar:"
+
+    private val HEIGHTS = listOf(0.8f, 1.2f, 1.45f, 1.6f, 1.8f, 2.5f, 4.0f)
+
+    /** ボタン（押している間だけ値が入る）を戻すまでの tick 数 */
+    private const val BUTTON_TICKS = 10
+
+    // ルートの「閉じる」項目がこの menu を参照するので、型を書いておく（型推論が循環しないように）
+    val menu: RadialMenu = RadialMenu(rootPage())
+
+    private var lastX = 0.0
+    private var lastY = 0.0
+
+    /** ボタンで入れた値を戻す予定: パラメーター番号 → 残り tick */
+    private val buttonTimers = HashMap<Int, Int>()
+
+    private fun rootPage() = RadialMenu.Page(
+        "menu.keshin.root",
+        listOf(
+            RadialMenu.Item("avatars", "menu.keshin.avatars", "avatar", page = ::avatarPage),
+            RadialMenu.Item("height", "menu.keshin.height", "height", page = ::heightPage),
+            RadialMenu.Item("expression", "menu.keshin.expression", "face", page = ::expressionPage),
+            RadialMenu.Item("emote", "menu.keshin.emote", "emote", page = ::emotePage),
+            RadialMenu.Item("gimmick", "menu.keshin.gimmick", "gimmick", page = { gimmickPage(0) }),
+            RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", action = { notYet() }),
+            RadialMenu.Item("camera", "menu.keshin.camera", "camera", action = { notYet() }),
+            RadialMenu.Item("settings", "menu.keshin.settings", "settings", action = { notYet() }),
+            RadialMenu.Item("close", "menu.keshin.close", "close", action = { menu.close() }),
+        ),
+    )
+
+    private fun avatarPage(): RadialMenu.Page {
+        // 区画が細くなりすぎないよう、「元のスキン」と合わせて 12 個まで
+        val entries = ClientAvatarManager.folder.list().take(RadialMenu.MAX_ITEMS - 1)
+        val items = entries.map { e -> RadialMenu.Item("avatar:${e.displayName}", LITERAL + e.displayName, "avatar", action = { ClientAvatarManager.select(e) }) } +
+            RadialMenu.Item("vanilla", "menu.keshin.vanilla_skin", "close", action = { ClientAvatarManager.select(null) })
+        return RadialMenu.Page("menu.keshin.avatars", items)
+    }
+
+    private fun heightPage() = RadialMenu.Page(
+        "menu.keshin.height",
+        HEIGHTS.map { h -> RadialMenu.Item("height:$h", "$LITERAL${h} m", "height", action = { ClientNetwork.sendToServer(HeightRequestC2S(h)) }) },
+    )
+
+    /**
+     * 顔の表情。アバターに表情の一覧（ハンドジェスチャーの表情や設定ファイルの表情）があればそれを、
+     * なくても FX レイヤーが GestureLeft を見ているなら、ジェスチャー 7 種をそのまま出す。
+     */
+    private fun expressionPage(): RadialMenu.Page {
+        val me = ClientAvatarManager.self ?: return messagePage("menu.keshin.expression", "message.keshin.no_avatar")
+        val gimmick = me.avatar.gimmick
+        val items = ArrayList<RadialMenu.Item>()
+        if (gimmick.expressions.isNotEmpty()) {
+            gimmick.expressions.take(RadialMenu.MAX_ITEMS - 1).forEachIndexed { i, e ->
+                items += RadialMenu.Item(
+                    "expr:$i", LITERAL + e.name, "face",
+                    action = { ClientAvatarManager.setExpression(if (me.driver.expression == i) -1 else i) },
+                    active = { me.driver.expression == i },
+                )
+            }
+            items += RadialMenu.Item("expr:reset", "menu.keshin.reset_expression", "close", action = { ClientAvatarManager.setExpression(-1) })
+        } else if (gimmick.paramIndex(AvatarDriver.GESTURE_LEFT) >= 0) {
+            for (g in 1..7) {
+                items += RadialMenu.Item(
+                    "gesture:$g", AvatarDriver.GESTURE_KEYS[g], "face",
+                    action = { ClientAvatarManager.setGesture(if (me.driver.gesture == g) 0 else g) },
+                    active = { me.driver.gesture == g },
+                )
+            }
+            items += RadialMenu.Item("gesture:0", "menu.keshin.reset_expression", "close", action = { ClientAvatarManager.setGesture(0) })
+        } else {
+            return messagePage("menu.keshin.expression", "message.keshin.no_expression")
+        }
+        return RadialMenu.Page("menu.keshin.expression", items)
+    }
+
+    /** 体のエモート。どのアバターでも使える */
+    private fun emotePage(): RadialMenu.Page {
+        val items = BodyEmote.entries.map { e ->
+            RadialMenu.Item("emote:${e.id}", e.labelKey, e.icon, action = { ClientAvatarManager.playEmote(e) })
+        } + RadialMenu.Item("emote:stop", "menu.keshin.stop_emote", "close", action = { ClientAvatarManager.playEmote(null) })
+        return RadialMenu.Page("menu.keshin.emote", items)
+    }
+
+    /** アバターの表情メニュー（ギミック）を、そのままの並びで出す */
+    private fun gimmickPage(index: Int): RadialMenu.Page {
+        val me = ClientAvatarManager.self ?: return messagePage("menu.keshin.gimmick", "message.keshin.no_avatar")
+        val menu = me.avatar.gimmick.menus.getOrNull(index) ?: return messagePage("menu.keshin.gimmick", "message.keshin.no_gimmick")
+        val items = menu.controls.take(RadialMenu.MAX_ITEMS).mapIndexed { i, c -> controlItem("$index:$i", c) }
+        if (items.isEmpty()) return messagePage("menu.keshin.gimmick", "message.keshin.no_gimmick")
+        return RadialMenu.Page(if (index == 0) "menu.keshin.gimmick" else LITERAL + menu.name, items)
+    }
+
+    private fun controlItem(id: String, c: MenuControl): RadialMenu.Item {
+        val icon = if (c.icon >= 0) "$AVATAR_ICON${c.icon}" else when (c.type) {
+            ControlType.BUTTON -> "button"
+            ControlType.TOGGLE -> "toggle"
+            ControlType.SUBMENU -> "submenu"
+            ControlType.RADIAL -> "radial"
+            ControlType.TWO_AXIS, ControlType.FOUR_AXIS -> "axis"
+        }
+        val label = LITERAL + c.name.ifEmpty { "…" }
+        val sub = c.subParams
+        fun set(i: Int) = { v: Float -> if (i >= 0) ClientAvatarManager.setParam(i, v) }
+        return when (c.type) {
+            ControlType.TOGGLE -> RadialMenu.Item(
+                id, label, icon,
+                action = { if (c.param >= 0) ClientAvatarManager.setParam(c.param, if (ClientAvatarManager.param(c.param) == c.value) 0f else c.value) },
+                active = { c.param >= 0 && ClientAvatarManager.param(c.param) == c.value },
+            )
+            ControlType.BUTTON -> RadialMenu.Item(
+                id, label, icon,
+                action = {
+                    if (c.param >= 0) {
+                        ClientAvatarManager.setParam(c.param, c.value)
+                        buttonTimers[c.param] = BUTTON_TICKS
+                    }
+                },
+            )
+            ControlType.SUBMENU -> RadialMenu.Item(id, label, icon, page = { gimmickPage(c.subMenu) })
+            ControlType.RADIAL -> RadialMenu.Item(
+                id, label, icon,
+                puppet = Puppets.radial({ ClientAvatarManager.param(sub.getOrElse(0) { -1 }) }, set(sub.getOrElse(0) { -1 })),
+            )
+            ControlType.TWO_AXIS -> RadialMenu.Item(id, label, icon, puppet = Puppets.twoAxis(set(sub.getOrElse(0) { -1 }), set(sub.getOrElse(1) { -1 })))
+            ControlType.FOUR_AXIS -> RadialMenu.Item(
+                id, label, icon,
+                puppet = Puppets.fourAxis(set(sub.getOrElse(0) { -1 }), set(sub.getOrElse(1) { -1 }), set(sub.getOrElse(2) { -1 }), set(sub.getOrElse(3) { -1 })),
+            )
+        }.let { item ->
+            // 表情メニューのつまみは、パラメーターを持っていれば開いている間それを 1 にする（VRChat と同じ）
+            if (item.puppet != null && c.param >= 0) {
+                val inner = item.puppet!!
+                item.copy(puppet = object : RadialMenu.Puppet {
+                    override fun update(x: Double, y: Double) {
+                        ClientAvatarManager.setParam(c.param, c.value)
+                        inner.update(x, y)
+                    }
+
+                    override fun label() = inner.label()
+                })
+            } else item
+        }
+    }
+
+    private fun messagePage(title: String, message: String) =
+        RadialMenu.Page(title, listOf(RadialMenu.Item("message", message, "close")))
+
+    private fun notYet() {
+        ClientAvatarManager.toast("message.keshin.not_yet")
+    }
+
+    fun label(item: RadialMenu.Item): Component =
+        if (item.label.startsWith(LITERAL)) Component.literal(item.label.removePrefix(LITERAL)) else Component.translatable(item.label)
+
+    fun pageTitle(page: RadialMenu.Page): Component =
+        if (page.title.startsWith(LITERAL)) Component.literal(page.title.removePrefix(LITERAL)) else Component.translatable(page.title)
+
+    fun tick() {
+        // ボタンで入れた値を戻す
+        if (buttonTimers.isNotEmpty()) {
+            val it = buttonTimers.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                e.setValue(e.value - 1)
+                if (e.value <= 0) {
+                    ClientAvatarManager.setParam(e.key, 0f)
+                    it.remove()
+                }
+            }
+        }
+
+        val mc = Minecraft.getInstance()
+        // 26.2 で screen は gui.screen() になった（26.2 要確認）
+        if (mc.player == null || mc.gui.screen() != null) {
+            if (menu.isOpen) menu.close()
+            // 画面を開いている間に押された分は捨てる（閉じたあとに勝手に開かないように）
+            while (KeshinKeys.ACTION_MENU.consumeClick()) continue
+            return
+        }
+        while (KeshinKeys.ACTION_MENU.consumeClick()) {
+            menu.toggle()
+            if (menu.isOpen) { lastX = mc.mouseHandler.xpos(); lastY = mc.mouseHandler.ypos() }
+        }
+        if (menu.isOpen) {
+            val x = mc.mouseHandler.xpos(); val y = mc.mouseHandler.ypos()
+            menu.moveCursor(x - lastX, y - lastY)
+            lastX = x; lastY = y
+        }
+    }
+
+    fun registerInputEvents(bus: IEventBus) {
+        // メニューを開いている間は視点を回さない。感度 -1/3 で回転量の係数が 0 になる（26.2 要確認）
+        bus.addListener(CalculatePlayerTurnEvent::class.java) { e ->
+            if (menu.isOpen) e.mouseSensitivity = -1.0 / 3.0
+        }
+        // メニューを開いている間のクリックはメニューの操作にし、攻撃や使用をさせない
+        bus.addListener(InputEvent.InteractionKeyMappingTriggered::class.java) { e ->
+            if (!menu.isOpen) return@addListener
+            if (e.isAttack || e.isUseItem) {
+                if (e.isAttack) menu.click() else if (!menu.back()) menu.close()
+                e.setSwingHand(false)
+                e.isCanceled = true
+            }
+        }
+    }
+}

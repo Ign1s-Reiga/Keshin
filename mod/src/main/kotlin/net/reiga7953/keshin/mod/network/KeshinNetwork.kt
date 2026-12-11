@@ -1,0 +1,42 @@
+package net.reiga7953.keshin.mod.network
+
+import net.reiga7953.keshin.mod.server.AvatarServerService
+import net.reiga7953.keshin.mod.server.HeightService
+import net.reiga7953.keshin.mod.server.PeerRelay
+import net.minecraft.server.level.ServerPlayer
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
+
+/**
+ * パケットの登録。サーバー宛ての処理はここで、クライアント宛ての処理は
+ * クライアント側の [net.reiga7953.keshin.mod.client.ClientNetwork] で登録する
+ * （26.1 以降、クライアントの処理は RegisterClientPayloadHandlersEvent で別に登録する）。
+ */
+object KeshinNetwork {
+    /** サーバーとクライアントで食い違ったら接続を断る。形式を変えたら上げる。 */
+    private const val PROTOCOL = "4"
+
+    fun register(event: RegisterPayloadHandlersEvent) {
+        val r = event.registrar(PROTOCOL).optional() // 片方に Mod がなくても接続はできるように
+
+        r.playToServer(AvatarPublishC2S.TYPE, AvatarPublishC2S.CODEC) { p, ctx -> AvatarServerService.onPublish(ctx.player() as ServerPlayer, p) }
+        r.playToServer(AvatarChunkC2S.TYPE, AvatarChunkC2S.CODEC) { p, ctx -> AvatarServerService.onUploadChunk(ctx.player() as ServerPlayer, p) }
+        r.playToServer(AvatarDownloadRequestC2S.TYPE, AvatarDownloadRequestC2S.CODEC) { p, ctx -> AvatarServerService.onDownloadRequest(ctx.player() as ServerPlayer, p) }
+        r.playToServer(HeightRequestC2S.TYPE, HeightRequestC2S.CODEC) { p, ctx -> HeightService.apply(ctx.player() as ServerPlayer, p.meters) }
+        r.playToServer(AvatarParamsC2S.TYPE, AvatarParamsC2S.CODEC) { p, ctx -> AvatarServerService.onParams(ctx.player() as ServerPlayer, p) }
+        r.playToServer(AvatarActionC2S.TYPE, AvatarActionC2S.CODEC) { p, ctx -> AvatarServerService.onAction(ctx.player() as ServerPlayer, p) }
+        r.playToServer(P2pStateC2S.TYPE, P2pStateC2S.CODEC) { p, ctx -> PeerRelay.onState(ctx.player() as ServerPlayer, p) }
+        r.playToServer(PeerOfferC2S.TYPE, PeerOfferC2S.CODEC) { p, ctx -> PeerRelay.onOffer(ctx.player() as ServerPlayer, p) }
+        r.playToServer(PeerAnswerC2S.TYPE, PeerAnswerC2S.CODEC) { p, ctx -> PeerRelay.onAnswer(ctx.player() as ServerPlayer, p) }
+
+        // クライアント宛て: 型と形式だけ登録し、処理はクライアント側で付ける（26.2 要確認）
+        r.playToClient(AvatarUploadRequestS2C.TYPE, AvatarUploadRequestS2C.CODEC)
+        r.playToClient(AvatarAnnounceS2C.TYPE, AvatarAnnounceS2C.CODEC)
+        r.playToClient(AvatarChunkS2C.TYPE, AvatarChunkS2C.CODEC)
+        r.playToClient(AvatarParamsS2C.TYPE, AvatarParamsS2C.CODEC)
+        r.playToClient(AvatarActionS2C.TYPE, AvatarActionS2C.CODEC)
+        r.playToClient(P2pInfoS2C.TYPE, P2pInfoS2C.CODEC)
+        r.playToClient(AvatarRulesS2C.TYPE, AvatarRulesS2C.CODEC)
+        r.playToClient(PeerOfferS2C.TYPE, PeerOfferS2C.CODEC)
+        r.playToClient(PeerAnswerS2C.TYPE, PeerAnswerS2C.CODEC)
+    }
+}

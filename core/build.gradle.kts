@@ -1,0 +1,16 @@
+// Minecraft に依存しない共通部分: .keshin 形式、スキニング、Humanoid、分割転送、身長換算、円形メニューの状態
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+dependencies {
+    testImplementation(libs.kotlin.test)
+}
+
+tasks.test {
+    useJUnitPlatform()
+}

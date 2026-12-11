@@ -1,0 +1,32 @@
+# ライブラリとプラグインの版（2026-12 時点）。版を上げるときはここだけを直す
+
+[versions]
+# Kotlin は Kotlin for Forge が同梱する標準ライブラリ（6.5.0 は 2.4.21）と同じ版にそろえる。
+# それより新しい版（2.5 系など）で書くと、ゲーム内で標準ライブラリの関数が見つからないことがある
+kotlin = "2.4.21"
+# 変換ツールだけが使う（ゲーム内では使わない）
+kotlinxSerialization = "1.13.0"
+moddev = "2.0.150"
+minecraft = "26.2"
+neoforge = "26.2.0.95"
+# Kotlin for Forge（Kotlin の標準ライブラリを用意する Mod）
+kotlinforforge = "6.5.0"
+
+# neoforge.mods.toml に書く「一緒に動く版の範囲」
+minecraftRange = "[26.2]"
+neoforgeRange = "[26.2.0.88,)"
+# 6.5 より古いものは標準ライブラリが古く、2.4.21 で書いたコードが動かないことがある
+kotlinforforgeRange = "[6.5,)"
+
+[libraries]
+kotlinforforge = { module = "thedarkcolour:kotlinforforge-neoforge", version.ref = "kotlinforforge" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
+kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
+
+# 開発用の起動でだけ読み込む Mod（CurseForge のファイルを Cursemaven 経由で取る。版は CurseForge のファイル番号）
+# JEI 30.48.0.244 for NeoForge 26.2（CurseForge のプロジェクト 238222、ファイル 9352384）
+jei = { module = "curse.maven:jei-238222", version = "9352384" }
+
+[plugins]
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+moddev = { id = "net.neoforged.moddev", version.ref = "moddev" }

@@ -1,0 +1,38 @@
+# build.gradle.kts の generateModMetadata が、このファイルの置き換え用の式を gradle.properties の値で埋める
+# （このファイルは Groovy のひな形として読まれるので、コメントにもドル記号を書かないこと）
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "${mod_license}"
+
+[[mods]]
+modId = "${mod_id}"
+version = "${mod_version}"
+displayName = "${mod_name}"
+# 正方形のアイコンなので iconFile（logoFile は非推奨。横長の画像は bannerFile に書く）
+iconFile = "keshin_logo.png"
+authors = "re1ga"
+description = '''
+好きな 3D モデルを自分のアバターにして、マルチプレイで見せ合う Mod。ActionMenu、身長変更、ミラー、カメラなど。
+'''
+
+[[dependencies.${mod_id}]]
+modId = "neoforge"
+type = "required"
+versionRange = "${neo_version_range}"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.${mod_id}]]
+modId = "minecraft"
+type = "required"
+versionRange = "${minecraft_version_range}"
+ordering = "NONE"
+side = "BOTH"
+
+# Kotlin の標準ライブラリを用意してもらう
+[[dependencies.${mod_id}]]
+modId = "kotlinforforge"
+type = "required"
+versionRange = "${kff_version_range}"
+ordering = "NONE"
+side = "BOTH"

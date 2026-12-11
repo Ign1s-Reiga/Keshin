@@ -1,0 +1,75 @@
+{
+  "name": "MyAvatar",
+  "author": "re1ga",
+  "height": 1.45,
+  "licenseConfirmed": false,
+  "facing": "+z",
+  "humanoid": {
+    "UPPER_CHEST": "Upper Chest",
+    "LEFT_TOES": "Toes.L",
+    "RIGHT_TOES": "Toes.R"
+  },
+  "materials": {
+    "Hair": {
+      "alphaMode": "CUTOUT",
+      "alphaCutoff": 0.4
+    },
+    "Face": {
+      "shading": "UNLIT"
+    },
+    "Body": {
+      "shadeColor": [
+        0.82,
+        0.72,
+        0.76
+      ]
+    }
+  },
+  "springBones": [
+    {
+      "name": "front_hair",
+      "bones": [
+        "Hair_Front_1",
+        "Hair_Front_2",
+        "Hair_Front_3"
+      ],
+      "stiffness": 0.6,
+      "drag": 0.4,
+      "gravity": 0.05,
+      "radius": 0.02,
+      "colliders": [
+        {
+          "bone": "Head",
+          "offset": [
+            0,
+            0.08,
+            0.02
+          ],
+          "radius": 0.09
+        }
+      ]
+    }
+  ],
+  "unity": {
+    "project": "C:/Unity/MyAvatarProject",
+    "avatar": "Assets/MyAvatar/MyAvatar.prefab"
+  },
+  "expressions": {
+    "にっこり": {
+      "eye_smile": 1.0,
+      "mouth_smile": 0.8
+    },
+    "むっ": {
+      "eye_angry": 1.0
+    }
+  },
+  "hidden": [
+    "Outfit_B"
+  ],
+  "textures": {
+    "format": "jpeg",
+    "quality": 0.9,
+    "budgetMiB": 256,
+    "previewSize": 256
+  }
+}

@@ -1,0 +1,228 @@
+package net.reiga7953.keshin.format
+
+import net.reiga7953.keshin.math.Quat
+import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.model.ColliderShape
+import net.reiga7953.keshin.model.ConditionMode
+import net.reiga7953.keshin.model.ControlType
+import net.reiga7953.keshin.model.ImmobileType
+import net.reiga7953.keshin.model.Integration
+import net.reiga7953.keshin.model.LimitType
+import net.reiga7953.keshin.model.Motion
+import net.reiga7953.keshin.model.MultiChild
+import net.reiga7953.keshin.model.ParamType
+import net.reiga7953.keshin.model.Permission
+import net.reiga7953.keshin.model.PhysBoneVersion
+import net.reiga7953.keshin.model.TrackKind
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/** gimmick.json と springs.json */
+class GimmickReaderTest {
+    private val inf = Float.POSITIVE_INFINITY
+
+    private fun TestKeshin.clips() = gimmick.a("clips")
+
+    private fun TestKeshin.track(clip: Int, track: Int = 0) = gimmick.a("clips").at(clip).a("tracks").at(track)
+
+    @Test
+    fun readsTheGimmick() {
+        val g = KeshinReader.read(TestKeshin().build()).gimmick
+        assertContentEquals(intArrayOf(0), g.hidden)
+        assertEquals(listOf("Hat", "Smile", "Outfit"), g.parameters.map { it.name })
+        assertEquals(listOf(ParamType.BOOL, ParamType.FLOAT, ParamType.INT), g.parameters.map { it.type })
+        assertEquals(listOf(0f, 0.5f, 2f), g.parameters.map { it.default })
+        assertTrue(g.parameters[0].saved && g.parameters[0].synced)
+        assertTrue(!g.parameters[1].saved && !g.parameters[1].synced)
+        assertEquals(1, g.paramIndex("Smile"))
+
+        val active = g.clips[0].tracks.single()
+        assertEquals(TrackKind.ACTIVE, active.kind)
+        assertEquals(0, active.target)
+        assertEquals(-1, active.component)
+        assertContentEquals(floatArrayOf(0f, 1f, inf, inf), active.keys)
+        // マテリアルの差し替え: 帽子のプリミティブ（通し番号 1）。値は materials の番号（1 と 2）に直してある
+        val material = g.clips[1].tracks.single()
+        assertEquals(TrackKind.MATERIAL, material.kind)
+        assertEquals(1, material.target)
+        assertContentEquals(floatArrayOf(0f, 1f, inf, inf, 0.5f, 2f, inf, inf), material.keys)
+        val (morph, rotation) = g.clips[2].tracks
+        assertEquals(TrackKind.MORPH, morph.kind)
+        assertEquals(0, morph.target)
+        assertEquals(2, morph.keyCount)
+        assertEquals(TrackKind.ROTATION, rotation.kind)
+        assertEquals(4, rotation.target)
+        assertEquals(3, rotation.component)
+        assertTrue(g.clips[2].loop)
+        assertEquals(1f, g.clips[2].length)
+
+        val (hat, face) = g.layers
+        assertEquals(0, hat.defaultState)
+        assertEquals(1f, hat.weight)
+        val off = hat.states[0]
+        assertNull(off.motion)
+        assertEquals(1, off.transitions.single().destination)
+        assertEquals(ConditionMode.IF, off.transitions.single().conditions.single().mode)
+        val on = hat.states[1]
+        assertEquals(0, assertIs<Motion.Clip>(on.motion).clip)
+        assertEquals(-1, on.transitions.single().destination)
+        assertTrue(on.writeDefaults)
+        assertEquals(-1, on.timeParam)
+
+        assertEquals(0.5f, face.weight)
+        val blendState = face.states.single()
+        assertEquals(2f, blendState.speed)
+        assertTrue(!blendState.writeDefaults)
+        assertEquals(1, blendState.timeParam)
+        val blend = assertIs<Motion.Blend1D>(blendState.motion)
+        assertEquals(1, blend.param)
+        assertContentEquals(floatArrayOf(0f, 1f), blend.thresholds)
+        assertContentEquals(intArrayOf(1, 2), blend.clips)
+        val any = face.anyStateTransitions.single()
+        assertEquals(0, any.destination)
+        assertEquals(0.25f, any.duration)
+        assertTrue(any.hasExitTime)
+        assertEquals(0.75f, any.exitTime)
+        assertEquals(ConditionMode.GREATER, any.conditions.single().mode)
+        assertEquals(1f, any.conditions.single().threshold)
+        assertEquals(2, any.conditions.single().param)
+
+        val (toggle, sub) = g.menus[0].controls
+        assertEquals(ControlType.TOGGLE, toggle.type)
+        assertEquals("帽子", toggle.name)
+        assertEquals(0, toggle.param)
+        assertEquals(0, toggle.icon)
+        assertEquals(1f, toggle.value)
+        assertEquals(ControlType.SUBMENU, sub.type)
+        assertEquals(1, sub.subMenu)
+        assertEquals(-1, sub.param)
+        assertContentEquals(intArrayOf(1), g.menus[1].controls.single().subParams)
+
+        assertEquals(3, g.expressions[0].gesture)
+        assertEquals(2, g.expressions[0].clip)
+        assertEquals(0, g.expressions[1].gesture)
+        assertEquals(-1, g.expressions[1].clip)
+    }
+
+    @Test
+    fun rejectsBrokenTracks() {
+        assertRejects("番号が範囲外です（ノード は 18 個）") { track(0)["node"] = "99-Hat" }
+        assertRejects("の名前が、ノード 0 番の名前 \"Hat\" と合いません") { track(0)["node"] = "0-Cap" }
+        assertRejects("ノード 4 番にはメッシュがありません") { track(2)["node"] = "4-Head" }
+        assertRejects("の名前が、シェイプキー 0 番の名前 \"Smile\" と合いません") { track(2)["morph"] = "0-Frown" }
+        assertRejects("morph がありません") { track(2).remove("morph") }
+        assertRejects("slot の番号 1 が範囲外です") { track(1)["slot"] = 1 }
+        assertRejects("materials の中の位置（0〜1）にします") { track(1)["keys"] = arr(0, 2, null, null) }
+        assertRejects("materials の中の位置（0〜1）にします") { track(1)["keys"] = arr(0, 0.5f, null, null) }
+        assertRejects("の名前が、マテリアル 1 番の名前 \"Hat\" と合いません") { track(1)["materials"] = arr("1-Cap") }
+        assertRejects("materials が空です") { track(1)["materials"] = arr() }
+        assertRejects("時刻が増えていく順ではありません") { track(2)["keys"] = arr(0, 0, 0, 0, 0, 1, 0, 0) }
+        assertRejects("長さが 4 の倍数ではありません") { track(0)["keys"] = arr(0, 1, null) }
+        assertRejects("キーがありません") { track(0)["keys"] = arr() }
+        assertRejects("keys[1] が数ではありません") { track(0)["keys"] = arr(0, null, null, null) }
+        assertRejects("kind の値 \"color\" は使えません") { track(0)["kind"] = "color" }
+        assertRejects("component がありません") { track(0)["kind"] = "position" }
+        assertRejects("component が範囲外です") { track(2, 1)["component"] = 4 }
+        assertRejects("component は書けません（kind が active のとき）") { track(0)["component"] = 0 }
+        assertRejects("morph は書けません（kind が active のとき）") { track(0)["morph"] = "0-Smile" }
+        assertRejects("の値 0.5 は 0 か 1 にします") { track(0)["keys"] = arr(0, 0.5f, null, null) }
+        assertRejects("の値 1.5 は 0〜1 にします") { track(2)["keys"] = arr(0, 1.5f, 0, 0) }
+        assertRejects("length が範囲外です") { clips().at(0)["length"] = 4000 }
+        assertRejects("のキーが多すぎます", KeshinLimits.DEFAULT.copy(maxKeysPerTrack = 1)) { }
+    }
+
+    @Test
+    fun rejectsBrokenGimmicks() {
+        assertRejects("hidden に同じノード（0 番）が 2 回あります") { gimmick!!["hidden"] = arr("0-Hat", "0-Hat") }
+        assertRejects("ほかのパラメーターと同じ名前です") { gimmick.a("parameters").at(1)["name"] = "Hat" }
+        assertRejects("bool の値として範囲外です") { gimmick.a("parameters").at(0)["default"] = 0.5f }
+        assertRejects("int の値として範囲外です") { gimmick.a("parameters").at(2)["default"] = 2.5f }
+        assertRejects("float の値として範囲外です") { gimmick.a("parameters").at(1)["default"] = 2 }
+        assertRejects("type の値 \"string\" は使えません") { gimmick.a("parameters").at(1)["type"] = "string" }
+        assertRejects("defaultState の番号 2 が範囲外です") { gimmick.a("layers").at(0)["defaultState"] = 2 }
+        assertRejects("destination の番号 5 が範囲外です") { gimmick.a("layers").at(0).a("states").at(0).a("transitions").at(0)["destination"] = 5 }
+        assertRejects("parameter の番号 9 が範囲外です（パラメーター は 3 個）") {
+            gimmick.a("layers").at(0).a("states").at(0).a("transitions").at(0).a("conditions").at(0)["parameter"] = 9
+        }
+        assertRejects("mode の値 \"between\" は使えません") {
+            gimmick.a("layers").at(0).a("states").at(0).a("transitions").at(0).a("conditions").at(0)["mode"] = "between"
+        }
+        assertRejects("の \"blend2d\" は使えません") { gimmick.a("layers").at(1).a("states").at(0).o("motion")["type"] = "blend2d" }
+        assertRejects("clip の番号 9 が範囲外です") { gimmick.a("layers").at(1).a("states").at(0).o("motion").a("children").at(1)["clip"] = 9 }
+        assertRejects("duration が範囲外です") { gimmick.a("layers").at(1).a("anyState").at(0)["duration"] = 61 }
+        assertRejects("weight が範囲外です") { gimmick.a("layers").at(1)["weight"] = 2 }
+        assertRejects("icon の番号 1 が範囲外です（アイコン は 1 個）") { gimmick.a("menus").at(0).a("controls").at(1)["icon"] = 1 }
+        assertRejects("subMenu の番号 5 が範囲外です") { gimmick.a("menus").at(0).a("controls").at(1)["subMenu"] = 5 }
+        assertRejects("type の値 \"slider\" は使えません") { gimmick.a("menus").at(0).a("controls").at(0)["type"] = "slider" }
+        assertRejects("gesture が範囲外です") { gimmick.a("expressions").at(0)["gesture"] = 8 }
+        assertRejects("の項目が多すぎます", KeshinLimits.DEFAULT.copy(maxMenuControls = 1)) { }
+        assertRejects("のパラメーターが多すぎます", KeshinLimits.DEFAULT.copy(maxParameters = 2)) { }
+        // 同じキーが 2 回ある JSON
+        assertRejectsEntries("gimmick.json") { it.replace("gimmick.json", "{\"hidden\":[],\"hidden\":[]}".toByteArray()) }
+    }
+
+    @Test
+    fun readsSprings() {
+        val s = KeshinReader.read(TestKeshin().build()).springs
+        val hair = s.springs.single()
+        assertEquals("Hair", hair.name)
+        assertEquals(PhysBoneVersion.V1_1, hair.version)
+        assertEquals(4, hair.root)
+        assertContentEquals(intArrayOf(0), hair.ignore)
+        assertEquals(Vec3(0f, 0.1f, 0f), hair.endpoint)
+        assertEquals(MultiChild.IGNORE, hair.multiChild)
+        assertEquals(Integration.ADVANCED, hair.integration)
+        assertEquals(0.2f, hair.pull.value)
+        assertContentEquals(floatArrayOf(0f, 1f, 0f, 0f, 1f, 0.5f, 0f, 0f), hair.pull.curve)
+        assertEquals(0.8f, hair.spring.value)
+        assertEquals(0f, hair.momentum.value)
+        assertNull(hair.momentum.curve)
+        assertEquals(ImmobileType.ALL_MOTION, hair.immobileType)
+        val limit = hair.limit!!
+        assertEquals(LimitType.ANGLE, limit.type)
+        assertEquals(45f, limit.maxAngle.value)
+        assertContentEquals(floatArrayOf(0f, 1f, inf, inf), limit.maxAngle.curve)
+        assertEquals(Vec3(0f, 10f, 0f), limit.rotation)
+        assertTrue(hair.allowCollision)
+        assertContentEquals(intArrayOf(0), hair.colliders)
+        assertEquals(Permission.SELF, hair.allowGrabbing)
+        assertEquals(Permission.ALL, hair.allowPosing)
+        assertEquals("Hair", hair.parameter)
+
+        val (head, floor) = s.colliders
+        assertEquals(4, head.node)
+        assertEquals(ColliderShape.SPHERE, head.shape)
+        assertEquals(0.09f, head.radius)
+        assertEquals(Vec3(0f, 0.07f, 0f), head.position)
+        assertEquals(Quat.IDENTITY, head.rotation)
+        assertTrue(head.global)
+        assertEquals(ColliderShape.PLANE, floor.shape)
+        assertEquals(1, floor.node)
+    }
+
+    @Test
+    fun rejectsBrokenSprings() {
+        val spring = { k: TestKeshin -> k.springs.a("springs").at(0) }
+        val collider = { k: TestKeshin, i: Int -> k.springs.a("colliders").at(i) }
+        assertRejects("version の値 \"2.0\" は使えません") { spring(this)["version"] = "2.0" }
+        assertRejects("version がありません") { spring(this).remove("version") }
+        assertRejects("の名前が、ノード 4 番の名前 \"Head\" と合いません") { spring(this)["root"] = "4-Neck" }
+        assertRejects("colliders[0] の番号 5 が範囲外です") { spring(this)["colliders"] = arr(5) }
+        assertRejects("colliders に同じコライダー（0 番）が 2 回あります") { spring(this)["colliders"] = arr(0, 0) }
+        assertRejects("pullCurve[4] が範囲外です") { spring(this)["pullCurve"] = arr(0, 1, 0, 0, 1.5f, 1, 0, 0) }
+        assertRejects("limit.type がありません") { spring(this).o("limit").remove("type") }
+        assertRejects("endpoint の要素は 3 個です") { spring(this)["endpoint"] = arr(0, 1) }
+        assertRejects("allowGrabbing の値 \"friends\" は使えません") { spring(this)["allowGrabbing"] = "friends" }
+        assertRejects("parameter が空です") { spring(this)["parameter"] = "" }
+        assertRejects("global は sphere と capsule にだけ付けられます") { collider(this, 1)["global"] = true }
+        assertRejects("global が多すぎます", KeshinLimits.DEFAULT.copy(maxGlobalColliders = 0)) { }
+        assertRejects("rotation が単位クォータニオンではありません") { collider(this, 1)["rotation"] = arr(0, 0, 0, 2) }
+        assertRejects("shape の値 \"box\" は使えません") { collider(this, 0)["shape"] = "box" }
+        assertRejects("揺れものが多すぎます", KeshinLimits.DEFAULT.copy(maxSpringChains = 0)) { }
+        assertRejects("コライダーが多すぎます", KeshinLimits.DEFAULT.copy(maxColliders = 1)) { }
+    }
+}

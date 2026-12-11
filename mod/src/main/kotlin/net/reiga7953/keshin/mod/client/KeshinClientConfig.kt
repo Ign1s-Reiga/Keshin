@@ -1,0 +1,61 @@
+package net.reiga7953.keshin.mod.client
+
+import net.reiga7953.keshin.p2p.P2pSettings
+import net.neoforged.neoforge.common.ModConfigSpec
+import java.util.UUID
+
+/**
+ * クライアント設定（config/keshin-client.toml）。ゲーム内の Mod 一覧の「設定」からも変えられる。
+ *
+ * P2P は最初から有効で、使いたくない人だけ切る（オプトアウト）。
+ * ホワイトリストをオンにすると、一覧にある UUID の人とだけつなぐ（自分の IP アドレスはその人にしか渡らない）。
+ */
+object KeshinClientConfig {
+    private val BUILDER = ModConfigSpec.Builder()
+
+    init { BUILDER.push("p2p") }
+
+    val P2P_ENABLED: ModConfigSpec.BooleanValue = BUILDER
+        .comment(
+            "ほかのプレイヤーと直接つないでアバターを受け渡しする（P2P）。",
+            "オフにすると誰ともつながない。ほかの人のアバターは、サーバーが本体を中継していればそれを受け取り、",
+            "いなければバニラのスキンで表示する。",
+        )
+        .define("enabled", true)
+
+    val WHITELIST_ENABLED: ModConfigSpec.BooleanValue = BUILDER
+        .comment("オンにすると、下の一覧にある UUID のプレイヤーとだけつなぐ")
+        .define("whitelistEnabled", false)
+
+    val WHITELIST: ModConfigSpec.ConfigValue<List<String>> = BUILDER
+        .comment("つないでよいプレイヤーの UUID（例: 069a79f4-44e9-4726-a5be-fca90e38aaf5）")
+        .defineListAllowEmpty("whitelist", emptyList<String>(), { "" }) { it is String && runCatching { UUID.fromString(it) }.isSuccess }
+
+    val MAX_PEERS: ModConfigSpec.IntValue = BUILDER
+        .comment("同時につなぐ人数の上限")
+        .defineInRange("maxPeers", 8, 1, 64)
+
+    val UPLOAD_KIB_PER_SEC: ModConfigSpec.IntValue = BUILDER
+        .comment("ほかのプレイヤーへ配る量の上限（KB/秒）")
+        .defineInRange("uploadKiBPerSec", 1024, 16, 65536)
+
+    val STUN_SERVERS: ModConfigSpec.ConfigValue<List<String>> = BUILDER
+        .comment("外向きのアドレスを調べる公開 STUN サーバー（ホスト名:ポート）。空にすると使わない")
+        .defineListAllowEmpty("stunServers", listOf("stun.cloudflare.com:3478"), { "" }) { it is String && it.contains(':') }
+
+    init { BUILDER.pop() }
+
+    val SPEC: ModConfigSpec = BUILDER.build()
+
+    /** 今の設定。設定を読めないとき（読み込み前など）は初期値 */
+    fun settings(): P2pSettings = runCatching {
+        P2pSettings(
+            enabled = P2P_ENABLED.get(),
+            whitelistEnabled = WHITELIST_ENABLED.get(),
+            whitelist = WHITELIST.get().mapNotNull { runCatching { UUID.fromString(it) }.getOrNull() }.toSet(),
+            maxPeers = MAX_PEERS.get(),
+            uploadKiBps = UPLOAD_KIB_PER_SEC.get(),
+            stunServers = STUN_SERVERS.get(),
+        )
+    }.getOrDefault(P2pSettings())
+}
