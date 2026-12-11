@@ -51,5 +51,7 @@
   "keshin.configuration.stunServers": "STUN servers",
   "keshin.configuration.display": "Display",
   "keshin.configuration.display.button": "Open",
-  "keshin.configuration.maxTextureSize": "Texture size limit for others' avatars (px)"
+  "keshin.configuration.maxTextureSize": "Texture size limit for others' avatars (px)",
+  "message.keshin.face_mirror_on": "Face mirror: on",
+  "message.keshin.face_mirror_off": "Face mirror: off"
 }

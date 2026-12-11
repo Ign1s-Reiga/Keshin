@@ -2,6 +2,7 @@ package net.reiga7953.keshin.mod.client
 
 import com.mojang.blaze3d.platform.InputConstants
 import net.reiga7953.keshin.mod.KeshinMod
+import net.reiga7953.keshin.mod.client.mirror.FaceMirror
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
 import net.minecraft.client.KeyMapping
 import net.neoforged.api.distmarker.Dist
@@ -35,12 +36,18 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         }
         modBus.addListener(RegisterClientPayloadHandlersEvent::class.java, ClientNetwork::register)
         modBus.addListener(RegisterGuiLayersEvent::class.java) { e ->
+            // 後から登録したものが上に描かれるので、メニューを最後にする
+            e.registerAboveAll(KeshinMod.id("face_mirror")) { graphics, _ -> FaceMirror.renderHud(graphics) }
             e.registerAboveAll(KeshinMod.id("action_menu")) { graphics, delta -> ActionMenuOverlay.render(graphics, delta) }
         }
 
         val bus = NeoForge.EVENT_BUS
-        // フレームの初め（描画状態を作り終え、描き始める前）
-        bus.addListener(RenderFrameEvent.Pre::class.java) { _ -> AvatarRenderHook.beginFrame() }
+        // フレームの初め（描画状態を作り終え、描き始める前）。鏡はここで今のフレームのカメラで描く
+        bus.addListener(RenderFrameEvent.Pre::class.java) { e ->
+            AvatarRenderHook.beginFrame()
+            val partialTick = e.partialTick.getGameTimeDeltaPartialTick(false)
+            FaceMirror.render(partialTick)
+        }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
             ActionMenuController.tick()
             ClientAvatarManager.tick()

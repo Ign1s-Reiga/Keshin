@@ -51,5 +51,7 @@
   "keshin.configuration.stunServers": "STUN サーバー",
   "keshin.configuration.display": "表示",
   "keshin.configuration.display.button": "開く",
-  "keshin.configuration.maxTextureSize": "ほかの人のテクスチャの上限（px）"
+  "keshin.configuration.maxTextureSize": "ほかの人のテクスチャの上限（px）",
+  "message.keshin.face_mirror_on": "フェイスミラー: オン",
+  "message.keshin.face_mirror_off": "フェイスミラー: オフ"
 }

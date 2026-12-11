@@ -3,6 +3,7 @@ package net.reiga7953.keshin.mod.client
 import net.reiga7953.keshin.anim.BodyEmote
 import net.reiga7953.keshin.avatar.AvatarDriver
 import net.reiga7953.keshin.menu.Puppets
+import net.reiga7953.keshin.mod.client.mirror.FaceMirror
 import net.reiga7953.keshin.menu.RadialMenu
 import net.reiga7953.keshin.model.ControlType
 import net.reiga7953.keshin.model.MenuControl
@@ -52,7 +53,7 @@ object ActionMenuController {
             RadialMenu.Item("expression", "menu.keshin.expression", "face", page = ::expressionPage),
             RadialMenu.Item("emote", "menu.keshin.emote", "emote", page = ::emotePage),
             RadialMenu.Item("gimmick", "menu.keshin.gimmick", "gimmick", page = { gimmickPage(0) }),
-            RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", action = { notYet() }),
+            RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", action = { FaceMirror.toggle() }),
             RadialMenu.Item("camera", "menu.keshin.camera", "camera", action = { notYet() }),
             RadialMenu.Item("settings", "menu.keshin.settings", "settings", action = { notYet() }),
             RadialMenu.Item("close", "menu.keshin.close", "close", action = { menu.close() }),
