@@ -1,5 +1,7 @@
 package net.reiga7953.keshin.mod.client.mirror
 
+import com.mojang.blaze3d.GpuFormat
+import com.mojang.blaze3d.systems.RenderSystem
 import net.minecraft.client.Minecraft
 import net.minecraft.core.Direction
 import net.minecraft.resources.Identifier
@@ -28,12 +30,15 @@ object WallMirrors {
     private const val RANGE = 24.0
 
     /**
-     * 描く大きさは、鏡が画面で占める大きさ（画素）をこの刻みで切り上げる。刻むのは、近づくたびに
-     * テクスチャを作り直さないため。1 辺は [MIN_SIDE]〜[MAX_SIDE]
+     * 描く大きさは、鏡が画面で占める大きさ（画素）の [SUPERSAMPLE] 倍を、この刻みで切り上げる。
+     * 刻むのは、近づくたびにテクスチャを作り直さないため。1 辺は [MIN_SIDE]〜[MAX_SIDE]
      */
     private const val STEP = 256
     private const val MIN_SIDE = 256
-    private const val MAX_SIDE = 2048
+    private const val MAX_SIDE = 4096
+
+    /** 画面の画素の何倍の細かさで描くか。縮めて貼ると輪郭のギザギザが目立たなくなる（フェイスミラーと同じ） */
+    private const val SUPERSAMPLE = 2
 
     /** 鏡の奥に描く距離（m） */
     private const val DEPTH = 48f
@@ -131,10 +136,16 @@ object WallMirrors {
             minY = minOf(minY, p.y / p.w)
             maxY = maxOf(maxY, p.y / p.w)
         }
-        return side((maxX - minX) / 2f * target.width) to side((maxY - minY) / 2f * target.height)
+        return side((maxX - minX) / 2f * target.width * SUPERSAMPLE) to side((maxY - minY) / 2f * target.height * SUPERSAMPLE)
     }
 
-    private fun side(pixels: Float): Int = (ceil(pixels / STEP).toInt() * STEP).coerceIn(MIN_SIDE, MAX_SIDE)
+    /** GPU が作れる大きさも超えないようにする */
+    private val maxSide: Int by lazy {
+        val device = RenderSystem.getDevice().deviceInfo.limits().maxTextureSizeForFormat(GpuFormat.RGBA8_UNORM)
+        minOf(MAX_SIDE, device)
+    }
+
+    private fun side(pixels: Float): Int = (ceil(pixels / STEP).toInt() * STEP).coerceIn(MIN_SIDE, maxSide)
 
     private fun normal(direction: Direction) = Vec3(direction.stepX.toDouble(), direction.stepY.toDouble(), direction.stepZ.toDouble())
 }
