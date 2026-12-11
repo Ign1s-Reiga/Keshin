@@ -1,0 +1,76 @@
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using Keshin.Format.Model;
+using Keshin.Format.Writing;
+
+namespace Keshin.Format.Tests;
+
+public class SpringsWriterTest
+{
+    /// <summary>PhysBone の値は既定値でもすべて書き、「なし」の欄だけ書かない</summary>
+    [Fact]
+    public void WritesEveryValueInTheOrderOfTheSpec()
+    {
+        var a = TestAvatars.TwoBone();
+        a.Springs.Colliders.Add(new SpringCollider("Head", 1, ColliderShape.Sphere) { Radius = 0.0625f, Position = new Vector3(0, 0.125f, 0), Global = true });
+        var hair = new Spring("Hair", PhysBoneVersion.V1_1, 0)
+        {
+            Endpoint = new Vector3(0, 0.5f, 0),
+            Pull = 0.25f,
+            SpringForce = 0.75f,
+            Gravity = 0.125f,
+            Radius = new SpringValue(0.03125f, new[] { 0f, 1f, 0f, 0f, 1f, 0.5f, 0f, 0f }),
+            Limit = new SpringLimit(LimitType.Angle) { MaxAngle = 45f },
+            Parameter = "Hair",
+        };
+        hair.Ignore.Add(1);
+        hair.Colliders.Add(0);
+        a.Springs.Springs.Add(hair);
+
+        Assert.Equal(
+            """{"springs":[{"name":"Hair","version":"1.1","root":"0-root","ignore":["1-tip"],"endpoint":[0,0.5,0],"multiChild":"ignore","integration":"simplified","pull":0.25,"spring":0.75,"momentum":0,"stiffness":0,"gravity":0.125,"gravityFalloff":0,"immobile":0,"immobileType":"allMotion","limit":{"type":"angle","maxAngle":45,"maxPitch":0,"maxYaw":0,"rotation":[0,0,0]},"radius":0.03125,"radiusCurve":[0,1,0,0,1,0.5,0,0],"allowCollision":true,"colliders":[0],"stretchMotion":0,"maxStretch":0,"maxSquish":0,"allowGrabbing":"all","allowPosing":"all","grabMovement":0,"snapToHand":false,"parameter":"Hair","isAnimated":false,"resetWhenDisabled":false}],"colliders":[{"name":"Head","node":"1-tip","shape":"sphere","radius":0.0625,"height":0,"position":[0,0.125,0],"rotation":[0,0,0,1],"insideBounds":false,"bonesAsSphere":false,"global":true}]}""",
+            Encoding.UTF8.GetString(SpringsWriter.Write(a)));
+    }
+
+    [Fact]
+    public void WritesTheOtherKindsAndANormalizedRotation()
+    {
+        var a = TestAvatars.TwoBone();
+        a.Springs.Colliders.Add(new SpringCollider("Floor", 0, ColliderShape.Plane) { Rotation = new Quaternion(0, 0, 0, 2) });
+        a.Springs.Colliders.Add(new SpringCollider("Arm", 1, ColliderShape.Capsule) { InsideBounds = true, BonesAsSphere = true });
+        a.Springs.Springs.Add(new Spring("Tail", PhysBoneVersion.V1_0, 0)
+        {
+            MultiChild = MultiChild.Average,
+            Integration = Integration.Advanced,
+            ImmobileType = ImmobileType.World,
+            Limit = new SpringLimit(LimitType.Polar) { MaxPitch = 10f, MaxYaw = new SpringValue(20f, new[] { 0f, 1f, 0f, 0f }) },
+            AllowCollision = false,
+            AllowGrabbing = Permission.Self,
+            AllowPosing = Permission.None,
+            SnapToHand = true,
+            IsAnimated = true,
+            ResetWhenDisabled = true,
+        });
+        var root = JsonDocument.Parse(SpringsWriter.Write(a)).RootElement;
+        var s = root.GetProperty("springs")[0];
+        Assert.Equal("1.0", s.GetProperty("version").GetString());
+        Assert.Equal("average", s.GetProperty("multiChild").GetString());
+        Assert.Equal("advanced", s.GetProperty("integration").GetString());
+        Assert.Equal("world", s.GetProperty("immobileType").GetString());
+        Assert.Equal("polar", s.GetProperty("limit").GetProperty("type").GetString());
+        Assert.Equal(4, s.GetProperty("limit").GetProperty("maxYawCurve").GetArrayLength());
+        Assert.False(s.GetProperty("allowCollision").GetBoolean());
+        Assert.Equal("self", s.GetProperty("allowGrabbing").GetString());
+        Assert.Equal("none", s.GetProperty("allowPosing").GetString());
+        Assert.False(s.TryGetProperty("ignore", out _));
+        Assert.False(s.TryGetProperty("endpoint", out _));
+        Assert.False(s.TryGetProperty("colliders", out _));
+        Assert.False(s.TryGetProperty("parameter", out _));
+        var floor = root.GetProperty("colliders")[0];
+        Assert.Equal("plane", floor.GetProperty("shape").GetString());
+        Assert.Equal(new[] { 0f, 0f, 0f, 1f }, floor.GetProperty("rotation").EnumerateArray().Select(e => e.GetSingle()));
+        Assert.Equal("capsule", root.GetProperty("colliders")[1].GetProperty("shape").GetString());
+        Assert.Equal(new[] { "all", "self", "others", "none" }, Enum.GetValues<Permission>().Select(SpringsWriter.PermissionName));
+    }
+}

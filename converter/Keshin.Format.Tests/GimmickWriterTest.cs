@@ -1,0 +1,79 @@
+using System.Text;
+using Keshin.Format.Model;
+using Keshin.Format.Writing;
+
+namespace Keshin.Format.Tests;
+
+public class GimmickWriterTest
+{
+    private const float Inf = float.PositiveInfinity;
+
+    /// <summary>キーの順と、既定値を書かないことを 1 つの文字列で確かめる</summary>
+    [Fact]
+    public void WritesKeysInTheOrderOfTheSpecAndSkipsDefaults()
+    {
+        var a = TestAvatars.TwoBone();
+        var g = a.Gimmick;
+        g.Hidden.Add(1);
+        g.Parameters.Add(new AvatarParameter("On", ParamType.Bool) { Saved = true });
+        g.Parameters.Add(new AvatarParameter("Level", ParamType.Int) { Default = 3, Synced = true });
+
+        var show = new AnimClip("Show", 0.5f) { Loop = true };
+        show.Tracks.Add(new Track(TrackKind.Active, 1, new[] { 0f, 1f, Inf, Inf }));
+        show.Tracks.Add(new Track(TrackKind.Morph, 2, new[] { 0f, 0f, 0f, 0f, 0.5f, 1f, 2f, float.NegativeInfinity }) { Morph = 0 });
+        var swap = new Track(TrackKind.Material, 2, new[] { 0f, 1f, Inf, Inf }) { Slot = 0 };
+        swap.Materials.AddRange(new[] { 1, 0 });
+        show.Tracks.Add(swap);
+        show.Tracks.Add(new Track(TrackKind.Rotation, 1, new[] { 0f, 1f, 0f, 0f }) { Component = 3 });
+        g.Clips.Add(show);
+
+        var layer = new AnimLayer("Base") { Weight = 0.5f, DefaultState = 1 };
+        layer.States.Add(new AnimState("Idle"));
+        var blend = new Blend1DMotion(1);
+        blend.Children.Add(new BlendChild(0f, 0));
+        blend.Children.Add(new BlendChild(1f, 0));
+        var run = new AnimState("Run") { Speed = 2f, WriteDefaults = false, TimeParameter = 1, Motion = blend };
+        var back = new Transition { Destination = 0, HasExitTime = true, ExitTime = 0.75f, Duration = 0.25f };
+        back.Conditions.Add(new Condition(0, ConditionMode.IfNot));
+        back.Conditions.Add(new Condition(1, ConditionMode.Greater, 2f));
+        run.Transitions.Add(back);
+        layer.States.Add(run);
+        layer.AnyState.Add(new Transition());
+        g.Layers.Add(layer);
+        g.Layers.Add(new AnimLayer("Empty"));
+
+        var root = new ExpressionMenu("Root");
+        root.Controls.Add(new MenuControl("On", ControlType.Toggle) { Parameter = 0 });
+        var level = new MenuControl("Level", ControlType.Radial);
+        level.SubParameters.Add(1);
+        root.Controls.Add(level);
+        g.Menus.Add(root);
+        g.Menus.Add(new ExpressionMenu("Sub"));
+        g.Expressions.Add(new Expression("Joy") { Gesture = 2, Clip = 0 });
+        g.Expressions.Add(new Expression("Plain"));
+
+        Assert.Equal(
+            """{"hidden":["1-tip"],"parameters":[{"name":"On","type":"bool","saved":true},{"name":"Level","type":"int","default":3,"synced":true}],"clips":[{"name":"Show","length":0.5,"loop":true,"tracks":[{"kind":"active","node":"1-tip","keys":[0,1,null,null]},{"kind":"morph","node":"2-plate","morph":"0-stretch","keys":[0,0,0,0,0.5,1,2,null]},{"kind":"material","node":"2-plate","slot":0,"materials":["1-unlit","0-body"],"keys":[0,1,null,null]},{"kind":"rotation","node":"1-tip","component":3,"keys":[0,1,0,0]}]}],"layers":[{"name":"Base","weight":0.5,"defaultState":1,"states":[{"name":"Idle"},{"name":"Run","speed":2,"writeDefaults":false,"timeParameter":1,"motion":{"type":"blend1d","parameter":1,"children":[{"threshold":0,"clip":0},{"threshold":1,"clip":0}]},"transitions":[{"destination":0,"hasExitTime":true,"exitTime":0.75,"duration":0.25,"conditions":[{"parameter":0,"mode":"ifNot"},{"parameter":1,"mode":"greater","threshold":2}]}]}],"anyState":[{}]},{"name":"Empty"}],"menus":[{"name":"Root","controls":[{"name":"On","type":"toggle","parameter":0},{"name":"Level","type":"radial","subParameters":[1]}]},{"name":"Sub"}],"expressions":[{"name":"Joy","gesture":2,"clip":0},{"name":"Plain"}]}""",
+            Encoding.UTF8.GetString(GimmickWriter.Write(a)));
+    }
+
+    [Fact]
+    public void WritesTheNamesOfEveryKind()
+    {
+        Assert.Equal(new[] { "active", "rendererEnabled", "morph", "material", "position", "rotation", "euler", "scale" },
+            Enum.GetValues<TrackKind>().Select(GimmickWriter.KindName));
+        Assert.Equal(new[] { "if", "ifNot", "greater", "less", "equals", "notEqual" }, Enum.GetValues<ConditionMode>().Select(GimmickWriter.ModeName));
+        Assert.Equal(new[] { "button", "toggle", "subMenu", "twoAxis", "fourAxis", "radial" }, Enum.GetValues<ControlType>().Select(GimmickWriter.ControlName));
+        Assert.Equal(new[] { "bool", "int", "float" }, Enum.GetValues<ParamType>().Select(GimmickWriter.TypeName));
+    }
+
+    [Fact]
+    public void RejectsMorphsOutOfRange()
+    {
+        var a = TestAvatars.TwoBone();
+        var clip = new AnimClip("c", 1f);
+        clip.Tracks.Add(new Track(TrackKind.Morph, 2, new[] { 0f, 0f, 0f, 0f }) { Morph = 3 });
+        a.Gimmick.Clips.Add(clip);
+        Assert.Contains("シェイプキーの番号 3 が範囲外です", Assert.Throws<KeshinWriteException>(() => GimmickWriter.Write(a)).Message);
+    }
+}

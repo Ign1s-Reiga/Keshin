@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+using Keshin.Format.Model;
+
+namespace Keshin.Format.Writing
+{
+    /// <summary>
+    /// gimmick.json を書く（設計書「gimmick.json」）。キーは仕様の表の順。
+    /// 既定値と同じ値・空の配列・「なし」のキーは書かない（読む側は無いキーを既定値として読む）。
+    /// </summary>
+    public static class GimmickWriter
+    {
+        public const string FileName = "gimmick.json";
+
+        public static byte[] Write(Avatar a) => JsonWriter.WriteUtf8(new Builder(a).Root());
+
+        private sealed class Builder
+        {
+            private readonly Avatar a;
+            private readonly Gimmick g;
+
+            public Builder(Avatar avatar)
+            {
+                a = avatar;
+                g = avatar.Gimmick;
+            }
+
+            public JsonObject Root()
+            {
+                var o = new JsonObject();
+                if (g.Hidden.Count > 0)
+                {
+                    var hidden = new List<object?>();
+                    foreach (var node in g.Hidden) hidden.Add(Refs.Node(a, node));
+                    o.Add("hidden", hidden);
+                }
+                AddList(o, "parameters", g.Parameters, Parameter);
+                AddList(o, "clips", g.Clips, Clip);
+                AddList(o, "layers", g.Layers, Layer);
+                AddList(o, "menus", g.Menus, Menu);
+                AddList(o, "expressions", g.Expressions, Expression);
+                return o;
+            }
+
+            private static void AddList<T>(JsonObject o, string key, List<T> items, Func<T, JsonObject> write)
+            {
+                if (items.Count == 0) return;
+                var list = new List<object?>(items.Count);
+                foreach (var item in items) list.Add(write(item));
+                o.Add(key, list);
+            }
+
+            private JsonObject Parameter(AvatarParameter p)
+            {
+                var o = new JsonObject { { "name", p.Name }, { "type", TypeName(p.Type) } };
+                if (p.Default != 0f) o.Add("default", p.Default);
+                if (p.Saved) o.Add("saved", true);
+                if (p.Synced) o.Add("synced", true);
+                return o;
+            }
+
+            // ------------------------------------------------------------ アニメーション
+
+            private JsonObject Clip(AnimClip c)
+            {
+                var o = new JsonObject { { "name", c.Name }, { "length", c.Length } };
+                if (c.Loop) o.Add("loop", true);
+                AddList(o, "tracks", c.Tracks, Track);
+                return o;
+            }
+
+            private JsonObject Track(Track t)
+            {
+                var o = new JsonObject { { "kind", KindName(t.Kind) }, { "node", Refs.Node(a, t.Node) } };
+                switch (t.Kind)
+                {
+                    case TrackKind.Morph:
+                        o.Add("morph", Refs.Morph(a, t.Node, t.Morph));
+                        break;
+                    case TrackKind.Material:
+                        o.Add("slot", t.Slot);
+                        var materials = new List<object?>();
+                        foreach (var m in t.Materials) materials.Add(Refs.Material(a, m));
+                        o.Add("materials", materials);
+                        break;
+                    case TrackKind.Position:
+                    case TrackKind.Rotation:
+                    case TrackKind.Euler:
+                    case TrackKind.Scale:
+                        o.Add("component", t.Component);
+                        break;
+                }
+                o.Add("keys", Refs.Keys(t.Keys));
+                return o;
+            }
+
+            // ------------------------------------------------------------ レイヤー
+
+            private JsonObject Layer(AnimLayer l)
+            {
+                var o = new JsonObject { { "name", l.Name } };
+                if (l.Weight != 1f) o.Add("weight", l.Weight);
+                // 状態のないレイヤーには書かない
+                if (l.States.Count > 0 && l.DefaultState != 0) o.Add("defaultState", l.DefaultState);
+                AddList(o, "states", l.States, State);
+                AddList(o, "anyState", l.AnyState, Transition);
+                return o;
+            }
+
+            private JsonObject State(AnimState s)
+            {
+                var o = new JsonObject { { "name", s.Name } };
+                if (s.Speed != 1f) o.Add("speed", s.Speed);
+                if (!s.WriteDefaults) o.Add("writeDefaults", false);
+                if (s.TimeParameter >= 0) o.Add("timeParameter", s.TimeParameter);
+                if (s.Motion != null) o.Add("motion", Motion(s.Motion));
+                AddList(o, "transitions", s.Transitions, Transition);
+                return o;
+            }
+
+            private static JsonObject Motion(Motion m)
+            {
+                switch (m)
+                {
+                    case ClipMotion c:
+                        return new JsonObject { { "type", "clip" }, { "clip", c.Clip } };
+                    case Blend1DMotion b:
+                        var children = new List<object?>();
+                        foreach (var child in b.Children) children.Add(new JsonObject { { "threshold", child.Threshold }, { "clip", child.Clip } });
+                        return new JsonObject { { "type", "blend1d" }, { "parameter", b.Parameter }, { "children", children } };
+                    default:
+                        throw new KeshinWriteException($"書けない種類の motion です: {m.GetType().Name}");
+                }
+            }
+
+            private JsonObject Transition(Transition t)
+            {
+                var o = new JsonObject();
+                if (t.Destination >= 0) o.Add("destination", t.Destination);
+                if (t.HasExitTime) o.Add("hasExitTime", true);
+                if (t.ExitTime != 1f) o.Add("exitTime", t.ExitTime);
+                if (t.Duration != 0f) o.Add("duration", t.Duration);
+                AddList(o, "conditions", t.Conditions, Condition);
+                return o;
+            }
+
+            private static JsonObject Condition(Condition c)
+            {
+                var o = new JsonObject { { "parameter", c.Parameter }, { "mode", ModeName(c.Mode) } };
+                if (c.Threshold != 0f) o.Add("threshold", c.Threshold);
+                return o;
+            }
+
+            // ------------------------------------------------------------ メニューと表情
+
+            private JsonObject Menu(ExpressionMenu m)
+            {
+                var o = new JsonObject { { "name", m.Name } };
+                AddList(o, "controls", m.Controls, Control);
+                return o;
+            }
+
+            private static JsonObject Control(MenuControl c)
+            {
+                var o = new JsonObject { { "name", c.Name }, { "type", ControlName(c.Type) } };
+                if (c.Parameter >= 0) o.Add("parameter", c.Parameter);
+                if (c.Value != 1f) o.Add("value", c.Value);
+                if (c.Icon >= 0) o.Add("icon", c.Icon);
+                if (c.SubParameters.Count > 0) o.Add("subParameters", Refs.Ints(c.SubParameters));
+                if (c.SubMenu >= 0) o.Add("subMenu", c.SubMenu);
+                return o;
+            }
+
+            private static JsonObject Expression(Expression e)
+            {
+                var o = new JsonObject { { "name", e.Name } };
+                if (e.Gesture != 0) o.Add("gesture", e.Gesture);
+                if (e.Clip >= 0) o.Add("clip", e.Clip);
+                return o;
+            }
+        }
+
+        // ------------------------------------------------------------ 種類の名前
+
+        public static string TypeName(ParamType t) => t switch
+        {
+            ParamType.Bool => "bool",
+            ParamType.Int => "int",
+            ParamType.Float => "float",
+            _ => throw new ArgumentOutOfRangeException(nameof(t)),
+        };
+
+        public static string KindName(TrackKind k) => k switch
+        {
+            TrackKind.Active => "active",
+            TrackKind.RendererEnabled => "rendererEnabled",
+            TrackKind.Morph => "morph",
+            TrackKind.Material => "material",
+            TrackKind.Position => "position",
+            TrackKind.Rotation => "rotation",
+            TrackKind.Euler => "euler",
+            TrackKind.Scale => "scale",
+            _ => throw new ArgumentOutOfRangeException(nameof(k)),
+        };
+
+        public static string ModeName(ConditionMode m) => m switch
+        {
+            ConditionMode.If => "if",
+            ConditionMode.IfNot => "ifNot",
+            ConditionMode.Greater => "greater",
+            ConditionMode.Less => "less",
+            ConditionMode.Equal => "equals",
+            ConditionMode.NotEqual => "notEqual",
+            _ => throw new ArgumentOutOfRangeException(nameof(m)),
+        };
+
+        public static string ControlName(ControlType t) => t switch
+        {
+            ControlType.Button => "button",
+            ControlType.Toggle => "toggle",
+            ControlType.SubMenu => "subMenu",
+            ControlType.TwoAxis => "twoAxis",
+            ControlType.FourAxis => "fourAxis",
+            ControlType.Radial => "radial",
+            _ => throw new ArgumentOutOfRangeException(nameof(t)),
+        };
+    }
+}

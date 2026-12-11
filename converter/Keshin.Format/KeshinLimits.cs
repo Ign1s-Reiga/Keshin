@@ -1,0 +1,66 @@
+namespace Keshin.Format
+{
+    /// <summary>
+    /// `.keshin` の上限（設計書「上限の案」と「画像と大きさの上限」）。既定値は読む側（Kotlin の KeshinLimits）と同じ。
+    /// サーバー設定で変えられるので、書き出す前の検査では既定値を使う。
+    /// </summary>
+    public sealed class KeshinLimits
+    {
+        public static readonly KeshinLimits Default = new KeshinLimits();
+
+        public int MaxFileBytes { get; set; } = 100 * 1024 * 1024;
+        public int MaxTriangles { get; set; } = 70_000;
+        public int MaxVertices { get; set; } = 120_000;
+
+        /// <summary>差し替え用のマテリアルも含む</summary>
+        public int MaxMaterials { get; set; } = 512;
+
+        /// <summary>プリミティブ（物体×マテリアル枠）の数</summary>
+        public int MaxMeshes { get; set; } = 512;
+
+        /// <summary>骨にするノードの数（どれかのスキンの骨になっているノード）</summary>
+        public int MaxBones { get; set; } = 1024;
+
+        public int MaxTextures { get; set; } = 512;
+        public int MaxTextureSize { get; set; } = 2048;
+
+        /// <summary>全テクスチャを RGBA で展開したときのメモリの合計</summary>
+        public long MaxTextureMemoryBytes { get; set; } = 256L * 1024 * 1024;
+
+        public int MaxMorphs { get; set; } = 512;
+        public int MaxSpringChains { get; set; } = 64;
+        public int MaxParameters { get; set; } = 256;
+        public int MaxClips { get; set; } = 512;
+        public int MaxTracksPerClip { get; set; } = 512;
+        public int MaxKeysPerTrack { get; set; } = 4096;
+        public int MaxLayers { get; set; } = 64;
+        public int MaxStatesPerLayer { get; set; } = 256;
+        public int MaxTransitions { get; set; } = 64;
+        public int MaxMenus { get; set; } = 128;
+        public int MaxIcons { get; set; } = 128;
+        public int MaxIconSize { get; set; } = 256;
+        public int MaxStringBytes { get; set; } = 256;
+        public int MaxNodes { get; set; } = 4096;
+
+        /// <summary>展開した tar 全体</summary>
+        public long MaxExtractedBytes { get; set; } = 256L * 1024 * 1024;
+
+        public int MaxManifestBytes { get; set; } = 64 * 1024;
+        public int MaxModelBytes { get; set; } = 128 * 1024 * 1024;
+        public int MaxGimmickBytes { get; set; } = 16 * 1024 * 1024;
+
+        /// <summary>設計書に値がないので、gimmick.json と同じにした（読む側と同じ）</summary>
+        public int MaxSpringsBytes { get; set; } = 16 * 1024 * 1024;
+
+        /// <summary>画像 1 枚のファイル（テクスチャ・透明度・アイコン）</summary>
+        public int MaxImageFileBytes { get; set; } = 32 * 1024 * 1024;
+
+        public int MaxExpressions { get; set; } = 64;
+        public int MaxMenuControls { get; set; } = 16;
+        public int MaxConditions { get; set; } = 16;
+        public int MaxBlendChildren { get; set; } = 32;
+        public int MaxSubParameters { get; set; } = 4;
+        public int MaxColliders { get; set; } = 64;
+        public int MaxGlobalColliders { get; set; } = 4;
+    }
+}

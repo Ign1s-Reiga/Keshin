@@ -25,6 +25,12 @@ namespace Keshin.Format.Model
 
         /// <summary>Humanoid の骨からノードの番号への対応</summary>
         public Dictionary<HumanBone, int> Humanoid { get; } = new Dictionary<HumanBone, int>();
+
+        /// <summary>空なら gimmick.json を書かない</summary>
+        public Gimmick Gimmick { get; } = new Gimmick();
+
+        /// <summary>空なら springs.json を書かない</summary>
+        public SpringSet Springs { get; } = new SpringSet();
     }
 
     public sealed class AvatarMeta

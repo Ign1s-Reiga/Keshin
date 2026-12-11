@@ -1,0 +1,616 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+using Keshin.Format.Model;
+
+namespace Keshin.Format.Writing
+{
+    /// <summary>
+    /// 書き出す前の検査（設計書「書き出し（共通部分）」）。読む側（Kotlin の KeshinReader）が拒むものを書く前に見つけ、
+    /// 何がどれだけ超えたかを 1 件ずつ出す。見るのは名前、数の上限、参照、値の範囲、画像の見出しとメモリ。
+    /// ノードの木の形や頂点の属性の数は <see cref="GlbWriter"/> が書くときに確かめ、
+    /// 書いたファイルの大きさは <see cref="KeshinWriter"/> が確かめる。
+    /// </summary>
+    public static class KeshinValidator
+    {
+        public static IReadOnlyList<string> Check(Avatar avatar, KeshinLimits? limits = null) =>
+            new Checker(avatar, limits ?? KeshinLimits.Default).Run();
+
+        /// <summary>問題があれば、すべての問題を並べた <see cref="KeshinWriteException"/> を投げる</summary>
+        public static void Require(Avatar avatar, KeshinLimits? limits = null)
+        {
+            var problems = Check(avatar, limits);
+            if (problems.Count == 0) return;
+            var sb = new StringBuilder($"書き出せません（問題が {problems.Count} 件あります）");
+            foreach (var p in problems) sb.Append("\n- ").Append(p);
+            throw new KeshinWriteException(sb.ToString());
+        }
+
+        private sealed class Checker
+        {
+            private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
+            private static readonly HashSet<int> MagFilters = new HashSet<int> { 9728, 9729 };
+            private static readonly HashSet<int> MinFilters = new HashSet<int> { 9728, 9729, 9984, 9985, 9986, 9987 };
+            private static readonly HashSet<int> Wraps = new HashSet<int> { Sampler.ClampToEdge, Sampler.MirroredRepeat, Sampler.Repeat };
+
+            private readonly Avatar a;
+            private readonly KeshinLimits l;
+            private readonly List<string> problems = new List<string>();
+
+            public Checker(Avatar avatar, KeshinLimits limits)
+            {
+                a = avatar;
+                l = limits;
+            }
+
+            public IReadOnlyList<string> Run()
+            {
+                Meta();
+                Nodes();
+                Meshes();
+                Materials();
+                Images();
+                Icons();
+                Humanoid();
+                Gimmick();
+                Springs();
+                return problems;
+            }
+
+            // ------------------------------------------------------------ 共通
+
+            private void Problem(string message) => problems.Add(message);
+
+            private static string N(long v) => v.ToString("N0", CultureInfo.InvariantCulture);
+
+            private static string F(float v) => v.ToString("G9", CultureInfo.InvariantCulture);
+
+            private static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
+
+            /// <summary>英数字で終わる語（キーの名前など）のあとに日本語を続けるときは空白を挟む</summary>
+            private static string Sp(string s) => s.Length > 0 && s[s.Length - 1] < 0x80 && char.IsLetterOrDigit(s[s.Length - 1]) ? s + " " : s;
+
+            /// <summary>名前などの文字列。<paramref name="required"/> なら空も問題にする</summary>
+            private void Text(string what, string? s, bool required)
+            {
+                what = Sp(what);
+                if (s == null)
+                {
+                    Problem($"{what}がありません");
+                    return;
+                }
+                int bytes;
+                try
+                {
+                    bytes = StrictUtf8.GetByteCount(s);
+                }
+                catch (EncoderFallbackException)
+                {
+                    Problem($"{what}に UTF-8 にできない文字（対になっていないサロゲート）があります");
+                    return;
+                }
+                if (required && bytes == 0) Problem($"{what}が空です");
+                else if (bytes > l.MaxStringBytes) Problem($"{what}が長すぎます（{N(bytes)} バイト。{N(l.MaxStringBytes)} バイトまで）");
+            }
+
+            private void Count(string what, long count, long max, string unit)
+            {
+                if (count > max) Problem($"{Sp(what)}が多すぎます（{N(count)} {unit}。{N(max)} {unit}まで）");
+            }
+
+            private void Number(string what, float v)
+            {
+                if (!Finite(v)) Problem($"{Sp(what)}が実数ではありません（{F(v)}）");
+            }
+
+            private void Range(string what, float v, float min, float max)
+            {
+                if (!(v >= min && v <= max)) Problem($"{what} {F(v)} が範囲外です（{F(min)}～{F(max)}）");
+            }
+
+            private void Vec(string what, Vector3 v)
+            {
+                if (!Finite(v.X) || !Finite(v.Y) || !Finite(v.Z)) Problem($"{Sp(what)}に実数でない値があります");
+            }
+
+            /// <summary>0..size-1 の番号。<paramref name="optional"/> なら -1（なし）も許す</summary>
+            private bool Index(string what, int v, int size, string target, bool optional = false)
+            {
+                if (optional && v == -1) return true;
+                if (v >= 0 && v < size) return true;
+                Problem($"{Sp(what)}の番号 {v} が範囲外です（{target}は {N(size)} 個）");
+                return false;
+            }
+
+            private void Distinct(string what, List<int> values, string target)
+            {
+                var seen = new HashSet<int>();
+                foreach (var v in values) if (!seen.Add(v)) Problem($"{Sp(what)}に同じ{target}（{v} 番）が 2 回あります");
+            }
+
+            private static string Label(int index, string name) => $"{index} 番「{name}」";
+
+            /// <summary>
+            /// 曲線のキー（時刻, 値, 入りの傾き, 出の傾き の 4 つ組）。時刻は増えていく順で、傾きの無限大は段差として書ける。
+            /// <paramref name="position"/> なら時刻の代わりに鎖の位置（0～1）
+            /// </summary>
+            private void Keys(string what, float[]? keys, bool position, Func<float, string?>? value = null)
+            {
+                var w = Sp(what);
+                var unit = position ? "位置" : "時刻";
+                if (keys == null || keys.Length == 0)
+                {
+                    Problem($"{w}にキーがありません");
+                    return;
+                }
+                if (keys.Length % 4 != 0)
+                {
+                    Problem($"{w}のキーの並びの長さが 4 の倍数ではありません（キー 1 つは{unit}・値・入りの傾き・出の傾きの 4 つ）");
+                    return;
+                }
+                var count = keys.Length / 4;
+                Count($"{w}のキー", count, l.MaxKeysPerTrack, "個");
+                for (var k = 0; k < count; k++)
+                {
+                    var t = keys[k * 4];
+                    var v = keys[k * 4 + 1];
+                    var where = $"{w}の {k} 番目のキー";
+                    if (!Finite(t)) Problem($"{where}の{unit}が実数ではありません");
+                    else if (position && !(t >= 0f && t <= 1f)) Problem($"{where}の位置 {F(t)} が範囲外です（0～1）");
+                    if (k > 0 && !(t > keys[k * 4 - 4]))
+                    {
+                        Problem($"{w}の{unit}が増えていく順ではありません（{k} 番目のキー）");
+                    }
+                    if (!Finite(v)) Problem($"{where}の値が実数ではありません");
+                    else if (value?.Invoke(v) is string bad) Problem($"{where}の値 {F(v)} は {bad}");
+                    if (float.IsNaN(keys[k * 4 + 2]) || float.IsNaN(keys[k * 4 + 3])) Problem($"{where}の傾きに NaN があります");
+                }
+            }
+
+            // ------------------------------------------------------------ manifest.json
+
+            private void Meta()
+            {
+                Text("表示名", a.Meta.Name, false);
+                Text("作者", a.Meta.Author, false);
+                Text("変換元", a.Meta.Source, false);
+                var h = a.Meta.BaseHeight;
+                if (!(h >= 0.05f && h <= 20f)) Problem($"基準身長 {F(h)} m が範囲外です（0.05～20 m）");
+            }
+
+            private void Humanoid()
+            {
+                foreach (var bone in HumanBones.Required)
+                {
+                    if (!a.Humanoid.ContainsKey(bone)) Problem($"Humanoid の必須の骨 {bone.JsonName()} がありません");
+                }
+                var owner = new Dictionary<int, HumanBone>();
+                foreach (HumanBone bone in Enum.GetValues(typeof(HumanBone)))
+                {
+                    if (!a.Humanoid.TryGetValue(bone, out var node)) continue;
+                    if (!Index($"Humanoid の骨 {bone.JsonName()} のノード", node, a.Nodes.Count, "ノード")) continue;
+                    if (owner.TryGetValue(node, out var other)) Problem($"Humanoid の骨 {other.JsonName()} と {bone.JsonName()} が同じノード（{node} 番）を使っています");
+                    else owner[node] = bone;
+                }
+            }
+
+            // ------------------------------------------------------------ model.glb
+
+            private void Nodes()
+            {
+                Count("ノード", a.Nodes.Count, l.MaxNodes, "個");
+                for (var i = 0; i < a.Nodes.Count; i++)
+                {
+                    var node = a.Nodes[i];
+                    Text($"ノード {i} 番の名前", node.Name, true);
+                    Vec($"ノード {i} 番の位置", node.Translation);
+                    Vec($"ノード {i} 番の拡縮", node.Scale);
+                    var q = node.Rotation;
+                    if (!Finite(q.X) || !Finite(q.Y) || !Finite(q.Z) || !Finite(q.W) || q.LengthSquared() == 0f) Problem($"ノード {i} 番の回転が正しいクォータニオンではありません");
+                }
+                var bones = new HashSet<int>();
+                foreach (var skin in a.Skins) foreach (var j in skin.Joints) bones.Add(j);
+                Count("骨にするノード", bones.Count, l.MaxBones, "本");
+            }
+
+            private void Meshes()
+            {
+                long primitives = 0, morphs = 0, vertices = 0, triangles = 0;
+                for (var m = 0; m < a.Meshes.Count; m++)
+                {
+                    var mesh = a.Meshes[m];
+                    primitives += mesh.Primitives.Count;
+                    morphs += mesh.MorphNames.Count;
+                    for (var k = 0; k < mesh.MorphNames.Count; k++) Text($"メッシュ {m} 番のシェイプキー {k} 番の名前", mesh.MorphNames[k], true);
+                    for (var k = 0; k < mesh.MorphWeights.Count; k++) Range($"メッシュ {m} 番のシェイプキー {k} 番の最初の重み", mesh.MorphWeights[k], 0f, 1f);
+                    foreach (var p in mesh.Primitives)
+                    {
+                        vertices += p.Positions.Length;
+                        triangles += p.Indices.Length / 3;
+                    }
+                }
+                Count("プリミティブ（マテリアル枠）", primitives, l.MaxMeshes, "個");
+                Count("シェイプキー", morphs, l.MaxMorphs, "個");
+                Count("頂点", vertices, l.MaxVertices, "個");
+                Count("ポリゴン", triangles, l.MaxTriangles, "枚");
+            }
+
+            private void Materials()
+            {
+                Count("マテリアル", a.Materials.Count, l.MaxMaterials, "個");
+                for (var i = 0; i < a.Materials.Count; i++)
+                {
+                    var m = a.Materials[i];
+                    Text($"マテリアル {i} 番の名前", m.Name, true);
+                    var what = $"マテリアル {Label(i, m.Name)}";
+                    Unit($"{what}の基本の色", new[] { m.BaseColor.X, m.BaseColor.Y, m.BaseColor.Z, m.BaseColor.W });
+                    Unit($"{what}の発光の色", new[] { m.Emissive.X, m.Emissive.Y, m.Emissive.Z });
+                    if (m.ShadeColor is Vector3 shade) Unit($"{what}の影の色", new[] { shade.X, shade.Y, shade.Z });
+                    if (!(m.AlphaCutoff >= 0f) || float.IsInfinity(m.AlphaCutoff)) Problem($"{what}の切り抜きのしきい値 {F(m.AlphaCutoff)} が範囲外です（0 以上）");
+                    Index($"{what}の画像", m.Image, a.Images.Count, "画像", optional: true);
+                    var s = m.Sampler;
+                    if (s.MagFilter is int mag && !MagFilters.Contains(mag)) Problem($"{what}の拡大の方法 {mag} は使えません");
+                    if (s.MinFilter is int min && !MinFilters.Contains(min)) Problem($"{what}の縮小の方法 {min} は使えません");
+                    if (!Wraps.Contains(s.WrapS) || !Wraps.Contains(s.WrapT)) Problem($"{what}の繰り返しの方法（{s.WrapS}, {s.WrapT}）は使えません");
+                }
+            }
+
+            /// <summary>色の成分（0～1）</summary>
+            private void Unit(string what, float[] values)
+            {
+                foreach (var v in values)
+                {
+                    if (!(v >= 0f && v <= 1f))
+                    {
+                        Problem($"{what}に範囲外の値 {F(v)} があります（0～1）");
+                        return;
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------ 画像
+
+            private void Images()
+            {
+                Count("テクスチャの画像", a.Images.Count, l.MaxTextures, "枚");
+                long memory = 0;
+                for (var i = 0; i < a.Images.Count; i++)
+                {
+                    var im = a.Images[i];
+                    var png = im.Format == ImageFormat.Png;
+                    var path = $"textures/{i}.{(png ? "png" : "jpg")}";
+                    var size = Header(path, im, png);
+                    if (size is (int w, int h))
+                    {
+                        if (w < 1 || w > l.MaxTextureSize || h < 1 || h > l.MaxTextureSize)
+                        {
+                            Problem($"{path} の大きさ {w}×{h} が上限を超えています（1 辺 {N(l.MaxTextureSize)} px まで）");
+                        }
+                        memory += (long)w * h * 4;
+                    }
+                    if (im.Alpha == null) continue;
+                    var alphaPath = $"textures/{i}.alpha.png";
+                    if (png)
+                    {
+                        Problem($"{path} は PNG なので、透明度の画像（{alphaPath}）は付けられません");
+                        continue;
+                    }
+                    FileSize(alphaPath, im.Alpha.Length);
+                    var alpha = ImageInfo.PngSize(im.Alpha);
+                    if (alpha == null) Problem($"{alphaPath} が PNG として読めません");
+                    else if (ImageInfo.PngColorType(im.Alpha) != 0) Problem($"{alphaPath} がグレースケールの PNG（色の種類 0）ではありません");
+                    else if (size != null && alpha != size) Problem($"{alphaPath} の大きさ {alpha.Value.Width}×{alpha.Value.Height} が本体の {size.Value.Width}×{size.Value.Height} と違います");
+                }
+                if (memory > l.MaxTextureMemoryBytes)
+                {
+                    Problem($"テクスチャを展開したときのメモリが上限を超えています（{N(memory / (1024 * 1024))} MB。{N(l.MaxTextureMemoryBytes / (1024 * 1024))} MB まで）");
+                }
+            }
+
+            private void Icons()
+            {
+                Count("アイコン", a.Icons.Count, l.MaxIcons, "枚");
+                for (var i = 0; i < a.Icons.Count; i++)
+                {
+                    var icon = a.Icons[i];
+                    var path = $"icons/{i}.png";
+                    if (icon.Format != ImageFormat.Png)
+                    {
+                        Problem($"{path} は PNG にします（アイコンは PNG だけ）");
+                        continue;
+                    }
+                    if (icon.Alpha != null) Problem($"{path} に透明度の画像は付けられません");
+                    if (Header(path, icon, true) is (int w, int h) && (w < 1 || w > l.MaxIconSize || h < 1 || h > l.MaxIconSize))
+                    {
+                        Problem($"{path} の大きさ {w}×{h} が上限を超えています（1 辺 {N(l.MaxIconSize)} px まで）");
+                    }
+                }
+            }
+
+            /// <summary>ファイルの大きさと見出しを確かめ、見出しの大きさを返す。読めなければ null</summary>
+            private (int Width, int Height)? Header(string path, Image im, bool png)
+            {
+                FileSize(path, im.Bytes.Length);
+                var size = png ? ImageInfo.PngSize(im.Bytes) : ImageInfo.JpegSize(im.Bytes);
+                if (size == null)
+                {
+                    Problem($"{path} が {(png ? "PNG" : "JPEG")} として読めません");
+                    return null;
+                }
+                if (size.Value.Width != im.Width || size.Value.Height != im.Height)
+                {
+                    Problem($"{path} の見出しの大きさ {size.Value.Width}×{size.Value.Height} が、指定の {im.Width}×{im.Height} と違います");
+                }
+                return size;
+            }
+
+            private void FileSize(string path, int bytes)
+            {
+                if (bytes > l.MaxImageFileBytes) Problem($"{path} が大きすぎます（{N(bytes)} バイト。{N(l.MaxImageFileBytes)} バイトまで）");
+            }
+
+            // ------------------------------------------------------------ gimmick.json
+
+            private void Gimmick()
+            {
+                var g = a.Gimmick;
+                for (var i = 0; i < g.Hidden.Count; i++) Index($"ギミックの hidden の {i} 番目", g.Hidden[i], a.Nodes.Count, "ノード");
+                Distinct("ギミックの hidden", g.Hidden, "ノード");
+
+                Count("パラメーター", g.Parameters.Count, l.MaxParameters, "個");
+                var names = new HashSet<string>(StringComparer.Ordinal);
+                for (var i = 0; i < g.Parameters.Count; i++)
+                {
+                    var p = g.Parameters[i];
+                    Text($"パラメーター {i} 番の名前", p.Name, true);
+                    if (p.Name != null && !names.Add(p.Name)) Problem($"パラメーター {i} 番の名前「{p.Name}」は、ほかのパラメーターと同じです");
+                    var d = p.Default;
+                    var ok = p.Type switch
+                    {
+                        ParamType.Bool => d == 0f || d == 1f,
+                        ParamType.Int => d >= 0f && d <= 255f && d == (float)Math.Round(d),
+                        _ => d >= -1f && d <= 1f,
+                    };
+                    if (!ok) Problem($"パラメーター {Label(i, p.Name ?? "")}の初期値 {F(d)} は {GimmickWriter.TypeName(p.Type)} の値として範囲外です");
+                }
+
+                Count("アニメーション", g.Clips.Count, l.MaxClips, "個");
+                for (var i = 0; i < g.Clips.Count; i++) Clip(i, g.Clips[i]);
+
+                Count("レイヤー", g.Layers.Count, l.MaxLayers, "個");
+                for (var i = 0; i < g.Layers.Count; i++) Layer(i, g.Layers[i]);
+
+                Count("表情メニュー", g.Menus.Count, l.MaxMenus, "個");
+                for (var i = 0; i < g.Menus.Count; i++) Menu(i, g.Menus[i]);
+
+                Count("表情", g.Expressions.Count, l.MaxExpressions, "個");
+                for (var i = 0; i < g.Expressions.Count; i++)
+                {
+                    var e = g.Expressions[i];
+                    var what = $"表情 {Label(i, e.Name ?? "")}";
+                    Text($"表情 {i} 番の名前", e.Name, false);
+                    if (e.Gesture < 0 || e.Gesture > 7) Problem($"{what}のハンドジェスチャーの番号 {e.Gesture} が範囲外です（0～7）");
+                    Index($"{what}のアニメーション", e.Clip, g.Clips.Count, "アニメーション", optional: true);
+                }
+            }
+
+            private void Clip(int index, AnimClip c)
+            {
+                var what = $"アニメーション {Label(index, c.Name ?? "")}";
+                Text($"アニメーション {index} 番の名前", c.Name, false);
+                Range($"{what}の長さ（秒）", c.Length, 0f, 3600f);
+                Count($"{what}の曲線", c.Tracks.Count, l.MaxTracksPerClip, "本");
+                for (var t = 0; t < c.Tracks.Count; t++) Track($"{what}の曲線 {t} 番", c.Tracks[t]);
+            }
+
+            private void Track(string what, Track t)
+            {
+                var kind = GimmickWriter.KindName(t.Kind);
+                void Forbid(bool present, string key)
+                {
+                    if (present) Problem($"{what}は kind が {kind} なので {key} は書けません");
+                }
+                Func<float, string?>? value = null;
+                if (!Index($"{what}のノード", t.Node, a.Nodes.Count, "ノード")) return;
+                var meshIndex = a.Nodes[t.Node].Mesh;
+                var mesh = meshIndex >= 0 && meshIndex < a.Meshes.Count ? a.Meshes[meshIndex] : null;
+                bool NeedMesh(string why)
+                {
+                    if (mesh != null) return true;
+                    Problem($"{what}のノード {t.Node} 番にはメッシュがありません（{why}）");
+                    return false;
+                }
+
+                switch (t.Kind)
+                {
+                    case TrackKind.Active:
+                    case TrackKind.RendererEnabled:
+                        if (t.Kind == TrackKind.RendererEnabled) NeedMesh("表示を切り替えるメッシュ");
+                        Forbid(t.Morph != -1, "morph");
+                        Forbid(t.Slot != -1, "slot");
+                        Forbid(t.Materials.Count > 0, "materials");
+                        Forbid(t.Component != -1, "component");
+                        value = v => v == 0f || v == 1f ? null : "0 か 1 にします";
+                        break;
+                    case TrackKind.Morph:
+                        if (NeedMesh("シェイプキーを動かすメッシュ")) Index($"{what}のシェイプキー", t.Morph, mesh!.MorphNames.Count, "シェイプキー");
+                        Forbid(t.Slot != -1, "slot");
+                        Forbid(t.Materials.Count > 0, "materials");
+                        Forbid(t.Component != -1, "component");
+                        value = v => v >= 0f && v <= 1f ? null : "0～1 にします";
+                        break;
+                    case TrackKind.Material:
+                        if (NeedMesh("マテリアルを差し替えるメッシュ")) Index($"{what}のマテリアル枠", t.Slot, mesh!.Primitives.Count, "マテリアル枠");
+                        if (t.Materials.Count == 0) Problem($"{what}の materials が空です");
+                        for (var i = 0; i < t.Materials.Count; i++) Index($"{what}の materials の {i} 番目", t.Materials[i], a.Materials.Count, "マテリアル");
+                        Forbid(t.Morph != -1, "morph");
+                        Forbid(t.Component != -1, "component");
+                        var count = t.Materials.Count;
+                        value = v => v == (float)Math.Round(v) && v >= 0f && v < count ? null : $"materials の中の位置（0～{count - 1}）にします";
+                        break;
+                    default:
+                        var max = t.Kind == TrackKind.Rotation ? 3 : 2;
+                        if (t.Component < 0 || t.Component > max) Problem($"{what}の component {t.Component} が範囲外です（0～{max}）");
+                        Forbid(t.Morph != -1, "morph");
+                        Forbid(t.Slot != -1, "slot");
+                        Forbid(t.Materials.Count > 0, "materials");
+                        break;
+                }
+                Keys(what, t.Keys, false, value);
+            }
+
+            private void Layer(int index, AnimLayer layer)
+            {
+                var g = a.Gimmick;
+                var what = $"レイヤー {Label(index, layer.Name ?? "")}";
+                Text($"レイヤー {index} 番の名前", layer.Name, false);
+                Range($"{what}の重み", layer.Weight, 0f, 1f);
+                Count($"{what}の状態", layer.States.Count, l.MaxStatesPerLayer, "個");
+                if (layer.States.Count > 0) Index($"{what}の最初の状態", layer.DefaultState, layer.States.Count, "状態");
+                for (var s = 0; s < layer.States.Count; s++)
+                {
+                    var state = layer.States[s];
+                    var sw = $"{what}の状態 {Label(s, state.Name ?? "")}";
+                    Text($"{what}の状態 {s} 番の名前", state.Name, false);
+                    Number($"{sw}の速さ", state.Speed);
+                    Index($"{sw}の timeParameter", state.TimeParameter, g.Parameters.Count, "パラメーター", optional: true);
+                    switch (state.Motion)
+                    {
+                        case null:
+                            break;
+                        case ClipMotion c:
+                            Index($"{sw}の motion のアニメーション", c.Clip, g.Clips.Count, "アニメーション");
+                            break;
+                        case Blend1DMotion b:
+                            Index($"{sw}の motion のパラメーター", b.Parameter, g.Parameters.Count, "パラメーター");
+                            Count($"{sw}の motion の子", b.Children.Count, l.MaxBlendChildren, "個");
+                            for (var c = 0; c < b.Children.Count; c++)
+                            {
+                                Number($"{sw}の motion の子 {c} 番のしきい値", b.Children[c].Threshold);
+                                Index($"{sw}の motion の子 {c} 番のアニメーション", b.Children[c].Clip, g.Clips.Count, "アニメーション");
+                            }
+                            break;
+                        default:
+                            Problem($"{sw}の motion の種類 {state.Motion.GetType().Name} は書けません");
+                            break;
+                    }
+                    Transitions($"{sw}の遷移", state.Transitions, layer.States.Count);
+                }
+                Transitions($"{what}の anyState", layer.AnyState, layer.States.Count);
+            }
+
+            private void Transitions(string what, List<Transition> list, int stateCount)
+            {
+                var g = a.Gimmick;
+                Count(what, list.Count, l.MaxTransitions, "個");
+                for (var i = 0; i < list.Count; i++)
+                {
+                    var t = list[i];
+                    var tw = $"{what} {i} 番";
+                    Index($"{tw}の行き先", t.Destination, stateCount, "状態", optional: true);
+                    Number($"{tw}の終了時刻", t.ExitTime);
+                    Range($"{tw}の切り替えの秒数", t.Duration, 0f, 60f);
+                    Count($"{tw}の条件", t.Conditions.Count, l.MaxConditions, "個");
+                    for (var c = 0; c < t.Conditions.Count; c++)
+                    {
+                        Index($"{tw}の条件 {c} 番のパラメーター", t.Conditions[c].Parameter, g.Parameters.Count, "パラメーター");
+                        Number($"{tw}の条件 {c} 番のしきい値", t.Conditions[c].Threshold);
+                    }
+                }
+            }
+
+            private void Menu(int index, ExpressionMenu menu)
+            {
+                var g = a.Gimmick;
+                var what = $"表情メニュー {Label(index, menu.Name ?? "")}";
+                Text($"表情メニュー {index} 番の名前", menu.Name, false);
+                Count($"{what}の項目", menu.Controls.Count, l.MaxMenuControls, "個");
+                for (var i = 0; i < menu.Controls.Count; i++)
+                {
+                    var c = menu.Controls[i];
+                    var cw = $"{what}の項目 {Label(i, c.Name ?? "")}";
+                    Text($"{what}の項目 {i} 番の名前", c.Name, false);
+                    Index($"{cw}のパラメーター", c.Parameter, g.Parameters.Count, "パラメーター", optional: true);
+                    Number($"{cw}の値", c.Value);
+                    Index($"{cw}のアイコン", c.Icon, a.Icons.Count, "アイコン", optional: true);
+                    Count($"{cw}のつまみのパラメーター", c.SubParameters.Count, l.MaxSubParameters, "個");
+                    for (var s = 0; s < c.SubParameters.Count; s++) Index($"{cw}のつまみのパラメーター {s} 番目", c.SubParameters[s], g.Parameters.Count, "パラメーター");
+                    Index($"{cw}のサブメニュー", c.SubMenu, g.Menus.Count, "表情メニュー", optional: true);
+                }
+            }
+
+            // ------------------------------------------------------------ springs.json
+
+            private void Springs()
+            {
+                var set = a.Springs;
+                Count("揺れもの", set.Springs.Count, l.MaxSpringChains, "個");
+                Count("揺れもののコライダー", set.Colliders.Count, l.MaxColliders, "個");
+                var globals = 0;
+                for (var i = 0; i < set.Colliders.Count; i++)
+                {
+                    var c = set.Colliders[i];
+                    var what = $"コライダー {Label(i, c.Name ?? "")}";
+                    Text($"コライダー {i} 番の名前", c.Name, false);
+                    Index($"{what}のノード", c.Node, a.Nodes.Count, "ノード");
+                    Number($"{what}の半径", c.Radius);
+                    Number($"{what}の長さ", c.Height);
+                    Vec($"{what}の位置", c.Position);
+                    var q = c.Rotation;
+                    if (!Finite(q.X) || !Finite(q.Y) || !Finite(q.Z) || !Finite(q.W) || q.LengthSquared() == 0f) Problem($"{what}の回転が正しいクォータニオンではありません");
+                    if (!c.Global) continue;
+                    if (c.Shape == ColliderShape.Plane) Problem($"{what}は平面なので global にできません（sphere と capsule だけ）");
+                    globals++;
+                }
+                Count("global のコライダー", globals, l.MaxGlobalColliders, "個");
+
+                for (var i = 0; i < set.Springs.Count; i++)
+                {
+                    var s = set.Springs[i];
+                    var what = $"揺れもの {Label(i, s.Name ?? "")}";
+                    Text($"揺れもの {i} 番の名前", s.Name, false);
+                    Index($"{what}の根元のノード", s.Root, a.Nodes.Count, "ノード");
+                    for (var k = 0; k < s.Ignore.Count; k++) Index($"{what}の ignore の {k} 番目", s.Ignore[k], a.Nodes.Count, "ノード");
+                    Distinct($"{what}の ignore", s.Ignore, "ノード");
+                    if (s.Endpoint is Vector3 endpoint) Vec($"{what}の endpoint", endpoint);
+                    Value(what, "pull", s.Pull);
+                    Value(what, "spring", s.SpringForce);
+                    Value(what, "momentum", s.Momentum);
+                    Value(what, "stiffness", s.Stiffness);
+                    Value(what, "gravity", s.Gravity);
+                    Value(what, "gravityFalloff", s.GravityFalloff);
+                    Value(what, "immobile", s.Immobile);
+                    if (s.Limit != null)
+                    {
+                        Value(what, "limit.maxAngle", s.Limit.MaxAngle);
+                        Value(what, "limit.maxPitch", s.Limit.MaxPitch);
+                        Value(what, "limit.maxYaw", s.Limit.MaxYaw);
+                        Vec($"{what}の limit.rotation", s.Limit.Rotation);
+                    }
+                    Value(what, "radius", s.Radius);
+                    for (var k = 0; k < s.Colliders.Count; k++) Index($"{what}の colliders の {k} 番目", s.Colliders[k], set.Colliders.Count, "コライダー");
+                    Distinct($"{what}の colliders", s.Colliders, "コライダー");
+                    Value(what, "stretchMotion", s.StretchMotion);
+                    Value(what, "maxStretch", s.MaxStretch);
+                    Value(what, "maxSquish", s.MaxSquish);
+                    Value(what, "grabMovement", s.GrabMovement);
+                    if (s.Parameter != null) Text($"{what}の parameter", s.Parameter, true);
+                }
+            }
+
+            /// <summary>揺れものの数値の欄と、あれば鎖の位置ごとの倍率の曲線</summary>
+            private void Value(string what, string key, SpringValue? v)
+            {
+                if (v == null)
+                {
+                    Problem($"{what}の {key} がありません");
+                    return;
+                }
+                Number($"{what}の {key}", v.Value);
+                if (v.Curve != null) Keys($"{what}の {key}Curve", v.Curve, true);
+            }
+        }
+    }
+}

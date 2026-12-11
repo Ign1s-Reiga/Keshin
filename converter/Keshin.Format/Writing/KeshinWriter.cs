@@ -1,0 +1,113 @@
+using System.Collections.Generic;
+using System.IO.Compression;
+using Keshin.Format.Model;
+
+namespace Keshin.Format.Writing
+{
+    /// <summary>
+    /// `.keshin` を書く（設計書「.keshin 形式の仕様」）。書き出す前の検査（<see cref="KeshinValidator"/>）を通してから、
+    /// manifest.json・model.glb・gimmick.json・springs.json・画像を「全体の形」の表の順に並べ、
+    /// ファイルごとの大きさと全体の大きさを確かめて tar.gz にする。
+    /// </summary>
+    public static class KeshinWriter
+    {
+        public static byte[] Write(Avatar avatar, KeshinLimits? limits = null, CompressionLevel level = CompressionLevel.Optimal)
+        {
+            var l = limits ?? KeshinLimits.Default;
+            var tar = KeshinArchiveWriter.Tar(Entries(avatar, l));
+            if (tar.LongLength > l.MaxExtractedBytes)
+            {
+                throw new KeshinWriteException($"展開した大きさが上限を超えています（{tar.LongLength} バイト。{l.MaxExtractedBytes} バイトまで）");
+            }
+            var file = KeshinArchiveWriter.Gzip(tar, level);
+            if (file.Length > l.MaxFileBytes) throw new KeshinWriteException($"ファイルが大きすぎます（{file.Length} バイト。{l.MaxFileBytes} バイトまで）");
+            return file;
+        }
+
+        /// <summary>tar に入れるファイルを、決まった並びで作る</summary>
+        public static List<KeyValuePair<string, byte[]>> Entries(Avatar avatar, KeshinLimits? limits = null)
+        {
+            var l = limits ?? KeshinLimits.Default;
+            KeshinValidator.Require(avatar, l);
+            var list = new List<KeyValuePair<string, byte[]>>();
+            void Add(string name, byte[] bytes, int max)
+            {
+                if (bytes.Length > max) throw new KeshinWriteException($"{name} が大きすぎます（{bytes.Length} バイト。{max} バイトまで）");
+                list.Add(new KeyValuePair<string, byte[]>(name, bytes));
+            }
+
+            Add(ManifestWriter.FileName, ManifestWriter.Write(avatar), l.MaxManifestBytes);
+            Add("model.glb", GlbWriter.Write(avatar), l.MaxModelBytes);
+            if (!avatar.Gimmick.IsEmpty) Add(GimmickWriter.FileName, GimmickWriter.Write(avatar), l.MaxGimmickBytes);
+            if (!avatar.Springs.IsEmpty) Add(SpringsWriter.FileName, SpringsWriter.Write(avatar), l.MaxSpringsBytes);
+            for (var i = 0; i < avatar.Images.Count; i++)
+            {
+                var im = avatar.Images[i];
+                Add($"textures/{i}.{(im.Format == ImageFormat.Png ? "png" : "jpg")}", im.Bytes, l.MaxImageFileBytes);
+                if (im.Alpha != null) Add($"textures/{i}.alpha.png", im.Alpha, l.MaxImageFileBytes);
+            }
+            for (var i = 0; i < avatar.Icons.Count; i++) Add($"icons/{i}.png", avatar.Icons[i].Bytes, l.MaxImageFileBytes);
+            CheckOrder(list);
+            return list;
+        }
+
+        /// <summary>中身の一覧が「全体の形」の表の名前だけで、決まった並びになっていることを確かめる</summary>
+        public static void CheckOrder(IReadOnlyList<KeyValuePair<string, byte[]>> entries)
+        {
+            (int Group, int Number, int Alpha)? last = null;
+            string lastName = "";
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var name = entries[i].Key;
+                var key = SortKey(name) ?? throw new KeshinWriteException($"{name} は .keshin に入れられないファイルです");
+                if (i == 0 && key.Group != 0) throw new KeshinWriteException($"先頭のファイルが manifest.json ではありません（{name}）");
+                if (last is { } prev && key.CompareTo(prev) <= 0) throw new KeshinWriteException($"{name} の並びが決まりと違います（{lastName} の後ろに置けません）");
+                last = key;
+                lastName = name;
+            }
+        }
+
+        /// <summary>並びのキー（種類・番号・本体と透明度）。表にない名前なら null</summary>
+        private static (int Group, int Number, int Alpha)? SortKey(string name)
+        {
+            switch (name)
+            {
+                case "manifest.json": return (0, 0, 0);
+                case "model.glb": return (1, 0, 0);
+                case "gimmick.json": return (2, 0, 0);
+                case "springs.json": return (3, 0, 0);
+            }
+            if (name.StartsWith("textures/"))
+            {
+                var rest = name.Substring("textures/".Length);
+                var dot = rest.IndexOf('.');
+                if (dot < 0 || !(Number(rest.Substring(0, dot)) is int n)) return null;
+                switch (rest.Substring(dot))
+                {
+                    case ".png":
+                    case ".jpg":
+                        return (4, n, 0);
+                    case ".alpha.png":
+                        return (4, n, 1);
+                    default:
+                        return null;
+                }
+            }
+            if (name.StartsWith("icons/") && name.EndsWith(".png"))
+            {
+                var digits = name.Substring("icons/".Length, name.Length - "icons/".Length - ".png".Length);
+                return Number(digits) is int n ? (5, n, 0) : ((int, int, int)?)null;
+            }
+            return null;
+        }
+
+        /// <summary>0 から数える 10 進の番号（先頭に 0 を付けない）</summary>
+        private static int? Number(string s)
+        {
+            if (s.Length == 0 || s.Length > 9) return null;
+            foreach (var c in s) if (c < '0' || c > '9') return null;
+            if (s.Length > 1 && s[0] == '0') return null;
+            return int.Parse(s, System.Globalization.CultureInfo.InvariantCulture);
+        }
+    }
+}

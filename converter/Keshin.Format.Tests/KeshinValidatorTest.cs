@@ -1,0 +1,172 @@
+using System.Numerics;
+using Keshin.Format.Model;
+using Keshin.Format.Writing;
+
+namespace Keshin.Format.Tests;
+
+public class KeshinValidatorTest
+{
+    /// <summary>Full() を直して検査し、どれかの問題に <paramref name="expected"/> が含まれることを確かめる</summary>
+    private static void Rejects(string expected, Action<Avatar> edit, KeshinLimits? limits = null)
+    {
+        var a = TestAvatars.Full();
+        edit(a);
+        var problems = KeshinValidator.Check(a, limits);
+        Assert.True(problems.Any(p => p.Contains(expected)), $"「{expected}」がありません:\n{string.Join("\n", problems)}");
+    }
+
+    [Fact]
+    public void TheFullAvatarHasNoProblems()
+    {
+        Assert.Empty(KeshinValidator.Check(TestAvatars.Full()));
+    }
+
+    [Fact]
+    public void RequireListsEveryProblem()
+    {
+        var a = TestAvatars.Full();
+        a.Meta.BaseHeight = 0f;
+        a.Nodes[6].Name = "";
+        var message = Assert.Throws<KeshinWriteException>(() => KeshinValidator.Require(a)).Message;
+        Assert.StartsWith("書き出せません（問題が 2 件あります）\n- ", message);
+        Assert.Contains("基準身長 0 m が範囲外です（0.05～20 m）", message);
+        Assert.Contains("ノード 6 番の名前が空です", message);
+    }
+
+    [Fact]
+    public void ChecksNamesMetaAndHumanoid()
+    {
+        Rejects("ノード 6 番の名前が長すぎます（257 バイト。256 バイトまで）", a => a.Nodes[6].Name = new string('a', 257));
+        Rejects("マテリアル 0 番の名前に UTF-8 にできない文字", a => a.Materials[0].Name = "\ud800");
+        Rejects("メッシュ 0 番のシェイプキー 0 番の名前が空です", a => a.Meshes[0].MorphNames[0] = "");
+        Rejects("表示名が長すぎます", a => a.Meta.Name = new string('名', 100));
+        Rejects("Humanoid の必須の骨 hips がありません", a => a.Humanoid.Remove(HumanBone.Hips));
+        Rejects("Humanoid の骨 spine と chest が同じノード（2 番）を使っています", a => a.Humanoid[HumanBone.Chest] = 2);
+        Rejects("Humanoid の骨 head のノードの番号 99 が範囲外です（ノードは 22 個）", a => a.Humanoid[HumanBone.Head] = 99);
+    }
+
+    [Fact]
+    public void ChecksCountsAgainstTheLimits()
+    {
+        Rejects("ノードが多すぎます（22 個。10 個まで）", _ => { }, new KeshinLimits { MaxNodes = 10 });
+        Rejects("ポリゴンが多すぎます（2 枚。1 枚まで）", _ => { }, new KeshinLimits { MaxTriangles = 1 });
+        Rejects("頂点が多すぎます（6 個。5 個まで）", _ => { }, new KeshinLimits { MaxVertices = 5 });
+        Rejects("プリミティブ（マテリアル枠）が多すぎます", _ => { }, new KeshinLimits { MaxMeshes = 1 });
+        Rejects("シェイプキーが多すぎます", _ => { }, new KeshinLimits { MaxMorphs = 0 });
+        Rejects("骨にするノードが多すぎます（2 本。1 本まで）", _ => { }, new KeshinLimits { MaxBones = 1 });
+        Rejects("マテリアルが多すぎます", _ => { }, new KeshinLimits { MaxMaterials = 2 });
+        Rejects("パラメーターが多すぎます", _ => { }, new KeshinLimits { MaxParameters = 2 });
+        Rejects("揺れもののコライダーが多すぎます", _ => { }, new KeshinLimits { MaxColliders = 1 });
+    }
+
+    [Fact]
+    public void ChecksMaterialValues()
+    {
+        Rejects("マテリアル 0 番「Body」の基本の色に範囲外の値 2 があります（0～1）", a => a.Materials[0].BaseColor = new Vector4(2, 0, 0, 1));
+        Rejects("マテリアル 0 番「Body」の影の色に範囲外の値 -0.5 があります", a => a.Materials[0].ShadeColor = new Vector3(-0.5f, 0, 0));
+        Rejects("マテリアル 0 番「Body」の切り抜きのしきい値 -1 が範囲外です（0 以上）", a => a.Materials[0].AlphaCutoff = -1f);
+        Rejects("マテリアル 1 番「Hat」の拡大の方法 1 は使えません", a => a.Materials[1].Sampler = new Sampler(1, null, Sampler.Repeat, Sampler.Repeat));
+        Rejects("マテリアル 1 番「Hat」の繰り返しの方法（0, 10497）は使えません", a => a.Materials[1].Sampler = new Sampler(null, null, 0, Sampler.Repeat));
+        Rejects("メッシュ 0 番のシェイプキー 0 番の最初の重み 1.5 が範囲外です（0～1）", a => a.Meshes[0].MorphWeights.Add(1.5f));
+        Rejects("ノード 1 番の回転が正しいクォータニオンではありません", a => a.Nodes[1].Rotation = new Quaternion(0, 0, 0, 0));
+    }
+
+    [Fact]
+    public void ChecksImagesFromTheirHeaders()
+    {
+        Rejects("textures/0.png の見出しの大きさ 4×4 が、指定の 8×8 と違います", a => a.Images[0] = new Image(ImageFormat.Png, TestImages.Png(4, 4), 8, 8));
+        Rejects("textures/0.png の大きさ 4×4 が上限を超えています（1 辺 2 px まで）", _ => { }, new KeshinLimits { MaxTextureSize = 2 });
+        Rejects("textures/1.png が PNG として読めません", a => a.Images[1] = new Image(ImageFormat.Png, TestImages.Jpeg4x2, 4, 2));
+        Rejects("textures/1.jpg が JPEG として読めません", a => a.Images[1] = new Image(ImageFormat.Jpeg, TestImages.Png(4, 2), 4, 2));
+        Rejects("textures/1.alpha.png がグレースケールの PNG（色の種類 0）ではありません",
+            a => a.Images[1] = new Image(ImageFormat.Jpeg, TestImages.Jpeg4x2, 4, 2, TestImages.Png(4, 2, 6)));
+        Rejects("textures/1.alpha.png の大きさ 2×2 が本体の 4×2 と違います",
+            a => a.Images[1] = new Image(ImageFormat.Jpeg, TestImages.Jpeg4x2, 4, 2, TestImages.Png(2, 2, 0)));
+        Rejects("textures/0.png は PNG なので、透明度の画像（textures/0.alpha.png）は付けられません",
+            a => a.Images[0] = new Image(ImageFormat.Png, TestImages.Png(4, 4), 4, 4, TestImages.Png(4, 4, 0)));
+        Rejects("テクスチャを展開したときのメモリが上限を超えています", _ => { }, new KeshinLimits { MaxTextureMemoryBytes = 10 });
+        Rejects("textures/0.png が大きすぎます", _ => { }, new KeshinLimits { MaxImageFileBytes = 10 });
+        Rejects("icons/0.png は PNG にします", a => a.Icons[0] = new Image(ImageFormat.Jpeg, TestImages.Jpeg4x2, 4, 2));
+        Rejects("icons/0.png の大きさ 8×8 が上限を超えています（1 辺 4 px まで）", _ => { }, new KeshinLimits { MaxIconSize = 4 });
+    }
+
+    [Fact]
+    public void ChecksParametersAndHidden()
+    {
+        Rejects("パラメーター 1 番の名前「Hat」は、ほかのパラメーターと同じです", a => a.Gimmick.Parameters[1].Name = "Hat");
+        Rejects("パラメーター 0 番の名前が空です", a => a.Gimmick.Parameters[0].Name = "");
+        Rejects("パラメーター 0 番「Hat」の初期値 0.5 は bool の値として範囲外です", a => a.Gimmick.Parameters[0].Default = 0.5f);
+        Rejects("パラメーター 1 番「HatColor」の初期値 1.5 は int の値として範囲外です", a => a.Gimmick.Parameters[1].Default = 1.5f);
+        Rejects("パラメーター 2 番「Blink」の初期値 2 は float の値として範囲外です", a => a.Gimmick.Parameters[2].Default = 2f);
+        Rejects("ギミックの hidden に同じノード（6 番）が 2 回あります", a => a.Gimmick.Hidden.Add(6));
+        Rejects("ギミックの hidden の 0 番目の番号 99 が範囲外です（ノードは 22 個）", a => a.Gimmick.Hidden[0] = 99);
+    }
+
+    [Fact]
+    public void ChecksTracks()
+    {
+        Rejects("アニメーション 0 番「HatOn」の長さ（秒） -1 が範囲外です（0～3600）", a => a.Gimmick.Clips[0].Length = -1f);
+        Rejects("アニメーション 2 番「Blink」の曲線 0 番のシェイプキーの番号 0 が範囲外です（シェイプキーは 0 個）", a => a.Gimmick.Clips[2].Tracks[0].Node = 6);
+        Rejects("アニメーション 0 番「HatOn」の曲線 0 番は kind が active なので component は書けません", a => a.Gimmick.Clips[0].Tracks[0].Component = 0);
+        Rejects("アニメーション 0 番「HatOn」の曲線 0 番のノード 1 番にはメッシュがありません（表示を切り替えるメッシュ）", a =>
+        {
+            a.Gimmick.Clips[0].Tracks[0].Kind = TrackKind.RendererEnabled;
+            a.Gimmick.Clips[0].Tracks[0].Node = 1;
+        });
+        Rejects("アニメーション 1 番「HatBlue」の曲線 0 番のマテリアル枠の番号 1 が範囲外です（マテリアル枠は 1 個）", a => a.Gimmick.Clips[1].Tracks[0].Slot = 1);
+        Rejects("アニメーション 1 番「HatBlue」の曲線 0 番の materials が空です", a => a.Gimmick.Clips[1].Tracks[0].Materials.Clear());
+        Rejects("アニメーション 2 番「Blink」の曲線 1 番の component 4 が範囲外です（0～3）", a =>
+        {
+            a.Gimmick.Clips[2].Tracks[1].Kind = TrackKind.Rotation;
+            a.Gimmick.Clips[2].Tracks[1].Component = 4;
+        });
+        Rejects("アニメーション 2 番「Blink」の曲線 0 番の時刻が増えていく順ではありません（1 番目のキー）",
+            a => a.Gimmick.Clips[2].Tracks[0].Keys = new[] { 1f, 0f, 0f, 0f, 1f, 1f, 0f, 0f });
+        Rejects("アニメーション 0 番「HatOn」の曲線 0 番のキーの並びの長さが 4 の倍数ではありません", a => a.Gimmick.Clips[0].Tracks[0].Keys = new[] { 0f, 1f, 0f });
+        Rejects("アニメーション 0 番「HatOn」の曲線 0 番にキーがありません", a => a.Gimmick.Clips[0].Tracks[0].Keys = Array.Empty<float>());
+        Rejects("アニメーション 0 番「HatOn」の曲線 0 番の 0 番目のキーの値 0.5 は 0 か 1 にします", a => a.Gimmick.Clips[0].Tracks[0].Keys[1] = 0.5f);
+        Rejects("アニメーション 2 番「Blink」の曲線 0 番の 1 番目のキーの値 2 は 0～1 にします", a => a.Gimmick.Clips[2].Tracks[0].Keys[5] = 2f);
+        Rejects("アニメーション 1 番「HatBlue」の曲線 0 番の 0 番目のキーの値 1 は materials の中の位置（0～0）にします", a => a.Gimmick.Clips[1].Tracks[0].Keys[1] = 1f);
+        Rejects("アニメーション 2 番「Blink」の曲線 0 番の 0 番目のキーの傾きに NaN があります", a => a.Gimmick.Clips[2].Tracks[0].Keys[2] = float.NaN);
+        Rejects("アニメーション 2 番「Blink」の曲線 0 番のキーが多すぎます（2 個。1 個まで）", _ => { }, new KeshinLimits { MaxKeysPerTrack = 1 });
+    }
+
+    [Fact]
+    public void ChecksLayersMenusAndExpressions()
+    {
+        Rejects("レイヤー 0 番「Hat」の最初の状態の番号 5 が範囲外です（状態は 2 個）", a => a.Gimmick.Layers[0].DefaultState = 5);
+        Rejects("レイヤー 1 番「Face」の重み 2 が範囲外です（0～1）", a => a.Gimmick.Layers[1].Weight = 2f);
+        Rejects("レイヤー 1 番「Face」の anyState 0 番の切り替えの秒数 61 が範囲外です（0～60）", a => a.Gimmick.Layers[1].AnyState[0].Duration = 61f);
+        Rejects("レイヤー 1 番「Face」の anyState 0 番の行き先の番号 1 が範囲外です（状態は 1 個）", a => a.Gimmick.Layers[1].AnyState[0].Destination = 1);
+        Rejects("レイヤー 0 番「Hat」の状態 0 番「Off」の遷移 0 番の条件 0 番のパラメーターの番号 9 が範囲外です（パラメーターは 3 個）",
+            a => a.Gimmick.Layers[0].States[0].Transitions[0].Conditions[0].Parameter = 9);
+        Rejects("レイヤー 0 番「Hat」の状態 1 番「On」の motion のアニメーションの番号 7 が範囲外です（アニメーションは 3 個）",
+            a => a.Gimmick.Layers[0].States[1].Motion = new ClipMotion(7));
+        Rejects("レイヤー 1 番「Face」の状態 0 番「Blink」の timeParameter の番号 3 が範囲外です（パラメーターは 3 個）",
+            a => a.Gimmick.Layers[1].States[0].TimeParameter = 3);
+        Rejects("表情メニュー 0 番「Root」の項目 0 番「帽子」のアイコンの番号 3 が範囲外です（アイコンは 1 個）", a => a.Gimmick.Menus[0].Controls[0].Icon = 3);
+        Rejects("表情メニュー 0 番「Root」の項目 1 番「More」のサブメニューの番号 9 が範囲外です（表情メニューは 2 個）", a => a.Gimmick.Menus[0].Controls[1].SubMenu = 9);
+        Rejects("表情メニュー 0 番「Root」の項目 2 番「Blink」のつまみのパラメーターが多すぎます（5 個。4 個まで）",
+            a => a.Gimmick.Menus[0].Controls[2].SubParameters.AddRange(new[] { 0, 1, 2, 0 }));
+        Rejects("表情 0 番「Happy」のハンドジェスチャーの番号 8 が範囲外です（0～7）", a => a.Gimmick.Expressions[0].Gesture = 8);
+        Rejects("表情 0 番「Happy」のアニメーションの番号 5 が範囲外です（アニメーションは 3 個）", a => a.Gimmick.Expressions[0].Clip = 5);
+    }
+
+    [Fact]
+    public void ChecksSprings()
+    {
+        Rejects("コライダー 1 番「Floor」は平面なので global にできません", a => a.Springs.Colliders[1].Global = true);
+        Rejects("global のコライダーが多すぎます（1 個。0 個まで）", _ => { }, new KeshinLimits { MaxGlobalColliders = 0 });
+        Rejects("コライダー 0 番「Head」の回転が正しいクォータニオンではありません", a => a.Springs.Colliders[0].Rotation = new Quaternion(0, 0, 0, 0));
+        Rejects("揺れもの 0 番「Hair」の ignore に同じノード（8 番）が 2 回あります", a => a.Springs.Springs[0].Ignore.AddRange(new[] { 8, 8 }));
+        Rejects("揺れもの 0 番「Hair」の colliders の 2 番目の番号 5 が範囲外です（コライダーは 2 個）", a => a.Springs.Springs[0].Colliders.Add(5));
+        Rejects("揺れもの 0 番「Hair」の colliders に同じコライダー（0 番）が 2 回あります", a => a.Springs.Springs[0].Colliders.Add(0));
+        Rejects("揺れもの 0 番「Hair」の根元のノードの番号 30 が範囲外です", a => a.Springs.Springs[0].Root = 30);
+        Rejects("揺れもの 0 番「Hair」の radiusCurve の 1 番目のキーの位置 1.5 が範囲外です（0～1）",
+            a => a.Springs.Springs[0].Radius = new SpringValue(0.03125f, new[] { 0f, 1f, 0f, 0f, 1.5f, 0.5f, 0f, 0f }));
+        Rejects("揺れもの 0 番「Hair」の parameter が空です", a => a.Springs.Springs[0].Parameter = "");
+        Rejects("揺れもの 0 番「Hair」の pull が実数ではありません（NaN）", a => a.Springs.Springs[0].Pull = float.NaN);
+        Rejects("揺れもの 0 番「Hair」の endpoint に実数でない値があります", a => a.Springs.Springs[0].Endpoint = new Vector3(float.PositiveInfinity, 0, 0));
+        Rejects("揺れもの 0 番「Hair」の limit.maxAngle が実数ではありません", a => a.Springs.Springs[0].Limit!.MaxAngle = float.NaN);
+    }
+}
