@@ -74,7 +74,7 @@ public static class KeshinGlbExport
                 key = char.ToLowerInvariant(key[0]) + key.Substring(1);
                 if (!first) json.Append(",\n");
                 first = false;
-                var bonePath = AnimationUtility.CalculateTransformPath(t, go.transform);
+                var bonePath = KeshinPaths.Of(t, go.transform) ?? t.name;
                 json.Append("  \"").Append(key).Append("\": \"").Append(bonePath.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append('"');
             }
         }

@@ -168,11 +168,7 @@ public static class KeshinSpringsExport
     /// <summary>アバターの根からの道筋。根そのものは空文字</summary>
     private static string PathOf(Transform t, Transform avatar)
     {
-        for (var p = t; p != avatar; p = p.parent)
-        {
-            if (p == null) throw new Exception($"KESHIN: {t.name} がアバターの外にあります");
-        }
-        return AnimationUtility.CalculateTransformPath(t, avatar);
+        return KeshinPaths.Of(t, avatar) ?? throw new Exception($"KESHIN: {t.name} がアバターの外にあります");
     }
 
     /// <summary>区切りのカンマだけを面倒みる、書くだけの JSON</summary>

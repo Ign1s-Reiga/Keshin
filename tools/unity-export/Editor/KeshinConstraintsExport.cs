@@ -124,15 +124,8 @@ public static class KeshinConstraintsExport
         j.End('}');
     }
 
-    /// <summary>アバターの根からの道筋。根そのものは空文字。アバターの外にあるときは「!」に続けて名前だけを書く</summary>
-    private static string PathOf(Transform t, Transform avatar)
-    {
-        for (var p = t; p != avatar; p = p.parent)
-        {
-            if (p == null) return "!" + t.name;
-        }
-        return AnimationUtility.CalculateTransformPath(t, avatar);
-    }
+    /// <summary>骨の道筋（<see cref="KeshinPaths"/>）。アバターの外にあるときは「!」に続けて名前だけを書く</summary>
+    private static string PathOf(Transform t, Transform avatar) => KeshinPaths.Of(t, avatar) ?? "!" + t.name;
 
     /// <summary>区切りのカンマだけを面倒みる、書くだけの JSON</summary>
     private sealed class Json
