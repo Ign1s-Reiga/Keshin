@@ -209,6 +209,85 @@ def reach(knee):
     return math.sqrt(THIGH ** 2 + SHIN ** 2 + 2 * THIGH * SHIN * math.cos(math.radians(knee)))
 
 
+# ---- 3 次元の回転（3×3 の行列。角度は度で、Keshin と同じく q = Rx·Ry·Rz） ---------------------------------
+
+def mat_x(deg):
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return [[1, 0, 0], [0, c, -s], [0, s, c]]
+
+
+def mat_y(deg):
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return [[c, 0, s], [0, 1, 0], [-s, 0, c]]
+
+
+def mat_z(deg):
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return [[c, -s, 0], [s, c, 0], [0, 0, 1]]
+
+
+def mul(a, b):
+    return [[sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+
+
+def apply(m, v):
+    return [sum(m[i][k] * v[k] for k in range(3)) for i in range(3)]
+
+
+def transpose(m):
+    return [[m[j][i] for j in range(3)] for i in range(3)]
+
+
+def euler(e):
+    """[x, y, z]（度）の回転行列 Rx·Ry·Rz"""
+    return mul(mul(mat_x(e[0]), mat_y(e[1])), mat_z(e[2]))
+
+
+def to_euler(m):
+    """Rx·Ry·Rz の行列を [x, y, z]（度）に戻す"""
+    y = math.asin(min(max(m[0][2], -1.0), 1.0))
+    return [math.degrees(math.atan2(-m[1][2], m[2][2])), math.degrees(y), math.degrees(math.atan2(-m[0][1], m[0][0]))]
+
+
+def add(a, b):
+    return [a[i] + b[i] for i in range(3)]
+
+
+def sub(a, b):
+    return [a[i] - b[i] for i in range(3)]
+
+
+def solve_leg3(t):
+    """
+    骨盤から見た股関節から足首への向き [t]（x: 左、y: 上、z: 前）へ届く脚の角度。
+    太ももを外へ開く角度 z、前後へ振る角度 x と、膝の曲げ（度）を返す。膝は脚の面の中で前へ曲げる
+    """
+    d = min(math.sqrt(sum(c * c for c in t)), THIGH + SHIN - 1e-9)
+    knee = math.pi - math.acos(min(max((THIGH ** 2 + SHIN ** 2 - d * d) / (2 * THIGH * SHIN), -1.0), 1.0))
+    # 膝を曲げた脚（伸ばした向きは -Y）を、z で横へ、x で前後へ回すと t に重なる
+    p = -(THIGH + SHIN * math.cos(knee))
+    q = -SHIN * math.sin(knee)
+    b = math.asin(min(max(t[0] / -p, -1.0), 1.0))
+    a = math.atan2(t[2], t[1]) - math.atan2(q, p * math.cos(b))
+    # キーの間をつなぐときに 1 回転しないよう、-180〜180 度に収める
+    a = (a + math.pi) % (2 * math.pi) - math.pi
+    return math.degrees(a), math.degrees(b), math.degrees(knee)
+
+
+def leg_world(b, off, side):
+    """脚の骨の角度から、足首・かかと・母指球のモデル空間の位置（腰の高さを 1、腰の真下を x = 0）"""
+    sign = 1.0 if side == "left" else -1.0
+    r_hips = euler(b["hips"])
+    hips = [off[0], 1.0 + off[1], off[2]]
+    joint = add(hips, apply(r_hips, [sign * HIP_HALF, 0.0, 0.0]))
+    r_thigh = mul(r_hips, euler(b[side + "UpperLeg"]))
+    knee = add(joint, apply(r_thigh, [0.0, -THIGH, 0.0]))
+    r_shin = mul(r_thigh, euler(b[side + "LowerLeg"]))
+    ankle = add(knee, apply(r_shin, [0.0, -SHIN, 0.0]))
+    r_foot = mul(r_shin, euler(b[side + "Foot"]))
+    return ankle, add(ankle, apply(r_foot, [0.0, -ANKLE, -HEEL])), add(ankle, apply(r_foot, [0.0, -ANKLE, BALL]))
+
+
 def hip_limits(gait, upper, t):
     """
     脚ごとの、足首へ届くいちばん高い腰の高さと、地面に着いている脚があるか。
@@ -273,7 +352,11 @@ def hip_curve(gait, upper, samples=128):
 
 
 def gait_poses(gait, upper, times):
-    """足の運びと上体（骨盤・背骨・腕）から、キーごとの姿勢と腰のずれを作る"""
+    """
+    足の運びと上体（骨盤・背骨・腕）から、キーごとの姿勢と腰のずれを作る。
+    脚は 3 次元で解く: 骨盤が傾いたり回ったり横へずれたりしても、足首は股関節の真下の筋（左右の位置）から動かず、
+    地面に着いている足は前を向いたまま地面に沿う
+    """
     uppers = [upper(t) for t in times]
     hip = hip_curve(gait, upper)
     # 浮いている足の足首は、離れるときの角度から一度まっすぐに戻し、着くときの角度へ移す
@@ -282,42 +365,52 @@ def gait_poses(gait, upper, times):
     poses = []
     for t, (b, off) in zip(times, uppers):
         h = hip(t)
+        r_hips = euler(b["hips"])
+        hips = [off[0], h, off[2]]
         for side, sign, u in (("left", 1.0, t), ("right", -1.0, t + 0.5)):
             y, z, p, planted, toes = gait.foot(u)
-            joint = h + sign * HIP_HALF * math.sin(math.radians(b["hips"][2]))
-            thigh, knee = solve_leg(joint, y, z)
+            joint = add(hips, apply(r_hips, [sign * HIP_HALF, 0.0, 0.0]))
+            local = apply(transpose(r_hips), sub([sign * HIP_HALF, y, off[2] + z], joint))
+            x_angle, z_angle, knee = solve_leg3(local)
             if planted:
-                # 足の傾きは、太もも（前へ）と膝で傾いた分に足首を足したもの
-                dorsi = -(p + thigh - knee)
+                # 足は前を向いたまま、地面に対して p だけ傾ける。すねから見た回転にする
+                r_shin = mul(mul(r_hips, euler([x_angle, 0.0, z_angle])), mat_x(knee))
+                foot = to_euler(mul(transpose(r_shin), mat_x(p)))
             else:
                 s = gait.swing(u)
-                dorsi = toe_off * (1 - smoothstep(s / 0.4)) + contact * smoothstep((s - 0.55) / 0.45)
-            set_leg(b, side, thigh, knee, dorsi, toes)
+                foot = [-(toe_off * (1 - smoothstep(s / 0.4)) + contact * smoothstep((s - 0.55) / 0.45)), 0.0, 0.0]
+            # 実際の向きで解いているので、右脚も左右の反転はしない
+            b[side + "UpperLeg"] = [x_angle, 0.0, z_angle]
+            b[side + "LowerLeg"] = [knee, 0.0, 0.0]
+            b[side + "Foot"] = foot
+            b[side + "Toes"] = [-toes, 0.0, 0.0]
         poses.append((b, [off[0], h - 1.0, off[2]]))
     return poses
 
 
 def gait_check(name, gait, times, poses):
-    """地面に着いている足が地面にあり、浮いている足が地面より下に出ないこと"""
+    """地面に着いている足が地面の上の自分の筋にあり、浮いている足が地面より下に出ないこと（3 次元で確かめる）"""
     worst = 0.0
+    drift = 0.0
     clearance = 1.0
     for t, (b, off) in zip(times, poses):
-        legs = leg_heights(b)
-        for side, u in (("left", t), ("right", t + 0.5)):
-            low = legs[side][0] + off[1]
+        for side, sign, u in (("left", 1.0, t), ("right", -1.0, t + 0.5)):
+            ankle, heel, ball = leg_world(b, off, side)
+            low = min(heel[1], ball[1])
             if gait.foot(u)[3]:
                 worst = max(worst, abs(low))
+                drift = max(drift, abs(ankle[0] - sign * HIP_HALF))
             else:
                 clearance = min(clearance, low)
-    if worst > 0.005 or clearance < -0.005:
-        raise SystemExit(f"{name}: 足が地面から外れます（着いている足のずれ {worst:.4f}、浮いている足の高さ {clearance:.4f}）")
+    if worst > 0.005 or drift > 0.005 or clearance < -0.005:
+        raise SystemExit(f"{name}: 足が地面から外れます（着いている足の上下のずれ {worst:.4f}、左右のずれ {drift:.4f}、浮いている足の高さ {clearance:.4f}）")
     thigh = [-(b["leftUpperLeg"][0] + b["hips"][0]) for b, _ in poses]
     knee = [b["leftLowerLeg"][0] for b, _ in poses]
     ankle = [-b["leftFoot"][0] for b, _ in poses]
     print(
         f"{name:12s} 腰の上下 {min(o[1] for _, o in poses):+.3f}〜{max(o[1] for _, o in poses):+.3f}"
         f"  太もも {min(thigh):+.0f}〜{max(thigh):+.0f}°  膝 {min(knee):.0f}〜{max(knee):.0f}°  足首 {min(ankle):+.0f}〜{max(ankle):+.0f}°"
-        f"  着いている足のずれ {worst:.4f}  浮いている足の低さ {clearance:+.3f}"
+        f"  着いている足のずれ 上下 {worst:.4f}・左右 {drift:.4f}  浮いている足の低さ {clearance:+.3f}"
     )
 
 
