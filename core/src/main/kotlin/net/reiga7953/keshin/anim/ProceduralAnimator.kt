@@ -5,6 +5,7 @@ import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.skin.Skinner
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 
@@ -41,10 +42,23 @@ class ProceduralAnimator(private val skinner: Skinner, private val rig: Humanoid
     private val armDownLeft = armDown(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, Vec3(0.18f, -1f, 0f))
     private val armDownRight = armDown(HumanBone.RIGHT_UPPER_ARM, HumanBone.RIGHT_LOWER_ARM, Vec3(-0.18f, -1f, 0f))
 
+    /** 肘を曲げる軸（初期姿勢のモデル空間）。前腕を前（+Z）へ倒す向き */
+    private val elbowLeft = elbowAxis(HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND)
+    private val elbowRight = elbowAxis(HumanBone.RIGHT_LOWER_ARM, HumanBone.RIGHT_HAND)
+
+    /** 歩くときに腰が上下する幅。腰の高さに比例させる */
+    private val bob = (rig.restPosition(HumanBone.HIPS)?.y ?: 0.9f) * 0.04f
+
     private fun armDown(upper: HumanBone, lower: HumanBone, target: Vec3): Quat {
         val a = rig.restPosition(upper) ?: return Quat.IDENTITY
         val b = rig.restPosition(lower) ?: return Quat.IDENTITY
         return Quat.fromTo(b - a, target)
+    }
+
+    private fun elbowAxis(lower: HumanBone, hand: HumanBone): Vec3? {
+        val d = rig.restDirection(lower, hand) ?: return null
+        val axis = d.cross(Vec3(0f, 0f, 1f))
+        return if (axis.length() < 1e-4f) null else axis.normalized()
     }
 
     fun apply(input: MotionInput) {
@@ -52,6 +66,8 @@ class ProceduralAnimator(private val skinner: Skinner, private val rig: Humanoid
         val amount = input.limbSwingAmount.coerceIn(0f, 1f)
         val phase = input.limbSwing * 0.6662f
         val swing = sin(phase) * amount
+        // 脚が前へ出ていく速さの向き。左脚は cos が負のとき前へ振り出す
+        val stride = cos(phase)
 
         // 呼吸
         val breath = sin(input.ageSeconds * 2.2f) * 0.015f
@@ -66,16 +82,18 @@ class ProceduralAnimator(private val skinner: Skinner, private val rig: Humanoid
         } else {
             rig.rotate(HumanBone.LEFT_UPPER_LEG, Quat.axisAngle(xAxis, swing * 0.9f))
             rig.rotate(HumanBone.RIGHT_UPPER_LEG, Quat.axisAngle(xAxis, -swing * 0.9f))
-            // 後ろへ振った脚の膝を曲げる
-            rig.rotate(HumanBone.LEFT_LOWER_LEG, Quat.axisAngle(xAxis, max(0f, swing) * 0.7f))
-            rig.rotate(HumanBone.RIGHT_LOWER_LEG, Quat.axisAngle(xAxis, max(0f, -swing) * 0.7f))
+            // 膝: 地面を踏んでいる間は少し、前へ振り出す間は大きく曲げる（振り出しの真ん中でいちばん曲がる）
+            rig.rotate(HumanBone.LEFT_LOWER_LEG, Quat.axisAngle(xAxis, amount * (0.15f + 0.85f * max(0f, -stride))))
+            rig.rotate(HumanBone.RIGHT_LOWER_LEG, Quat.axisAngle(xAxis, amount * (0.15f + 0.85f * max(0f, stride))))
         }
 
-        // しゃがみ: 上体を前に倒し、腰を落とす
+        // 腰: 歩くと、脚がそろうときに高く、開くときに低くなる（1 歩に 1 回）。しゃがむと上体を前に倒し、腰を落とす
+        var hips = if (input.sitting) Vec3.ZERO else Vec3(0f, -bob * amount * (1f - cos(phase * 2f)) / 2f, 0f)
         if (input.crouching && !input.sitting) {
             rig.rotate(HumanBone.SPINE, Quat.axisAngle(xAxis, 0.45f))
-            rig.offsetHips(Vec3(0f, -0.08f, -0.04f))
+            hips += Vec3(0f, -0.08f, -0.04f)
         }
+        if (hips != Vec3.ZERO) rig.offsetHips(hips)
 
         // 腕: 下ろしてから、脚と逆に振る
         var leftArm = Quat.axisAngle(xAxis, -swing * 0.6f) * armDownLeft
@@ -86,6 +104,11 @@ class ProceduralAnimator(private val skinner: Skinner, private val rig: Humanoid
         }
         rig.rotate(HumanBone.LEFT_UPPER_ARM, leftArm)
         rig.rotate(HumanBone.RIGHT_UPPER_ARM, rightArm)
+
+        // 肘: 立っているときも少し曲げ、歩くときは前へ振った腕ほど曲げる
+        val forward = sin(phase)
+        elbowLeft?.let { rig.rotate(HumanBone.LEFT_LOWER_ARM, Quat.axisAngle(it, 0.12f + amount * (0.2f + 0.5f * max(0f, forward)))) }
+        elbowRight?.let { rig.rotate(HumanBone.RIGHT_LOWER_ARM, Quat.axisAngle(it, 0.12f + amount * (0.2f + 0.5f * max(0f, -forward)))) }
 
         // 頭（首があれば首と頭で半分ずつ）
         val yaw = Quat.axisAngle(yAxis, input.headYawDeg.coerceIn(-85f, 85f) * toRad)
