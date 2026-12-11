@@ -36,7 +36,7 @@ internal object ConstraintsReader {
             if (n == node) reject("${s.at("node")} に自分のノードは指せません")
             ConstraintSource(
                 n,
-                s.float("weight", 0f..1f),
+                s.float("weight"),
                 if (parent) s.vec3OrNull("position") ?: Vec3.ZERO else Vec3.ZERO,
                 if (parent) s.quat("rotation") else Quat.IDENTITY,
             )

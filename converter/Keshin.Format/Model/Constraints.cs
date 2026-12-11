@@ -55,7 +55,7 @@ namespace Keshin.Format.Model
 
         public int Node { get; set; }
 
-        /// <summary>0～1</summary>
+        /// <summary>重みは合計で割って使う。負や 1 より大きい値もある</summary>
         public float Weight { get; set; }
 
         /// <summary>parent だけ: source の局所空間での位置のずれ</summary>
