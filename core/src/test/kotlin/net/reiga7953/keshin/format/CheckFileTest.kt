@@ -93,7 +93,7 @@ class CheckFileTest {
         }
         println("コンストレイント ${a.constraints.list.size}（動かすノード ${rows.size}）")
         println("  初期姿勢で解いたずれの最大: 位置 ${"%.5f".format(rows.maxOf { it.second })} m、回転 ${"%.3f".format(rows.maxOf { it.third })}°")
-        for ((n, d, deg) in rows.sortedByDescending { it.second * 100 + it.third }.take(8)) {
+        for ((n, d, deg) in rows.sortedByDescending { it.second * 100 + it.third }.take(24)) {
             if (d < 1e-4f && deg < 0.1) break
             val types = a.constraints.list.filter { it.node == n }.joinToString("・") { it.type.name.lowercase() }
             println("  ${a.nodes[n].name}（$types）: 位置 ${"%.5f".format(d)} m、回転 ${"%.3f".format(deg)}°")
