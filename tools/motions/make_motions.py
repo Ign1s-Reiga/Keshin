@@ -14,7 +14,7 @@ VRChat から借りるのは「立つ・歩く・走る・しゃがむ・跳ぶ�
 - 骨ごとに [x, y, z]（度）。親の T ポーズの軸で z → y → x の順に回す
 - 正の x は +Y を +Z へ倒す。脚では後ろへ（股関節を伸ばす・膝を曲げる・足首を伸ばす）、背骨では前へ
 - 右の骨は、左の値を (x, -y, -z) にしたもの
-- hips は腰の位置のずれで、腰の高さを 1 とする
+- hips は腰の位置のずれで、脚の長さ（T ポーズでの股関節の高さ）を 1 とする
 """
 
 import json
@@ -23,7 +23,7 @@ import os
 
 OUT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "src", "main", "resources", "keshin", "motions"))
 
-# 体の寸法（腰の高さを 1 とする）。腰を上下させて足を地面に着けるのに使う
+# 体の寸法（脚の長さ＝股関節の高さを 1 とする）。腰を上下させて足を地面に着けるのに使う
 THIGH = 0.46  # 股関節から膝
 SHIN = 0.46  # 膝から足首
 ANKLE = 0.08  # 足首の高さ
@@ -38,33 +38,6 @@ BONES = [
     "leftUpperLeg", "leftLowerLeg", "leftFoot", "leftToes",
     "rightUpperLeg", "rightLowerLeg", "rightFoot", "rightToes",
 ]
-
-
-def curve(points, period=1.0):
-    """(時刻, 値) を周期 [period] で繰り返し、Catmull-Rom でつないだ関数。Keshin の再生と同じつなぎ方"""
-    pts = sorted(points)
-    n = len(pts)
-
-    def at(j):
-        k = j % n
-        return pts[k][0] + (j // n) * period, pts[k][1]
-
-    def tangent(j):
-        t0, v0 = at(j - 1)
-        t2, v2 = at(j + 1)
-        return (v2 - v0) / (t2 - t0)
-
-    def f(t):
-        t = t % period
-        i = -1 if t < pts[0][0] else max(j for j in range(n) if pts[j][0] <= t)
-        t1, p1 = at(i)
-        t2, p2 = at(i + 1)
-        h = t2 - t1
-        s = (t - t1) / h
-        s2, s3 = s * s, s * s * s
-        return (2 * s3 - 3 * s2 + 1) * p1 + (s3 - 2 * s2 + s) * h * tangent(i) + (-2 * s3 + 3 * s2) * p2 + (s3 - s2) * h * tangent(i + 1)
-
-    return f
 
 
 def mirror(v):
@@ -90,7 +63,7 @@ def foot_points(hips_x, leg, knee, foot):
 
 
 def leg_heights(bones):
-    """腰をずらさないときの、左右の足のいちばん低いところの高さ（地面を 0、腰の高さを 1 とする）と足首の前後の位置"""
+    """腰をずらさないときの、左右の足のいちばん低いところの高さ（地面を 0、股関節の高さを 1 とする）と足首の前後の位置"""
     hips = bones["hips"]
     out = {}
     for side, sign in (("left", 1.0), ("right", -1.0)):
@@ -137,55 +110,258 @@ def set_arm(b, side, swing_back, lower, elbow, shoulder_back=0.0):
         b[side + k] = v if side == "left" else mirror(v)
 
 
+# ---- 足の運び ------------------------------------------------------------------------------------
+# 歩く・走る・しゃがみ歩きは、足首の通り道を決めてから脚の角度を逆に解く。
+# 足が地面に着いている間は、足は地面の同じ所にあり（かかと → 足の裏 → 母指球の順に転がる）、腰から見ると後ろへ動く。
+# 腰は、地面に着いている脚が決めた膝の曲げで届くいちばん高いところに置く。
+
+
+def smoothstep(s):
+    s = min(max(s, 0.0), 1.0)
+    return s * s * (3 - 2 * s)
+
+
+def hermite(p0, v0, p1, v1, s):
+    s2, s3 = s * s, s * s * s
+    return (2 * s3 - 3 * s2 + 1) * p0 + (s3 - 2 * s2 + s) * v0 + (-2 * s3 + 3 * s2) * p1 + (s3 - s2) * v1
+
+
+class Gait:
+    """
+    足の運び。長さは脚の長さ（股関節の高さ）を 1 とし、位相は 1 周期を 1 とする（0 で左のかかとが着く。右は半周期遅れ）。
+
+    - stride: 1 周期に体が進む距離。足が地面に着いている間、足は腰から見てこの速さで後ろへ動く
+    - stance: 足が地面に着いている割合
+    - land: 着くときのかかとの前後の位置（股関節から前が正）
+    - contact_pitch: 着くときの足の傾き（度。負でつま先が上）。flat_at で足の裏が地面に着く
+    - heel_off: かかとが上がり始める位相。足が離れるときの傾きは toeoff_pitch（正でつま先が下）
+    - lift: 足を前へ運ぶ間に足首を上げる高さ。足首の曲げは、離れるときの角度 → まっすぐ → 着くときの角度と移す
+    - knee: 足が地面に着いている間の膝の曲げ（度、位相の関数）
+    - flight_lift: 両足が浮く走りで、浮いている間に腰を持ち上げる高さ
+    """
+
+    def __init__(self, stride, stance, land, contact_pitch, flat_at, heel_off, toeoff_pitch, lift, knee, flight_lift=0.0):
+        self.stride = stride
+        self.stance = stance
+        self.land = land
+        self.contact_pitch = contact_pitch
+        self.flat_at = flat_at
+        self.heel_off = heel_off
+        self.toeoff_pitch = toeoff_pitch
+        self.lift = lift
+        self.knee = knee
+        self.flight_lift = flight_lift
+
+    def pitch(self, u):
+        if u < self.flat_at:
+            return self.contact_pitch * (1 - smoothstep(u / self.flat_at))
+        if u < self.heel_off:
+            return 0.0
+        s = (u - self.heel_off) / (self.stance - self.heel_off)
+        return self.toeoff_pitch * s ** 1.3
+
+    def planted(self, u):
+        """足が地面に着いている間の、足首の高さ・前後の位置・足の傾き。かかとか母指球を軸に転がる"""
+        p = self.pitch(u)
+        r = math.radians(p)
+        heel = self.land - self.stride * u
+        if p <= 0:
+            return ANKLE * math.cos(r) - HEEL * math.sin(r), heel + ANKLE * math.sin(r) + HEEL * math.cos(r), p
+        ball = heel + HEEL + BALL
+        return ANKLE * math.cos(r) + BALL * math.sin(r), ball + ANKLE * math.sin(r) - BALL * math.cos(r), p
+
+    def foot(self, u):
+        """脚ごとの位相 u での、足首の高さ・前後の位置・足の傾き（浮いている間は None）・地面に着いているか・つま先の反り"""
+        u %= 1.0
+        if u < self.stance:
+            y, z, p = self.planted(u)
+            return y, z, p, True, max(p, 0.0)
+        # 足が離れるときの速さの半分から始め、着く前に少し後ろへ戻しながら下ろす（着くときの速さの 4 割）
+        s = (u - self.stance) / (1 - self.stance)
+        e = 1e-5
+        ya, za, pa = self.planted(self.stance)
+        yb, zb, _ = self.planted(self.stance - e)
+        yc, zc, _ = self.planted(0.0)
+        yd, zd, _ = self.planted(e)
+        k = (1 - self.stance) / e
+        y = hermite(ya, 0.5 * (ya - yb) * k, yc, 0.4 * (yd - yc) * k, s) + self.lift * math.sin(math.pi * s ** 0.6)
+        z = hermite(za, 0.5 * (za - zb) * k, zc, 0.4 * (zd - zc) * k, s)
+        return y, z, None, False, pa * (1 - smoothstep(s / 0.3))
+
+    def swing(self, u):
+        """浮いている足の、離れてから着くまでの割合（0〜1）"""
+        return ((u % 1.0) - self.stance) / (1 - self.stance)
+
+
+def solve_leg(joint_y, ankle_y, ankle_z):
+    """股関節から足首へ届く、太ももの前への角度と膝の曲げ（度）。膝は前へ曲げる。届かなければ伸ばしきる"""
+    dy = ankle_y - joint_y
+    d = min(math.hypot(dy, ankle_z), THIGH + SHIN - 1e-9)
+    cos_knee = (THIGH ** 2 + SHIN ** 2 - d * d) / (2 * THIGH * SHIN)
+    cos_beta = (THIGH ** 2 + d * d - SHIN ** 2) / (2 * THIGH * d)
+    knee = math.pi - math.acos(min(max(cos_knee, -1.0), 1.0))
+    beta = math.acos(min(max(cos_beta, -1.0), 1.0))
+    return math.degrees(math.atan2(ankle_z, -dy) + beta), math.degrees(knee)
+
+
+def reach(knee):
+    """膝を knee 度曲げた脚の、股関節から足首までの長さ"""
+    return math.sqrt(THIGH ** 2 + SHIN ** 2 + 2 * THIGH * SHIN * math.cos(math.radians(knee)))
+
+
+def hip_limits(gait, upper, t):
+    """
+    脚ごとの、足首へ届くいちばん高い腰の高さと、地面に着いている脚があるか。
+    地面に着いている脚は決めた膝の曲げで、浮いている脚は着くときの膝の曲げで届くところまで
+    （着く前から腰を下げておき、着いた瞬間に腰が落ちないように）
+    """
+    b, _ = upper(t)
+    limits = []
+    planted_any = False
+    for sign, u in ((1.0, t), (-1.0, t + 0.5)):
+        y, z, _, planted, _ = gait.foot(u)
+        planted_any = planted_any or planted
+        knee = gait.knee(u % 1.0) if planted else gait.knee(0.0)
+        joint = y + math.sqrt(max(reach(knee) ** 2 - z * z, 0.0))
+        limits.append(joint - sign * HIP_HALF * math.sin(math.radians(b["hips"][2])))
+    return min(limits), planted_any
+
+
+def planted_dorsi(gait, upper, t):
+    """位相 t で地面に着いている左足の、腰を [hip] の高さに置いたときの足首の背屈（度）"""
+
+    def at(hip):
+        b, _ = upper(t)
+        y, z, p, _, _ = gait.foot(t)
+        thigh, knee = solve_leg(hip(t) + HIP_HALF * math.sin(math.radians(b["hips"][2])), y, z)
+        return -(p + thigh - knee)
+
+    return at
+
+
+def hip_curve(gait, upper, samples=128):
+    """
+    腰の高さを位相の関数にする。脚が届くいちばん高いところ（両足が浮いている間は、離れたときと着くときをつないで持ち上げたもの）を、
+    1 周期に 2 回と 4 回の波だけでなめらかにし、脚が届かないところだけ届く高さに抑える（低い分は膝が曲がる）
+    """
+    times = [k / samples for k in range(samples)]
+    limits = [hip_limits(gait, upper, t) for t in times]
+    known = [h if planted else None for h, planted in limits]
+    target = list(known)
+    n = samples
+    for k in range(n):
+        if known[k] is not None:
+            continue
+        a = k
+        while known[a % n] is None:
+            a -= 1
+        c = k
+        while known[c % n] is None:
+            c += 1
+        s = (k - a) / (c - a)
+        target[k] = known[a % n] + (known[c % n] - known[a % n]) * s + gait.flight_lift * 4 * s * (1 - s)
+    terms = []
+    for h in (0, 2, 4):
+        a = sum(v * math.cos(2 * math.pi * h * t) for v, t in zip(target, times)) / n
+        b = sum(v * math.sin(2 * math.pi * h * t) for v, t in zip(target, times)) / n
+        terms.append((h, a if h == 0 else 2 * a, 0.0 if h == 0 else 2 * b))
+
+    def smooth(t):
+        return sum(a * math.cos(2 * math.pi * h * t) + b * math.sin(2 * math.pi * h * t) for h, a, b in terms)
+
+    return lambda t: min(smooth(t), hip_limits(gait, upper, t)[0])
+
+
+def gait_poses(gait, upper, times):
+    """足の運びと上体（骨盤・背骨・腕）から、キーごとの姿勢と腰のずれを作る"""
+    uppers = [upper(t) for t in times]
+    hip = hip_curve(gait, upper)
+    # 浮いている足の足首は、離れるときの角度から一度まっすぐに戻し、着くときの角度へ移す
+    toe_off = planted_dorsi(gait, upper, gait.stance - 1e-6)(hip)
+    contact = planted_dorsi(gait, upper, 0.0)(hip)
+    poses = []
+    for t, (b, off) in zip(times, uppers):
+        h = hip(t)
+        for side, sign, u in (("left", 1.0, t), ("right", -1.0, t + 0.5)):
+            y, z, p, planted, toes = gait.foot(u)
+            joint = h + sign * HIP_HALF * math.sin(math.radians(b["hips"][2]))
+            thigh, knee = solve_leg(joint, y, z)
+            if planted:
+                # 足の傾きは、太もも（前へ）と膝で傾いた分に足首を足したもの
+                dorsi = -(p + thigh - knee)
+            else:
+                s = gait.swing(u)
+                dorsi = toe_off * (1 - smoothstep(s / 0.4)) + contact * smoothstep((s - 0.55) / 0.45)
+            set_leg(b, side, thigh, knee, dorsi, toes)
+        poses.append((b, [off[0], h - 1.0, off[2]]))
+    return poses
+
+
+def gait_check(name, gait, times, poses):
+    """地面に着いている足が地面にあり、浮いている足が地面より下に出ないこと"""
+    worst = 0.0
+    clearance = 1.0
+    for t, (b, off) in zip(times, poses):
+        legs = leg_heights(b)
+        for side, u in (("left", t), ("right", t + 0.5)):
+            low = legs[side][0] + off[1]
+            if gait.foot(u)[3]:
+                worst = max(worst, abs(low))
+            else:
+                clearance = min(clearance, low)
+    if worst > 0.005 or clearance < -0.005:
+        raise SystemExit(f"{name}: 足が地面から外れます（着いている足のずれ {worst:.4f}、浮いている足の高さ {clearance:.4f}）")
+    thigh = [-(b["leftUpperLeg"][0] + b["hips"][0]) for b, _ in poses]
+    knee = [b["leftLowerLeg"][0] for b, _ in poses]
+    ankle = [-b["leftFoot"][0] for b, _ in poses]
+    print(
+        f"{name:12s} 腰の上下 {min(o[1] for _, o in poses):+.3f}〜{max(o[1] for _, o in poses):+.3f}"
+        f"  太もも {min(thigh):+.0f}〜{max(thigh):+.0f}°  膝 {min(knee):.0f}〜{max(knee):.0f}°  足首 {min(ankle):+.0f}〜{max(ankle):+.0f}°"
+        f"  着いている足のずれ {worst:.4f}  浮いている足の低さ {clearance:+.3f}"
+    )
+
+
 # ---- 歩く ----------------------------------------------------------------------------------------
-# 位相 0 は左足のかかとが着くとき。右脚は半周期ずらす
 
-WALK_THIGH = curve([(0, 25), (0.10, 23), (0.30, 6), (0.50, -12), (0.60, -5), (0.73, 16), (0.87, 27)])
-WALK_KNEE = curve([(0, 3), (0.12, 15), (0.38, 4), (0.50, 14), (0.62, 42), (0.72, 58), (0.84, 30), (0.95, 5)])
-WALK_ANKLE = curve([(0, 0), (0.07, -6), (0.30, 5), (0.45, 9), (0.55, 0), (0.62, -15), (0.72, -3), (0.85, 2)])
-WALK_TOES = curve([(0, 0), (0.40, 0), (0.52, 15), (0.60, 25), (0.68, 5), (0.78, 0)])
+WALK = Gait(
+    stride=1.4, stance=0.62, land=0.30, contact_pitch=-15, flat_at=0.08, heel_off=0.32, toeoff_pitch=65, lift=0.07,
+    # 着いた直後は膝を少し曲げて受け止め、体重が乗ると伸ばす
+    knee=lambda u: 4 + 12 * math.exp(-(((u - 0.12) / 0.06) ** 2)),
+)
 
 
-def walk(p):
+def walk_upper(p):
     b = empty()
     b["hips"] = [2.0, -4 * math.cos(2 * math.pi * p), 3 * math.sin(2 * math.pi * (p + 0.05))]
     b["spine"] = [2.0, 3 * math.cos(2 * math.pi * p), -0.6 * b["hips"][2]]
     b["chest"] = [1.0, 3 * math.cos(2 * math.pi * p), -0.4 * b["hips"][2]]
     head_level(b)
     for side, q in (("left", p), ("right", p + 0.5)):
-        set_leg(b, side, WALK_THIGH(q), WALK_KNEE(q), WALK_ANKLE(q), WALK_TOES(q))
         arm = math.cos(2 * math.pi * (q - 0.04))
         set_arm(b, side, -6 + 14 * arm, 78, 20 - 8 * arm, 2 * arm)
     return b, [0.012 * math.sin(2 * math.pi * (p + 0.05)), 0.0, 0.0]
 
 
 # ---- 走る ----------------------------------------------------------------------------------------
-# 位相 0 は左足が着くとき。0〜0.35 が左足の接地、0.35〜0.5 が両足の浮いている間
+# 0〜0.35 が左足の接地、0.35〜0.5 が両足の浮いている間
 
-RUN_THIGH = curve([(0, 30), (0.10, 22), (0.25, 2), (0.36, -12), (0.45, -8), (0.58, 15), (0.72, 50), (0.82, 52), (0.93, 40)])
-RUN_KNEE = curve([(0, 20), (0.12, 40), (0.27, 22), (0.36, 18), (0.50, 60), (0.62, 105), (0.72, 98), (0.85, 55), (0.95, 25)])
-RUN_ANKLE = curve([(0, 2), (0.12, 16), (0.26, 6), (0.36, -24), (0.48, -14), (0.62, 0), (0.85, 6), (0.95, 3)])
-RUN_TOES = curve([(0, 0), (0.22, 0), (0.30, 20), (0.37, 10), (0.45, 0)])
-RUN_STANCE = 0.35
-RUN_LIFT = 0.035
+RUN = Gait(
+    stride=2.6, stance=0.35, land=0.22, contact_pitch=-6, flat_at=0.04, heel_off=0.15, toeoff_pitch=60, lift=0.30,
+    knee=lambda u: 20 + 22 * math.sin(math.pi * min(u / 0.35, 1.0)),
+    flight_lift=0.04,
+)
 
 
-def run(p):
+def run_upper(p):
     b = empty()
     b["hips"] = [6.0, -7 * math.cos(2 * math.pi * p), 4 * math.sin(2 * math.pi * (p + 0.04))]
     b["spine"] = [4.0, 5 * math.cos(2 * math.pi * p), -0.6 * b["hips"][2]]
     b["chest"] = [2.0, 5 * math.cos(2 * math.pi * p), -0.4 * b["hips"][2]]
     head_level(b)
     for side, q in (("left", p), ("right", p + 0.5)):
-        set_leg(b, side, RUN_THIGH(q), RUN_KNEE(q), RUN_ANKLE(q), RUN_TOES(q))
         arm = math.cos(2 * math.pi * (q - 0.04))
         set_arm(b, side, -14 + 34 * arm, 72, 88 - 14 * arm, 4 * arm)
     return b, [0.01 * math.sin(2 * math.pi * (p + 0.04)), 0.0, 0.0]
-
-
-def run_contact(p):
-    q = p % 0.5
-    return q < RUN_STANCE
 
 
 # ---- しゃがむ -------------------------------------------------------------------------------------
@@ -193,6 +369,9 @@ def run_contact(p):
 CROUCH_HIPS = 15.0
 CROUCH_THIGH = 55.0
 CROUCH_KNEE = 85.0
+
+# しゃがみ歩きの足首の前後の中心（股関節から前）。しゃがんで止まっているときの足首の位置に合わせる
+CROUCH_FEET = THIGH * math.sin(math.radians(CROUCH_THIGH)) - SHIN * math.sin(math.radians(CROUCH_KNEE - CROUCH_THIGH))
 
 
 def crouch_base(b, breath):
@@ -213,7 +392,14 @@ def crouch_idle(t):
     return b, [0.0, 0.0, 0.0]
 
 
-def crouch_walk(p):
+CROUCH_WALK = Gait(
+    stride=0.7, stance=0.65, land=CROUCH_FEET + 0.7 * 0.65 / 2 - HEEL, contact_pitch=-8, flat_at=0.06, heel_off=0.45, toeoff_pitch=35, lift=0.08,
+    # 足を前へ出すときは膝を少し伸ばし、体重が乗ると深く曲げて、腰の上下を小さくする
+    knee=lambda u: CROUCH_KNEE - 9 + 10 * math.sin(math.pi * min(u / 0.65, 1.0)),
+)
+
+
+def crouch_walk_upper(p):
     b = empty()
     crouch_base(b, 0.0)
     b["hips"][1] = -3 * math.cos(2 * math.pi * p)
@@ -224,12 +410,10 @@ def crouch_walk(p):
     b["chest"][1] = 2 * math.cos(2 * math.pi * p)
     head_level(b)
     for side, q in (("left", p), ("right", p + 0.5)):
-        thigh = CROUCH_THIGH - 5 + 0.75 * (WALK_THIGH(q) - 7)
-        knee = CROUCH_KNEE - 5 + 0.6 * (WALK_KNEE(q) - 20)
-        set_leg(b, side, thigh, knee, knee - thigh + 0.5 * WALK_ANKLE(q))
         arm = math.cos(2 * math.pi * (q - 0.04))
         set_arm(b, side, -35 + 10 * arm, 75, 25 - 5 * arm)
-    return b, [0.008 * math.sin(2 * math.pi * (p + 0.05)), 0.0, 0.0]
+    # 足首が、しゃがんで止まっているときと同じく体の下に来るよう腰を後ろへずらす
+    return b, [0.008 * math.sin(2 * math.pi * (p + 0.05)), 0.0, -CROUCH_FEET]
 
 
 # ---- 立つ ----------------------------------------------------------------------------------------
@@ -306,65 +490,53 @@ def feet_under(bones):
     return (h["left"][1] + h["right"][1]) / 2
 
 
-def build(name, fn, times, mode, cycle=False, cadence=None, length=None, loop=False):
+def build(name, fn, times, mode, length=None, loop=False):
     """
     [fn] を [times] で切ってキーにする。[mode] は腰の高さの決め方:
-    "ground" は低いほうの足を地面に着ける、"run" は接地の間だけ着けて浮いている間は持ち上げる、
+    "ground" は低いほうの足を地面に着け、足首が腰の真下（立っているときと同じ所）に来るよう腰を前後にずらす、
     "above" は足が地面より下に出ないところまで上げる（宙にいる姿勢。跳んだ直後や着く直前に地面へめり込まないように）、
     "keep" は fn のずれのまま
     """
     poses = [fn(t) for t in times]
     hips = []
     for (b, off) in poses:
-        y = ground(b) if mode in ("ground", "run") else max(off[1], ground(b)) if mode == "above" else off[1]
-        hips.append([off[0], y, off[2]])
-    if mode == "run":
-        contact = [run_contact(t) for t in times]
-        n = len(times)
-        for k in range(n):
-            if contact[k]:
-                continue
-            a = k
-            while not contact[a % n]:
-                a -= 1
-            c = k
-            while not contact[c % n]:
-                c += 1
-            s = (k - a) / (c - a)
-            base = hips[a % n][1] + (hips[c % n][1] - hips[a % n][1]) * s
-            # 両足が浮いている間は、離れたときと着くときをつなぐ線より持ち上げる。足が地面にめり込まないようにもする
-            hips[k][1] = max(base + RUN_LIFT * math.sin(math.pi * s), ground(poses[k][0]) + 0.01)
-    if mode == "ground" and not cycle:
-        # 止まった姿勢では、足首が腰の真下（立っているときと同じ所）に来るよう腰を前後にずらす
-        for k, (b, _) in enumerate(poses):
-            hips[k][2] = -feet_under(b)
-    if mode == "ground" and cycle and name == "crouch-walk":
-        shift = -sum(feet_under(b) for b, _ in poses) / len(poses)
-        for h in hips:
-            h[2] = shift
+        if mode == "ground":
+            hips.append([off[0], ground(b), -feet_under(b)])
+        elif mode == "above":
+            hips.append([off[0], max(off[1], ground(b)), off[2]])
+        else:
+            hips.append(list(off))
     check(name, poses, hips, mode)
-    doc = {"format": "keshin-motion", "version": 1, "name": name}
-    if cycle:
-        doc["cycle"] = True
-        doc["cadence"] = cadence
-    else:
-        doc["length"] = length
-        if loop:
-            doc["loop"] = True
+    doc = {"format": "keshin-motion", "version": 1, "name": name, "length": length}
+    if loop:
+        doc["loop"] = True
+    return finish(doc, times, [b for b, _ in poses], hips)
+
+
+def build_gait(name, gait, upper, cadence, keys=32):
+    """足の運びのモーション（cycle）を作る"""
+    times = [k / keys for k in range(keys)]
+    poses = gait_poses(gait, upper, times)
+    gait_check(name, gait, times, poses)
+    doc = {"format": "keshin-motion", "version": 1, "name": name, "cycle": True, "cadence": cadence}
+    return finish(doc, times, [b for b, _ in poses], [off for _, off in poses])
+
+
+def finish(doc, times, bones, hips):
     doc["keys"] = [round(t, 5) for t in times]
-    doc["bones"] = {bone: [[round(v, 2) + 0.0 for v in b[bone]] for b, _ in poses] for bone in BONES}
+    doc["bones"] = {bone: [[round(v, 2) + 0.0 for v in b[bone]] for b in bones] for bone in BONES}
     doc["hips"] = [[round(v, 4) + 0.0 for v in h] for h in hips]
     return doc
 
 
 def check(name, poses, hips, mode):
-    """足が地面にめり込まないこと。接地している足があれば地面の高さにあること"""
+    """足が地面にめり込まないこと"""
     lowest = []
     for (b, _), h in zip(poses, hips):
         legs = leg_heights(b)
         lowest.append(min(legs["left"][0], legs["right"][0]) + h[1])
     low = min(lowest)
-    if mode in ("ground", "run", "above") and low < -0.005:
+    if mode in ("ground", "above") and low < -0.005:
         raise SystemExit(f"{name}: 足が地面にめり込みます（{low:.4f}）")
     print(f"{name:12s} 腰の上下 {min(h[1] for h in hips):+.3f}〜{max(h[1] for h in hips):+.3f}  足のいちばん低いところ {low:+.4f}〜{max(lowest):+.4f}")
 
@@ -390,13 +562,12 @@ def write(doc):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    cycle = [k / 24 for k in range(24)]
     docs = [
         build("idle", idle, [k * 0.25 for k in range(16)], "ground", length=4.0, loop=True),
-        build("walk", walk, cycle, "ground", cycle=True, cadence=0.7),
-        build("run", run, cycle, "run", cycle=True, cadence=0.7),
+        build_gait("walk", WALK, walk_upper, cadence=0.7),
+        build_gait("run", RUN, run_upper, cadence=0.7),
         build("crouch-idle", crouch_idle, [k * 0.5 for k in range(8)], "ground", length=4.0, loop=True),
-        build("crouch-walk", crouch_walk, cycle, "ground", cycle=True, cadence=1.8),
+        build_gait("crouch-walk", CROUCH_WALK, crouch_walk_upper, cadence=1.8),
         build("jump", jump, [0.0], "above", length=1.0),
         build("fall", fall, [0.0], "above", length=1.0),
         build("sit", sit, [k * 0.5 for k in range(8)], "keep", length=4.0, loop=True),

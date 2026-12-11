@@ -14,7 +14,7 @@ internal object MotionReader {
     const val MAX_KEYS = 1024
     const val MAX_NAME_BYTES = 64
 
-    /** 角度（度）と腰のずれ（腰の高さを 1 とする）の上限 */
+    /** 角度（度）と腰のずれ（脚の長さを 1 とする）の上限 */
     const val MAX_DEGREES = 360f
     const val MAX_HIPS = 2f
 

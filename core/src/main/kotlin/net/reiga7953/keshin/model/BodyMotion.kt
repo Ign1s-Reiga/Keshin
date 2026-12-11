@@ -23,7 +23,7 @@ class BodyMotion(
     val keys: FloatArray,
     /** [HumanBone] の番号ごとの角度（x, y, z をキーの数だけ並べる）。書かれていない骨は null（T ポーズのまま） */
     val bones: Array<FloatArray?>,
-    /** 腰の位置のずれ（腰の高さを 1 とする。x, y, z をキーの数だけ並べる）。無ければ null */
+    /** 腰の位置のずれ（脚の長さ＝T ポーズでの股関節の高さを 1 とする。x, y, z をキーの数だけ並べる）。無ければ null */
     val hips: FloatArray?,
 ) {
     private val wraps = cycle || loop
