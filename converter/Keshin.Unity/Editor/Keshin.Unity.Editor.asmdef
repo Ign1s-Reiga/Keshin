@@ -1,0 +1,14 @@
+{
+    "name": "Keshin.Unity.Editor",
+    "rootNamespace": "Keshin.Unity",
+    "references": [],
+    "includePlatforms": [ "Editor" ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [ "Keshin.Format.dll" ],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
