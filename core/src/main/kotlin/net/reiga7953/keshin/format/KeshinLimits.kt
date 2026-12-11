@@ -37,7 +37,8 @@ data class KeshinLimits(
     /** 展開した tar 全体。展開しながら数え、超えた時点で止める */
     val maxExtractedBytes: Long = 256L * 1024 * 1024,
     val maxManifestBytes: Int = 64 * 1024,
-    val maxModelBytes: Int = 128 * 1024 * 1024,
+    /** tar 全体と同じ。シェイプキーの多いアバターは model.glb だけで 200 MB を超える */
+    val maxModelBytes: Int = 256 * 1024 * 1024,
     val maxGimmickBytes: Int = 16 * 1024 * 1024,
     /** 設計書に値がないので、gimmick.json と同じにした */
     val maxSpringsBytes: Int = 16 * 1024 * 1024,

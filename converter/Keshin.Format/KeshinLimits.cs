@@ -46,7 +46,10 @@ namespace Keshin.Format
         public long MaxExtractedBytes { get; set; } = 256L * 1024 * 1024;
 
         public int MaxManifestBytes { get; set; } = 64 * 1024;
-        public int MaxModelBytes { get; set; } = 128 * 1024 * 1024;
+
+        /// <summary>tar 全体と同じ。シェイプキーの多いアバターは model.glb だけで 200 MB を超える</summary>
+        public int MaxModelBytes { get; set; } = 256 * 1024 * 1024;
+
         public int MaxGimmickBytes { get; set; } = 16 * 1024 * 1024;
 
         /// <summary>設計書に値がないので、gimmick.json と同じにした（読む側と同じ）</summary>

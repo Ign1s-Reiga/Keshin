@@ -17,7 +17,7 @@ public static class Program
         "  --license-confirmed  元アバターの利用規約を確認したと申告する\n" +
         "  --height             基準身長（m）。省くと初期姿勢でのメッシュの高さ\n" +
         "  --jpeg               テクスチャをすべて JPEG にする（透明度は別の PNG）。省くと PNG（縮めない画像は元のまま）\n" +
-        "  --over-limits        数や大きさの上限を超えても書き出す（警告にする）。読む側はサーバー設定の limits を上げないと読めない";
+        "  --over-limits        数や大きさの上限を超えても書き出す（警告にする）。受け取る側で上限を上げないと読めない";
 
     public static int Main(string[] args) => Run(args, Console.Out, Console.Error);
 
@@ -63,7 +63,7 @@ public static class Program
             var file = KeshinWriter.Write(avatar, overLimits: overLimits);
             if (overLimits != null)
             {
-                foreach (var over in overLimits) importer.Warnings.Add($"上限超え（サーバー設定の limits を上げないと読めません）: {over}");
+                foreach (var over in overLimits) importer.Warnings.Add($"上限超え（受け取る側で上限を上げないと読めません）: {over}");
             }
             File.WriteAllBytes(o.Output, file);
             Summary(output, o.Output, avatar, file.Length);
