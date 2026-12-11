@@ -1,13 +1,7 @@
 package net.reiga7953.keshin
 
-import net.reiga7953.keshin.anim.HumanoidRig
-import net.reiga7953.keshin.anim.MotionInput
-import net.reiga7953.keshin.anim.ProceduralAnimator
-import net.reiga7953.keshin.humanoid.HumanBone
-import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.menu.RadialMenu
 import net.reiga7953.keshin.scale.HeightScale
-import net.reiga7953.keshin.skin.Skinner
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -114,67 +108,5 @@ class MiscLogicTest {
         assertTrue(toggled, "クリックでその場で切り替わる")
         menu.close()
         assertTrue(toggled, "閉じても二度は実行しない")
-    }
-
-    @Test
-    fun animatorLowersTPoseArmsAndTurnsHead() {
-        val avatar = TestAvatars.humanoid()
-        val skinner = Skinner(avatar)
-        val rig = HumanoidRig(avatar, skinner)
-        val anim = ProceduralAnimator(skinner, rig)
-        anim.apply(MotionInput(headYawDeg = 90f))
-        skinner.update()
-
-        fun pos(b: HumanBone) = skinner.globals[avatar.humanoid[b]].translation()
-        val armDir = (pos(HumanBone.LEFT_LOWER_ARM) - pos(HumanBone.LEFT_UPPER_ARM)).normalized()
-        assertTrue(armDir.y < -0.9f, "left arm should hang down, was $armDir")
-        assertTrue(armDir.x > 0f, "left arm should stay on the left (+X) side, was $armDir")
-        val rArm = (pos(HumanBone.RIGHT_LOWER_ARM) - pos(HumanBone.RIGHT_UPPER_ARM)).normalized()
-        assertTrue(rArm.y < -0.9f && rArm.x < 0f, "right arm should hang down on -X, was $rArm")
-
-        // 頭の向き: 前 (+Z) が左 (+X) へ。首と頭で半分ずつ回すので合計で 85 度（上限）
-        val headRot = skinner.globals[avatar.humanoid[HumanBone.HEAD]]
-        val forward = headRot.transformDir(Vec3(0f, 0f, 1f)).normalized()
-        assertTrue(forward.x > 0.95f, "head should look to the avatar's left, was $forward")
-    }
-
-    @Test
-    fun walkingSwingsLegsInOpposition() {
-        val avatar = TestAvatars.humanoid()
-        val skinner = Skinner(avatar)
-        val anim = ProceduralAnimator(skinner, HumanoidRig(avatar, skinner))
-        anim.apply(MotionInput(limbSwing = (Math.PI / 2 / 0.6662).toFloat(), limbSwingAmount = 1f))
-        skinner.update()
-        fun z(b: HumanBone) = skinner.globals[avatar.humanoid[b]].translation().z
-        val l = z(HumanBone.LEFT_FOOT); val r = z(HumanBone.RIGHT_FOOT)
-        assertTrue(l * r < 0f, "feet should be on opposite sides (left z=$l, right z=$r)")
-    }
-
-    @Test
-    fun walkingBendsKneesAndElbowsAndBobsTheHips() {
-        val avatar = TestAvatars.humanoid()
-        val skinner = Skinner(avatar)
-        val anim = ProceduralAnimator(skinner, HumanoidRig(avatar, skinner))
-        fun pos(b: HumanBone) = skinner.globals[avatar.humanoid[b]].translation()
-        fun bend(a: HumanBone, b: HumanBone, c: HumanBone): Double {
-            val u = (pos(b) - pos(a)).normalized(); val v = (pos(c) - pos(b)).normalized()
-            return Math.toDegrees(kotlin.math.acos(u.dot(v).coerceIn(-1f, 1f).toDouble()))
-        }
-        fun at(phase: Double) {
-            anim.apply(MotionInput(limbSwing = (phase / 0.6662).toFloat(), limbSwingAmount = 1f))
-            skinner.update()
-        }
-        // 位相 π: 左脚は前へ振り出している最中なので、左膝が大きく曲がる
-        at(Math.PI)
-        val leftKnee = bend(HumanBone.LEFT_UPPER_LEG, HumanBone.LEFT_LOWER_LEG, HumanBone.LEFT_FOOT)
-        val rightKnee = bend(HumanBone.RIGHT_UPPER_LEG, HumanBone.RIGHT_LOWER_LEG, HumanBone.RIGHT_FOOT)
-        assertTrue(leftKnee > 40.0 && rightKnee < 15.0, "left knee $leftKnee°, right knee $rightKnee°")
-        val hipsTogether = pos(HumanBone.HIPS).y
-        // 位相 π/2: 左腕が前にあり、左肘が曲がって手が前へ出る。脚が開いているので腰は低い
-        at(Math.PI / 2)
-        val elbow = bend(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND)
-        assertTrue(elbow > 30.0, "left elbow $elbow°")
-        assertTrue(pos(HumanBone.LEFT_HAND).z > pos(HumanBone.LEFT_LOWER_ARM).z, "the forearm should bend forward")
-        assertTrue(pos(HumanBone.HIPS).y < hipsTogether - 0.01f, "hips should be lower when the legs are apart")
     }
 }

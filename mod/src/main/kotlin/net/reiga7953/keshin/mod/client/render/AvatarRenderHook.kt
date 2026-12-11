@@ -155,6 +155,9 @@ object AvatarRenderHook {
         val bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot)
         // Minecraft のヨーは右回りが正。アバター側は左を向くのが正なので符号を反転する
         val netHeadYaw = Mth.wrapDegrees(player.getViewYRot(partialTick) - bodyYaw)
+        // 速さは 1 tick の位置の差から出す（ほかのプレイヤーには deltaMovement が届かないことがある）。ブロック/秒、+Z が体の前
+        val yaw = Math.toRadians(bodyYaw.toDouble())
+        val forward = (-(player.x - player.xo) * Math.sin(yaw) + (player.z - player.zo) * Math.cos(yaw)) * 20.0
         return MotionInput(
             limbSwing = player.walkAnimation.position(partialTick),
             limbSwingAmount = player.walkAnimation.speed(partialTick),
@@ -162,9 +165,14 @@ object AvatarRenderHook {
             headPitchDeg = player.getViewXRot(partialTick),
             crouching = player.isCrouching,
             sitting = player.isPassenger,
+            sprinting = player.isSprinting,
+            onGround = player.onGround(),
+            // 飛行はそのクライアントのプレイヤーにしか分からない。ほかのプレイヤーは MotionPlayer が宙で止まっているかで見分ける
+            supported = player.isInWater || player.onClimbable() || player.isFallFlying || player.abilities.flying,
+            verticalSpeed = ((player.y - player.yo) * 20.0).toFloat(),
+            forwardSpeed = forward.toFloat(),
             attackProgress = player.getAttackAnim(partialTick),
             rightHanded = player.mainArm == HumanoidArm.RIGHT,
-            ageSeconds = (player.tickCount + partialTick) / 20f,
         )
     }
 

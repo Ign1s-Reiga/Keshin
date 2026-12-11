@@ -117,26 +117,15 @@ class HumanoidRig(private val avatar: Avatar, private val skinner: Skinner) {
     }
 
     /**
-     * モデル空間の回転 [rot] を、このボーンのレスト姿勢に掛ける。
-     * 子ボーンには、親に掛けた回転の後でさらに掛かる。
-     */
-    fun rotate(bone: HumanBone, rot: Quat) {
-        val i = humanIndex[bone] ?: return
-        val b = nodes[i]
-        val parentRot = if (b.parent < 0) Quat.IDENTITY else restGlobalRot[b.parent]
-        // local = Gp⁻¹ · R · Gp · Lrest
-        val local = (parentRot.conjugate() * rot * parentRot * b.rest.r).normalized()
-        skinner.pose[i] = Transform(skinner.pose[i].t, local, skinner.pose[i].s)
-    }
-
-    /**
-     * [rotate] と同じ回転を、今の姿勢から weight の割合だけ寄せて掛ける。エモートの出入りを滑らかにする。
+     * モデル空間の回転 [rot] をこのボーンのレスト姿勢に掛けた姿勢へ、今の姿勢から weight の割合だけ寄せる。
+     * 子ボーンには、親に掛けた回転の後でさらに掛かる。エモートの出入りを滑らかにする。
      */
     fun rotateBlend(bone: HumanBone, rot: Quat, weight: Float) {
         val i = humanIndex[bone] ?: return
         if (weight <= 0f) return
         val b = nodes[i]
         val parentRot = if (b.parent < 0) Quat.IDENTITY else restGlobalRot[b.parent]
+        // local = Gp⁻¹ · R · Gp · Lrest
         val target = (parentRot.conjugate() * rot * parentRot * b.rest.r).normalized()
         val cur = skinner.pose[i]
         skinner.pose[i] = Transform(cur.t, if (weight >= 1f) target else Quat.slerp(cur.r, target, weight), cur.s)

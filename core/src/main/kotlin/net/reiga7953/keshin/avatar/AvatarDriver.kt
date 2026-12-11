@@ -4,7 +4,7 @@ import net.reiga7953.keshin.anim.BodyEmote
 import net.reiga7953.keshin.anim.EmotePlayer
 import net.reiga7953.keshin.anim.HumanoidRig
 import net.reiga7953.keshin.anim.MotionInput
-import net.reiga7953.keshin.anim.ProceduralAnimator
+import net.reiga7953.keshin.anim.MotionPlayer
 import net.reiga7953.keshin.constraint.ConstraintSolver
 import net.reiga7953.keshin.gimmick.GimmickRuntime
 import net.reiga7953.keshin.model.Avatar
@@ -29,7 +29,7 @@ data class BuiltinInput(
 /**
  * 1 体のアバターの毎フレームの処理をまとめる。
  *
- * 1. 手続きアニメーション（歩き・頭の向き）
+ * 1. 体のモーション（状態に合わせて同梱のモーションを混ぜ、頭の向きと腕振りを重ねる）
  * 2. 体のエモート（手を振るなど）で一部のボーンを上書き
  * 3. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
  * 4. コンストレイント（1 回目）
@@ -40,7 +40,7 @@ data class BuiltinInput(
 class AvatarDriver(val avatar: Avatar) {
     val skinned = SkinnedAvatar(avatar)
     val rig = HumanoidRig(avatar, skinned.skinner)
-    val animator = ProceduralAnimator(skinned.skinner, rig)
+    val motions = MotionPlayer(skinned.skinner, rig)
     val emotes = EmotePlayer(rig)
     val gimmicks = GimmickRuntime(avatar)
     val springs = SpringSimulator(avatar, skinned.skinner)
@@ -92,7 +92,7 @@ class AvatarDriver(val avatar: Avatar) {
         g.setParam(UPRIGHT, 1f)
         g.update(dt)
 
-        animator.apply(motion)
+        motions.update(motion, dt)
         emotes.update(dt)
         emotes.apply()
         g.applyBones(skinned.skinner)

@@ -1,0 +1,216 @@
+package net.reiga7953.keshin.anim
+
+import net.reiga7953.keshin.TestAvatars
+import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.model.Avatar
+import net.reiga7953.keshin.model.BodyMotion
+import net.reiga7953.keshin.skin.Skinner
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class MotionPlayerTest {
+
+    private class Rigged(val avatar: Avatar, library: MotionLibrary = MotionLibrary.builtIn) {
+        val skinner = Skinner(avatar)
+        val rig = HumanoidRig(avatar, skinner)
+        val player = MotionPlayer(skinner, rig, library)
+        var swing = 0f
+
+        fun pos(b: HumanBone): Vec3 = skinner.globals[avatar.humanoid[b]].translation()
+
+        fun dir(a: HumanBone, b: HumanBone): Vec3 = (pos(b) - pos(a)).normalized()
+
+        fun bend(a: HumanBone, b: HumanBone, c: HumanBone): Double =
+            Math.toDegrees(acos(dir(a, b).dot(dir(b, c)).coerceIn(-1f, 1f).toDouble()))
+
+        /** 1 フレーム進める。[swingPerTick] はバニラの脚の振りが 1 tick に進む量（歩きで 0.86） */
+        fun step(input: MotionInput = MotionInput(), swingPerTick: Float = 0f, dt: Float = 1f / 60f) {
+            swing += swingPerTick * 20f * dt
+            player.update(input.copy(limbSwing = swing, limbSwingAmount = if (swingPerTick > 0f) swingPerTick.coerceAtMost(1f) else input.limbSwingAmount), dt)
+            skinner.update()
+        }
+    }
+
+    @Test
+    fun standingHangsTheArmsAndTurnsTheHead() {
+        val r = Rigged(TestAvatars.humanoid())
+        r.step(MotionInput(headYawDeg = 90f))
+        val left = r.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM)
+        assertTrue(left.y < -0.9f && left.x > 0f, "left arm hangs on the left: $left")
+        val right = r.dir(HumanBone.RIGHT_UPPER_ARM, HumanBone.RIGHT_LOWER_ARM)
+        assertTrue(right.y < -0.9f && right.x < 0f, "right arm hangs on the right: $right")
+        // 肘は少し曲がり、前腕が前へ出る
+        assertTrue(r.bend(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND) > 8.0)
+        assertTrue(r.pos(HumanBone.LEFT_HAND).z > r.pos(HumanBone.LEFT_LOWER_ARM).z)
+        // 頭の向き: 首と頭で半分ずつ回し、合計で 85 度（上限）
+        val forward = r.skinner.globals[r.avatar.humanoid[HumanBone.HEAD]].transformDir(Vec3(0f, 0f, 1f)).normalized()
+        assertTrue(forward.x > 0.95f, "head looks to the avatar's left: $forward")
+        assertEquals(1f, r.player.weight(MotionSlot.IDLE), 1e-6f)
+    }
+
+    /** T ポーズのアバターと、軸の向きがばらばらな A ポーズのアバターで、腕と脚が同じ向きになる */
+    @Test
+    fun tPoseAndAPoseAvatarsTakeTheSamePose() {
+        val t = Rigged(TestAvatars.humanoid())
+        val a = Rigged(TestAvatars.aPoseHumanoid())
+        val limbs = listOf(
+            HumanBone.LEFT_UPPER_ARM to HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_LOWER_ARM to HumanBone.LEFT_HAND,
+            HumanBone.RIGHT_UPPER_ARM to HumanBone.RIGHT_LOWER_ARM, HumanBone.RIGHT_LOWER_ARM to HumanBone.RIGHT_HAND,
+            HumanBone.LEFT_UPPER_LEG to HumanBone.LEFT_LOWER_LEG, HumanBone.LEFT_LOWER_LEG to HumanBone.LEFT_FOOT,
+            HumanBone.RIGHT_UPPER_LEG to HumanBone.RIGHT_LOWER_LEG, HumanBone.RIGHT_LOWER_LEG to HumanBone.RIGHT_FOOT,
+        )
+        repeat(40) {
+            t.step(swingPerTick = 0.86f)
+            a.step(swingPerTick = 0.86f)
+            for ((p, c) in limbs) {
+                val d = (t.dir(p, c) - a.dir(p, c)).length()
+                assertTrue(d < 2e-3f, "$p→$c: ${t.dir(p, c)} / ${a.dir(p, c)}")
+            }
+        }
+    }
+
+    @Test
+    fun walkingAlternatesTheFeetAndKeepsAFootOnTheGround() {
+        val r = Rigged(TestAvatars.humanoid())
+        val restAnkle = r.rig.restPosition(HumanBone.LEFT_FOOT)!!.y
+        val restHips = r.rig.restPosition(HumanBone.HIPS)!!.y
+        var leftAhead = false
+        var rightAhead = false
+        var knee = 0.0
+        var hipsLow = Float.MAX_VALUE
+        for (f in 0 until 150) {
+            r.step(swingPerTick = 0.86f)
+            if (f < 20) continue
+            assertTrue(r.player.weight(MotionSlot.WALK) > 0.95f)
+            val l = r.pos(HumanBone.LEFT_FOOT)
+            val rf = r.pos(HumanBone.RIGHT_FOOT)
+            if (l.z > rf.z + 0.15f) leftAhead = true
+            if (rf.z > l.z + 0.15f) rightAhead = true
+            knee = max(knee, r.bend(HumanBone.LEFT_UPPER_LEG, HumanBone.LEFT_LOWER_LEG, HumanBone.LEFT_FOOT))
+            hipsLow = min(hipsLow, r.pos(HumanBone.HIPS).y)
+            // 低いほうの足首は、立っているときの高さから沈まず、浮きすぎない
+            val low = min(l.y, rf.y) - restAnkle
+            assertTrue(low > -0.02f && low < 0.05f, "frame $f: lower ankle ${low * 100} cm from rest")
+        }
+        assertTrue(leftAhead && rightAhead, "both feet should take turns in front")
+        assertTrue(knee > 45.0, "the swinging knee bends: $knee°")
+        assertTrue(hipsLow < restHips - 0.01f, "hips dip between steps: $hipsLow")
+    }
+
+    @Test
+    fun sprintingRunsWithBothFeetOffTheGroundAtTimes() {
+        val r = Rigged(TestAvatars.humanoid())
+        val restAnkle = r.rig.restPosition(HumanBone.LEFT_FOOT)!!.y
+        var flight = 0f
+        for (f in 0 until 150) {
+            r.step(MotionInput(sprinting = true), swingPerTick = 1f)
+            if (f < 20) continue
+            assertTrue(r.player.weight(MotionSlot.RUN) > 0.95f)
+            flight = max(flight, min(r.pos(HumanBone.LEFT_FOOT).y, r.pos(HumanBone.RIGHT_FOOT).y) - restAnkle)
+            // 肘は大きく曲げる
+            assertTrue(r.bend(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND) > 60.0)
+        }
+        assertTrue(flight > 0.02f, "both feet leave the ground: ${flight * 100} cm")
+    }
+
+    @Test
+    fun crouchingLowersTheBodyWithTheFeetOnTheGround() {
+        val r = Rigged(TestAvatars.humanoid())
+        r.step()
+        val standHead = r.pos(HumanBone.HEAD).y
+        val restAnkle = r.rig.restPosition(HumanBone.LEFT_FOOT)!!.y
+        repeat(30) { r.step(MotionInput(crouching = true)) }
+        assertTrue(r.player.weight(MotionSlot.CROUCH_IDLE) > 0.95f)
+        assertTrue(r.pos(HumanBone.HEAD).y < standHead - 0.2f, "head ${r.pos(HumanBone.HEAD).y} / standing $standHead")
+        assertEquals(restAnkle, r.pos(HumanBone.LEFT_FOOT).y, 0.03f)
+        // 足は体の下（立っているときとほぼ同じ前後の位置）に残る
+        assertEquals(0f, r.pos(HumanBone.LEFT_FOOT).z, 0.05f)
+        repeat(30) { r.step(MotionInput(crouching = true), swingPerTick = 0.26f) }
+        assertTrue(r.player.weight(MotionSlot.CROUCH_WALK) > 0.95f)
+    }
+
+    @Test
+    fun jumpingAndFallingButNotSteppingDown() {
+        val r = Rigged(TestAvatars.humanoid())
+        r.step()
+        // 段差を下りる: 0.15 秒だけ足が離れて下へ動く
+        repeat(9) { r.step(MotionInput(onGround = false, verticalSpeed = -3f)) }
+        assertFalse(r.player.airborne)
+        r.step()
+        // 跳ぶ
+        r.step(MotionInput(onGround = false, verticalSpeed = 8.4f))
+        assertTrue(r.player.airborne)
+        repeat(20) { r.step(MotionInput(onGround = false, verticalSpeed = 6f)) }
+        assertTrue(r.player.weight(MotionSlot.JUMP) > 0.95f)
+        repeat(20) { r.step(MotionInput(onGround = false, verticalSpeed = -8f)) }
+        assertTrue(r.player.weight(MotionSlot.FALL) > 0.95f)
+        r.step()
+        assertFalse(r.player.airborne)
+        // 宙で止まる（ほかのプレイヤーの飛行は分からない）と、立つ・歩くへ戻る
+        r.step(MotionInput(onGround = false, verticalSpeed = 8.4f))
+        assertTrue(r.player.airborne)
+        repeat(25) { r.step(MotionInput(onGround = false, verticalSpeed = 0f)) }
+        assertFalse(r.player.airborne)
+        // 水の中や飛行中は跳ぶ・落ちるにしない
+        repeat(30) { r.step(MotionInput(onGround = false, supported = true, verticalSpeed = -8f)) }
+        assertFalse(r.player.airborne)
+    }
+
+    @Test
+    fun weightsChangeSmoothlyAndAddUpToOne() {
+        val r = Rigged(TestAvatars.humanoid())
+        r.step()
+        r.step(MotionInput(sprinting = true), swingPerTick = 1f)
+        val first = r.player.weight(MotionSlot.RUN)
+        assertTrue(first > 0f && first < 0.5f, "$first")
+        repeat(17) { r.step(MotionInput(sprinting = true), swingPerTick = 1f) }
+        assertTrue(r.player.weight(MotionSlot.RUN) > 0.95f)
+        assertEquals(1f, MotionSlot.entries.sumOf { r.player.weight(it).toDouble() }.toFloat(), 1e-4f)
+    }
+
+    @Test
+    fun walkingBackwardRunsTheCycleBackward() {
+        val r = Rigged(TestAvatars.humanoid())
+        repeat(10) { r.step(swingPerTick = 0.86f) }
+        val forward = r.player.phase
+        r.step(swingPerTick = 0.86f)
+        assertTrue(((r.player.phase - forward + 1f) % 1f) in 0.001f..0.5f)
+        val before = r.player.phase
+        r.step(MotionInput(forwardSpeed = -3f), swingPerTick = 0.86f)
+        assertTrue(((before - r.player.phase + 1f) % 1f) in 0.001f..0.5f, "phase $before → ${r.player.phase}")
+    }
+
+    /** アバターに無い骨（ここでは UpperChest）の回転は、子の骨（首）へ持ち越す */
+    @Test
+    fun aMissingBonePassesItsRotationToItsChild() {
+        val bones = arrayOfNulls<FloatArray>(HumanBone.entries.size)
+        bones[HumanBone.UPPER_CHEST.ordinal] = floatArrayOf(30f, 0f, 0f)
+        val m = BodyMotion("bow", false, 0f, 1f, false, floatArrayOf(0f), bones, null)
+        val avatar = TestAvatars.humanoid()
+        assertEquals(-1, avatar.humanoid[HumanBone.UPPER_CHEST])
+        val r = Rigged(avatar, MotionLibrary(MotionSlot.entries.map { m }))
+        r.step()
+        val neck = r.pos(HumanBone.NECK)
+        assertEquals(1.35f, neck.y, 1e-4f)
+        // 首から上が 30° 前へ倒れる
+        val up = r.dir(HumanBone.NECK, HumanBone.HEAD)
+        assertEquals(0.5f, up.z, 1e-3f)
+    }
+
+    @Test
+    fun attackingSwingsTheMainArmForward() {
+        val r = Rigged(TestAvatars.humanoid())
+        r.step()
+        val still = r.pos(HumanBone.RIGHT_HAND).z
+        r.step(MotionInput(attackProgress = 0.5f))
+        assertTrue(r.pos(HumanBone.RIGHT_HAND).z > still + 0.3f, "right hand ${r.pos(HumanBone.RIGHT_HAND).z} / $still")
+        assertTrue(abs(r.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM).z) < 0.2f, "the other arm stays down")
+    }
+}

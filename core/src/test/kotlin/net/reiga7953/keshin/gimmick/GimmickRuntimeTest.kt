@@ -5,7 +5,7 @@ import net.reiga7953.keshin.anim.BodyEmote
 import net.reiga7953.keshin.anim.EmotePlayer
 import net.reiga7953.keshin.anim.HumanoidRig
 import net.reiga7953.keshin.anim.MotionInput
-import net.reiga7953.keshin.anim.ProceduralAnimator
+import net.reiga7953.keshin.anim.MotionPlayer
 import net.reiga7953.keshin.avatar.AvatarDriver
 import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.math.Quat
@@ -206,11 +206,11 @@ class GimmickRuntimeTest {
         val avatar = TestAvatars.humanoid()
         val skinner = Skinner(avatar)
         val rig = HumanoidRig(avatar, skinner)
-        val anim = ProceduralAnimator(skinner, rig)
+        val motions = MotionPlayer(skinner, rig)
         val emotes = EmotePlayer(rig)
         emotes.play(BodyEmote.WAVE)
         emotes.update(1.0f)
-        anim.apply(MotionInput())
+        motions.update(MotionInput(), 0f)
         emotes.apply()
         skinner.update()
         fun pos(b: HumanBone) = skinner.globals[avatar.humanoid[b]].translation()
@@ -230,13 +230,13 @@ class GimmickRuntimeTest {
         val avatar = TestAvatars.humanoid()
         val skinner = Skinner(avatar)
         val rig = HumanoidRig(avatar, skinner)
-        val anim = ProceduralAnimator(skinner, rig)
+        val motions = MotionPlayer(skinner, rig)
         val emotes = EmotePlayer(rig)
         for (e in BodyEmote.entries) {
             emotes.play(e)
             var t = 0f
             while (emotes.playing != null) {
-                anim.apply(MotionInput()); emotes.apply(); skinner.update()
+                motions.update(MotionInput(), 0.1f); emotes.apply(); skinner.update()
                 skinner.globals.forEach { m -> assertTrue(m.m.all { it.isFinite() }, "$e at $t") }
                 emotes.update(0.1f); t += 0.1f
             }
