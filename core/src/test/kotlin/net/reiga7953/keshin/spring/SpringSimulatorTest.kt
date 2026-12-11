@@ -258,4 +258,12 @@ class SpringSimulatorTest {
         val s = run(avatar(down, listOf(spring(1, pull = 0.2f, keep = 0.5f, radius = 0.01f, colliders = intArrayOf(0))), listOf(ball)), 200)
         close(Vec3(0f, 1.3f, 0f), s.at(3), 1e-3f)
     }
+
+    @Test
+    fun insideBoundsDoesNothingOnAPlane() {
+        // 平面の insideBounds は効かない。下向きの平面（y = 1.45）の下にぶら下がる骨は、裏返して上へ追い出されずにそのまま
+        val ceiling = SpringCollider("ceiling", 0, ColliderShape.PLANE, 0f, 0f, Vec3(0f, 0.45f, 0f), Quat(1f, 0f, 0f, 0f), true, false, false)
+        val s = run(avatar(down, listOf(spring(1, pull = 0.2f, keep = 0.5f, colliders = intArrayOf(0))), listOf(ceiling)), 120)
+        close(Vec3(0f, 1.3f, 0f), s.at(3), 1e-3f)
+    }
 }

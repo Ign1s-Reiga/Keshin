@@ -325,7 +325,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 val axis = (m.rotation() * c.rotation).rotate(Vec3.UP).normalized()
                 val r = c.radius * scale
                 shapeKind[k] = c.shape
-                shapeAxis[k] = if (c.insideBounds && c.shape == ColliderShape.PLANE) -axis else axis
+                // 平面に insideBounds は効かない（裏返すと、保存された姿勢のまま置いた骨が最初のフレームで反対側へ飛ぶアバターがある）
+                shapeAxis[k] = axis
                 shapeRadius[k] = r
                 val half = if (c.shape == ColliderShape.CAPSULE) max(c.height * scale / 2f - r, 0f) else 0f
                 shapeA[k] = center - axis * half
