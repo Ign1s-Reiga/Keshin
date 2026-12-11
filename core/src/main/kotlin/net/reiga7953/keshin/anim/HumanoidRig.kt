@@ -14,6 +14,9 @@ import net.reiga7953.keshin.skin.Skinner
  * アバターごとにボーンのレスト時の向きが違う（T ポーズ / A ポーズ、ボーンの軸の取り方）ので、
  * アニメーションはモデル空間の軸（X: アバターの左、Y: 上、Z: 前）で回転を指定し、ここでローカルへ直す。
  * 骨の対応は manifest.json の humanoid から取る。
+ *
+ * モーションには、腕を ±X、脚を −Y へ向けた T ポーズを基準にした回転を使う（[poseNormalized]）。
+ * T ポーズへの補正は初期姿勢から一度だけ求める（設計書「モーション」の「骨の向きの決め方」）。
  */
 class HumanoidRig(private val avatar: Avatar, private val skinner: Skinner) {
     private val nodes = avatar.nodes
@@ -25,28 +28,93 @@ class HumanoidRig(private val avatar: Avatar, private val skinner: Skinner) {
     private val restGlobalPos: Array<Vec3>
     private val restGlobal: Array<Mat4>
 
+    /** T ポーズでのモデル空間の回転と位置（全ノード）。初期姿勢から変わるのは Humanoid の腕と脚だけ */
+    private val tposeGlobalRot: Array<Quat>
+    private val tposeGlobalPos: Array<Vec3>
+
+    /** アバターが持っている Humanoid ボーン（ノード番号と、ノードの親をたどって最初に見つかる Humanoid ボーン） */
+    private val placed: List<Placed>
+
+    private class Placed(val bone: HumanBone, val node: Int, val humanParent: HumanBone?)
+
     init {
+        val locals = Array(nodes.size) { nodes[it].rest }
+        val (rots, mats) = forward(locals)
+        restGlobalRot = rots
+        restGlobal = mats
+        restGlobalPos = Array(nodes.size) { restGlobal[it].translation() }
+
+        // 腕と脚を、親から順に、子の骨への向きが T ポーズの向きになるよう回す
+        var tRots = rots
+        var tMats = mats
+        for ((bone, child, target) in LIMBS) {
+            val i = humanIndex[bone] ?: continue
+            val c = humanIndex[child] ?: continue
+            val dir = tMats[c].translation() - tMats[i].translation()
+            if (dir.length() < 1e-6f) continue
+            val world = (Quat.fromTo(dir, target) * tRots[i]).normalized()
+            val p = nodes[i].parent
+            val parentRot = if (p < 0) Quat.IDENTITY else tRots[p]
+            locals[i] = Transform(locals[i].t, (parentRot.conjugate() * world).normalized(), locals[i].s)
+            val next = forward(locals)
+            tRots = next.first
+            tMats = next.second
+        }
+        tposeGlobalRot = tRots
+        tposeGlobalPos = Array(nodes.size) { tMats[it].translation() }
+
+        val boneOfNode = humanIndex.entries.associate { (b, i) -> i to b }
+        placed = humanIndex.entries.sortedBy { it.key.ordinal }.map { (bone, i) ->
+            var p = nodes[i].parent
+            while (p >= 0 && p !in boneOfNode) p = nodes[p].parent
+            Placed(bone, i, if (p < 0) null else boneOfNode.getValue(p))
+        }
+    }
+
+    /** ローカルの姿勢から、モデル空間の回転（拡縮は無視して回転だけを掛ける）と行列を出す */
+    private fun forward(locals: Array<Transform>): Pair<Array<Quat>, Array<Mat4>> {
         val rots = arrayOfNulls<Quat>(nodes.size)
         val mats = arrayOfNulls<Mat4>(nodes.size)
         for (i in avatar.nodeOrder) {
-            val n = nodes[i]
-            val local = n.rest.toMatrix()
-            if (n.parent < 0) {
-                rots[i] = n.rest.r
-                mats[i] = local
+            val p = nodes[i].parent
+            val l = locals[i]
+            if (p < 0) {
+                rots[i] = l.r
+                mats[i] = l.toMatrix()
             } else {
-                rots[i] = (rots[n.parent]!! * n.rest.r).normalized()
-                mats[i] = mats[n.parent]!! * local
+                rots[i] = (rots[p]!! * l.r).normalized()
+                mats[i] = mats[p]!! * l.toMatrix()
             }
         }
-        restGlobalRot = Array(nodes.size) { rots[it]!! }
-        restGlobal = Array(nodes.size) { mats[it]!! }
-        restGlobalPos = Array(nodes.size) { restGlobal[it].translation() }
+        return Array(nodes.size) { rots[it]!! } to Array(nodes.size) { mats[it]!! }
     }
 
     operator fun contains(bone: HumanBone) = bone in humanIndex
 
     fun restPosition(bone: HumanBone): Vec3? = humanIndex[bone]?.let { restGlobalPos[it] }
+
+    /** T ポーズでの位置（モデル空間） */
+    fun tposePosition(bone: HumanBone): Vec3? = humanIndex[bone]?.let { tposeGlobalPos[it] }
+
+    /** T ポーズでのモデル空間の回転 */
+    fun tposeRotation(bone: HumanBone): Quat? = humanIndex[bone]?.let { tposeGlobalRot[it] }
+
+    /**
+     * 正規化した回転で Humanoid ボーンを置く。[world] は [HumanBone] の番号ごとの、T ポーズからモデル空間でどれだけ回ったか。
+     * 骨のモデル空間の回転は world × T ポーズの回転になる。アバターに無い骨の値は使わない
+     * （その回転は、子の骨の world に入っているものとして扱う）。Humanoid でないノードはローカルの姿勢を変えない。
+     */
+    fun poseNormalized(world: Array<Quat>) {
+        for (b in placed) {
+            val p = nodes[b.node].parent
+            val parentT = if (p < 0) Quat.IDENTITY else tposeGlobalRot[p]
+            val up = b.humanParent?.let { world[it.ordinal] } ?: Quat.IDENTITY
+            // 親ノードの今の回転は up × 親ノードの T ポーズの回転なので、その逆を掛けてローカルへ直す
+            val local = (parentT.conjugate() * up.conjugate() * world[b.bone.ordinal] * tposeGlobalRot[b.node]).normalized()
+            val cur = skinner.pose[b.node]
+            skinner.pose[b.node] = Transform(cur.t, local, cur.s)
+        }
+    }
 
     /**
      * モデル空間の回転 [rot] を、このボーンのレスト姿勢に掛ける。
@@ -87,5 +155,19 @@ class HumanoidRig(private val avatar: Avatar, private val skinner: Skinner) {
         val b = nodes[i]
         val localDelta = if (b.parent < 0) delta else restGlobal[b.parent].inverse().transformDir(delta)
         skinner.pose[i] = Transform(b.rest.t + localDelta, skinner.pose[i].r, skinner.pose[i].s)
+    }
+
+    private companion object {
+        /** T ポーズで向きをそろえる骨と、向きを測る子の骨と、その向き。親から順に並べる */
+        val LIMBS = listOf(
+            Triple(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, Vec3(1f, 0f, 0f)),
+            Triple(HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND, Vec3(1f, 0f, 0f)),
+            Triple(HumanBone.RIGHT_UPPER_ARM, HumanBone.RIGHT_LOWER_ARM, Vec3(-1f, 0f, 0f)),
+            Triple(HumanBone.RIGHT_LOWER_ARM, HumanBone.RIGHT_HAND, Vec3(-1f, 0f, 0f)),
+            Triple(HumanBone.LEFT_UPPER_LEG, HumanBone.LEFT_LOWER_LEG, Vec3(0f, -1f, 0f)),
+            Triple(HumanBone.LEFT_LOWER_LEG, HumanBone.LEFT_FOOT, Vec3(0f, -1f, 0f)),
+            Triple(HumanBone.RIGHT_UPPER_LEG, HumanBone.RIGHT_LOWER_LEG, Vec3(0f, -1f, 0f)),
+            Triple(HumanBone.RIGHT_LOWER_LEG, HumanBone.RIGHT_FOOT, Vec3(0f, -1f, 0f)),
+        )
     }
 }

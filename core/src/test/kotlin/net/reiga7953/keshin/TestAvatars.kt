@@ -2,6 +2,7 @@ package net.reiga7953.keshin
 
 import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.math.Mat4
+import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Transform
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.AlphaMode
@@ -187,5 +188,54 @@ object TestAvatars {
             "humanoid", 1.6f, nodeSpecs, meshNode = 17, joints = IntArray(17) { it }, primitive = primitive,
             humanoid = humanoid, materials = listOf(material("skin")),
         )
+    }
+
+    /**
+     * A ポーズ（腕を下へ 45°、脚を外へ 5° 開く）で、ノードごとに軸の向きがばらばらな Humanoid。
+     * 胸と左上腕のあいだには Humanoid でないノードを挟み、つま先も持つ。T ポーズへの補正とモーションの当てはめを確かめる。
+     */
+    fun aPoseHumanoid(): Avatar {
+        class W(val name: String, val parent: Int, val pos: Vec3, val bone: HumanBone?)
+        val arm = Vec3(0.70710677f, -0.70710677f, 0f)
+        val leg = Vec3(0.08715574f, -0.9961947f, 0f)
+        fun mirror(v: Vec3) = Vec3(-v.x, v.y, v.z)
+        val upperArmL = Vec3(0.18f, 1.3f, 0f)
+        val lowerArmL = upperArmL + arm * 0.25f
+        val upperLegL = Vec3(0.09f, 0.85f, 0f)
+        val lowerLegL = upperLegL + leg * 0.42f
+        val footL = lowerLegL + leg * 0.4f
+        val specs = listOf(
+            W("Armature", -1, Vec3.ZERO, null),
+            W("Hips", 0, Vec3(0f, 0.9f, 0f), HumanBone.HIPS),
+            W("Spine", 1, Vec3(0f, 1.0f, 0f), HumanBone.SPINE),
+            W("Chest", 2, Vec3(0f, 1.15f, 0f), HumanBone.CHEST),
+            W("Neck", 3, Vec3(0f, 1.35f, 0f), HumanBone.NECK),
+            W("Head", 4, Vec3(0f, 1.43f, 0f), HumanBone.HEAD),
+            W("Helper.L", 3, Vec3(0.1f, 1.3f, 0f), null),
+            W("Upper_arm.L", 6, upperArmL, HumanBone.LEFT_UPPER_ARM),
+            W("Lower_arm.L", 7, lowerArmL, HumanBone.LEFT_LOWER_ARM),
+            W("Hand.L", 8, lowerArmL + arm * 0.22f, HumanBone.LEFT_HAND),
+            W("Upper_arm.R", 3, mirror(upperArmL), HumanBone.RIGHT_UPPER_ARM),
+            W("Lower_arm.R", 10, mirror(lowerArmL), HumanBone.RIGHT_LOWER_ARM),
+            W("Hand.R", 11, mirror(lowerArmL + arm * 0.22f), HumanBone.RIGHT_HAND),
+            W("Upper_leg.L", 1, upperLegL, HumanBone.LEFT_UPPER_LEG),
+            W("Lower_leg.L", 13, lowerLegL, HumanBone.LEFT_LOWER_LEG),
+            W("Foot.L", 14, footL, HumanBone.LEFT_FOOT),
+            W("Toes.L", 15, footL + Vec3(0f, -0.03f, 0.12f), HumanBone.LEFT_TOES),
+            W("Upper_leg.R", 1, mirror(upperLegL), HumanBone.RIGHT_UPPER_LEG),
+            W("Lower_leg.R", 17, mirror(lowerLegL), HumanBone.RIGHT_LOWER_LEG),
+            W("Foot.R", 18, mirror(footL), HumanBone.RIGHT_FOOT),
+            W("Toes.R", 19, mirror(footL + Vec3(0f, -0.03f, 0.12f)), HumanBone.RIGHT_TOES),
+        )
+        // ノードごとの軸の向き。ルートだけはモデル空間にそろえる
+        fun rot(i: Int) = if (i == 0) Quat.IDENTITY else Quat.axisAngle(Vec3(1f + i % 3, 2f - i % 2, 0.5f * i), 0.4f * i)
+        val nodeSpecs = specs.mapIndexed { i, w ->
+            val pr = if (w.parent < 0) Quat.IDENTITY else rot(w.parent)
+            val pp = if (w.parent < 0) Vec3.ZERO else specs[w.parent].pos
+            NodeSpec(w.name, w.parent, Transform(pr.conjugate().rotate(w.pos - pp), (pr.conjugate() * rot(i)).normalized()))
+        } + NodeSpec("Body", -1, Transform.IDENTITY)
+        val prim = Primitive(0, FloatArray(3), floatArrayOf(0f, 0f, 1f), FloatArray(2), null, null, null, null, intArrayOf(0, 0, 0), emptyList())
+        val humanoid = specs.withIndex().filter { it.value.bone != null }.associate { (i, w) -> w.bone!! to i }
+        return build("apose", 1.6f, nodeSpecs, meshNode = specs.size, joints = IntArray(0), primitive = prim, humanoid = humanoid)
     }
 }
