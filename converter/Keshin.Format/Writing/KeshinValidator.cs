@@ -81,6 +81,7 @@ namespace Keshin.Format.Writing
                 Gimmick();
                 Springs();
                 Constraints();
+                Motions();
             }
 
             // ------------------------------------------------------------ 共通
@@ -709,6 +710,49 @@ namespace Keshin.Format.Writing
             private void UpNode(string what, Constraint c, bool nodeOk, bool optional)
             {
                 if (Index($"{what}の upNode", c.UpNode, a.Nodes.Count, "ノード", optional) && nodeOk && c.UpNode == c.Node) Problem($"{what}の upNode が自分のノードを指しています");
+            }
+
+            // ------------------------------------------------------------ motions.json
+
+            private void Motions()
+            {
+                var set = a.Motions;
+                if (set.IsEmpty) return;
+                if (set.Fps < MotionSet.MinFps || set.Fps > MotionSet.MaxFps) Problem($"モーションの fps {set.Fps} が {MotionSet.MinFps}〜{MotionSet.MaxFps} の外です");
+                var seen = new HashSet<string>();
+                for (var i = 0; i < set.Motions.Count; i++)
+                {
+                    var m = set.Motions[i];
+                    var name = m.Name ?? "";
+                    var what = $"モーション {Label(i, name)}";
+                    if (!MotionSet.IsName(name)) Problem($"{what}は状態の名前ではありません（{string.Join("・", MotionSet.Names)}）");
+                    else if (!seen.Add(name)) Problem($"{what}と同じ名前のモーションがほかにもあります");
+                    if (m.Frames < 1) Problem($"{what}のフレームの数 {m.Frames} が 1 より少ないです");
+                    Count($"{what}のフレーム", m.Frames, l.MaxMotionFrames, "個");
+                    foreach (var kv in m.Rotations)
+                    {
+                        var bw = $"{what}の bones.{kv.Key.JsonName()}";
+                        if (!a.Humanoid.ContainsKey(kv.Key)) Problem($"{bw} は Humanoid の対応に無い骨です");
+                        var rotations = kv.Value ?? Array.Empty<Quaternion>();
+                        Frames(bw, rotations.Length, m.Frames);
+                        for (var k = 0; k < rotations.Length; k++) Quat($"{Sp(bw)}の {k} 番のフレーム", rotations[k]);
+                    }
+                    if (m.Hips == null) continue;
+                    Frames($"{what}の hips", m.Hips.Length, m.Frames);
+                    for (var k = 0; k < m.Hips.Length; k++)
+                    {
+                        var v = m.Hips[k];
+                        var hw = $"{what}の hips の {k} 番のフレーム";
+                        Vec(hw, v);
+                        if (Math.Abs(v.X) > MotionSet.MaxHips || Math.Abs(v.Y) > MotionSet.MaxHips || Math.Abs(v.Z) > MotionSet.MaxHips) Problem($"{hw}が ±{MotionSet.MaxHips} m を超えています");
+                    }
+                }
+            }
+
+            /// <summary>フレームごとの値の数。フレームの数か、ずっと同じなら 1</summary>
+            private void Frames(string what, int count, int frames)
+            {
+                if (count != frames && count != 1) Problem($"{Sp(what)}の数 {count} がフレームの数（{frames}）でも 1 でもありません");
             }
         }
     }

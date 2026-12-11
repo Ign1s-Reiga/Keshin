@@ -7,7 +7,7 @@ namespace Keshin.Format.Writing
 {
     /// <summary>
     /// JSON の書き出し（設計書「共通の決まり」の JSON の書き方）。
-    /// 書けるのは null・文字列・真偽・int・long・float・<see cref="JsonObject"/>・配列やリスト。
+    /// 書けるのは null・文字列・真偽・int・long・float・<see cref="JsonFixed"/>・<see cref="JsonObject"/>・配列やリスト。
     /// 実数は f32 に戻して同じ値になる書き方（G9）にし、NaN と無限大は拒む。double は受け付けない。
     /// </summary>
     public static class JsonWriter
@@ -41,6 +41,27 @@ namespace Keshin.Format.Writing
             return f.ToString("G9", CultureInfo.InvariantCulture);
         }
 
+        /// <summary>
+        /// 小数 <paramref name="decimals"/> 桁に丸めた実数（0.5 は 0 から遠い方へ）。末尾の 0 と小数点は書かず、-0 は 0 にする。
+        /// 整数で数えて書くので、どの実行環境でも同じ文字になる
+        /// </summary>
+        public static string Fixed(float f, int decimals)
+        {
+            if (float.IsNaN(f) || float.IsInfinity(f)) throw new KeshinWriteException("NaN や無限大は JSON に書けません");
+            if (decimals < 0 || decimals > 9) throw new ArgumentOutOfRangeException(nameof(decimals));
+            long scale = 1;
+            for (var i = 0; i < decimals; i++) scale *= 10;
+            var k = (long)Math.Round((double)f * scale, MidpointRounding.AwayFromZero);
+            if (k == 0) return "0";
+            var sb = new StringBuilder();
+            if (k < 0) sb.Append('-');
+            var abs = Math.Abs(k);
+            sb.Append((abs / scale).ToString(CultureInfo.InvariantCulture));
+            var frac = (abs % scale).ToString(CultureInfo.InvariantCulture).PadLeft(decimals, '0').TrimEnd('0');
+            if (frac.Length > 0) sb.Append('.').Append(frac);
+            return sb.ToString();
+        }
+
         private static void Append(StringBuilder sb, object? v)
         {
             switch (v)
@@ -62,6 +83,9 @@ namespace Keshin.Format.Writing
                     break;
                 case float f:
                     sb.Append(Number(f));
+                    break;
+                case JsonFixed x:
+                    sb.Append(Fixed(x.Value, x.Decimals));
                     break;
                 case JsonObject o:
                     sb.Append('{');
@@ -114,5 +138,18 @@ namespace Keshin.Format.Writing
             }
             sb.Append('"');
         }
+    }
+
+    /// <summary>小数の桁を決めて書く実数（<see cref="JsonWriter.Fixed"/>）</summary>
+    public readonly struct JsonFixed
+    {
+        public JsonFixed(float value, int decimals)
+        {
+            Value = value;
+            Decimals = decimals;
+        }
+
+        public float Value { get; }
+        public int Decimals { get; }
     }
 }

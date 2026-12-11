@@ -42,10 +42,25 @@ public class JsonWriterTest
     [Fact]
     public void RejectsWhatJsonCannotHold()
     {
+        Assert.Throws<KeshinWriteException>(() => JsonWriter.Fixed(float.PositiveInfinity, 5));
         Assert.Throws<KeshinWriteException>(() => JsonWriter.Write(float.NaN));
         Assert.Throws<KeshinWriteException>(() => JsonWriter.Write(float.PositiveInfinity));
         Assert.Throws<KeshinWriteException>(() => JsonWriter.WriteUtf8("\ud800"));
         Assert.Throws<ArgumentException>(() => JsonWriter.Write(1.0));
         Assert.Throws<ArgumentException>(() => new JsonObject { { "a", 1 }, { "a", 2 } });
+    }
+
+    [Fact]
+    public void FixedDecimalsAreShortAndTheSameEverywhere()
+    {
+        Assert.Equal("0", JsonWriter.Fixed(0f, 5));
+        Assert.Equal("0", JsonWriter.Fixed(-0.000004f, 5));
+        Assert.Equal("1", JsonWriter.Fixed(1f, 5));
+        Assert.Equal("-1.5", JsonWriter.Fixed(-1.5f, 5));
+        Assert.Equal("0.6", JsonWriter.Fixed(0.6f, 5));
+        Assert.Equal("0.12346", JsonWriter.Fixed(0.123456f, 5));
+        Assert.Equal("-0.00001", JsonWriter.Fixed(-0.000006f, 5));
+        Assert.Equal("99.99999", JsonWriter.Fixed(99.99999f, 5));
+        Assert.Equal("[0.5,1]", JsonWriter.Write(new object[] { new JsonFixed(0.5f, 3), new JsonFixed(0.99999f, 3) }));
     }
 }

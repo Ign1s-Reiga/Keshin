@@ -57,6 +57,11 @@ namespace Keshin.Format
 
         public int MaxConstraintsBytes { get; set; } = 16 * 1024 * 1024;
 
+        public int MaxMotionsBytes { get; set; } = 16 * 1024 * 1024;
+
+        /// <summary>motions.json の 1 つのモーションのフレームの数</summary>
+        public int MaxMotionFrames { get; set; } = 600;
+
         /// <summary>画像 1 枚のファイル（テクスチャ・透明度・アイコン）</summary>
         public int MaxImageFileBytes { get; set; } = 32 * 1024 * 1024;
 

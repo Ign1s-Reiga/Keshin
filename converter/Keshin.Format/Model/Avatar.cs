@@ -34,6 +34,9 @@ namespace Keshin.Format.Model
 
         /// <summary>空なら constraints.json を書かない</summary>
         public ConstraintSet Constraints { get; } = new ConstraintSet();
+
+        /// <summary>空なら motions.json を書かない</summary>
+        public MotionSet Motions { get; } = new MotionSet();
     }
 
     public sealed class AvatarMeta

@@ -12,7 +12,7 @@ public class KeshinWriterTest
     {
         var names = KeshinWriter.Entries(TestAvatars.Full()).Select(e => e.Key);
         Assert.Equal(
-            new[] { "manifest.json", "model.glb", "gimmick.json", "springs.json", "constraints.json", "textures/0.png", "textures/1.jpg", "textures/1.alpha.png", "icons/0.png" },
+            new[] { "manifest.json", "model.glb", "gimmick.json", "springs.json", "constraints.json", "motions.json", "textures/0.png", "textures/1.jpg", "textures/1.alpha.png", "icons/0.png" },
             names);
     }
 
@@ -44,7 +44,7 @@ public class KeshinWriterTest
     }
 
     [Fact]
-    public void LeavesOutAnEmptyGimmickSpringsAndConstraints()
+    public void LeavesOutAnEmptyGimmickSpringsConstraintsAndMotions()
     {
         var a = TestAvatars.Full();
         var g = a.Gimmick;
@@ -57,10 +57,12 @@ public class KeshinWriterTest
         a.Springs.Springs.Clear();
         a.Springs.Colliders.Clear();
         a.Constraints.Constraints.Clear();
+        a.Motions.Motions.Clear();
         var names = KeshinWriter.Entries(a).Select(e => e.Key).ToList();
         Assert.DoesNotContain("gimmick.json", names);
         Assert.DoesNotContain("springs.json", names);
         Assert.DoesNotContain("constraints.json", names);
+        Assert.DoesNotContain("motions.json", names);
     }
 
     [Fact]
@@ -100,6 +102,7 @@ public class KeshinWriterTest
         Assert.StartsWith("gimmick.json が大きすぎます（", Fails(new KeshinLimits { MaxGimmickBytes = 16 }));
         Assert.StartsWith("springs.json が大きすぎます（", Fails(new KeshinLimits { MaxSpringsBytes = 16 }));
         Assert.StartsWith("constraints.json が大きすぎます（", Fails(new KeshinLimits { MaxConstraintsBytes = 16 }));
+        Assert.StartsWith("motions.json が大きすぎます（", Fails(new KeshinLimits { MaxMotionsBytes = 16 }));
         Assert.StartsWith("model.glb が大きすぎます（", Fails(new KeshinLimits { MaxModelBytes = 16 }));
         Assert.StartsWith("展開した大きさが上限を超えています（", Fails(new KeshinLimits { MaxExtractedBytes = 1024 }));
         Assert.StartsWith("ファイルが大きすぎます（", Fails(new KeshinLimits { MaxFileBytes = 64 }));
@@ -120,5 +123,7 @@ public class KeshinWriterTest
             Fails("manifest.json", "model.glb", "textures/0.png", "textures/0.jpg"));
         Assert.Equal("icons/0.png の並びが決まりと違います（icons/1.png の後ろに置けません）",
             Fails("manifest.json", "model.glb", "icons/1.png", "icons/0.png"));
+        Assert.Equal("motions.json の並びが決まりと違います（textures/0.png の後ろに置けません）",
+            Fails("manifest.json", "model.glb", "textures/0.png", "motions.json"));
     }
 }

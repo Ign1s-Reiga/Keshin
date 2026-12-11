@@ -145,7 +145,22 @@ internal static class TestAvatars
         SampleGimmick(a.Gimmick);
         SampleSprings(a.Springs);
         SampleConstraints(a.Constraints);
+        SampleMotions(a.Motions);
         return a;
+    }
+
+    /// <summary>
+    /// 歩き（2 フレーム。hips と leftUpperLeg の回転、腰の位置）と、骨を書かない待機（3 フレームのループ）。
+    /// Kotlin の TestKeshin の motions.json と同じ中身。値は小数 5 桁で書いても変わらないもの
+    /// </summary>
+    public static void SampleMotions(MotionSet s)
+    {
+        s.Fps = 30;
+        var walk = new AvatarMotion("walk", 2) { Hips = new[] { new Vector3(0, 0.9f, 0), new Vector3(0, 0.875f, 0.03125f) } };
+        walk.Rotations[HumanBone.Hips] = new[] { Quaternion.Identity, new Quaternion(0, 0.6f, 0, 0.8f) };
+        walk.Rotations[HumanBone.LeftUpperLeg] = new[] { new Quaternion(0.6f, 0, 0, 0.8f) };
+        s.Motions.Add(walk);
+        s.Motions.Add(new AvatarMotion("idle", 3) { Loop = true });
     }
 
     private static void SampleGimmick(Gimmick g)
@@ -367,6 +382,7 @@ internal static class TestAvatars
         FullGimmick(a.Gimmick);
         FullSprings(a.Springs);
         FullConstraints(a.Constraints);
+        SampleMotions(a.Motions);
         return a;
     }
 

@@ -1,6 +1,7 @@
 package net.reiga7953.keshin.format
 
 import net.reiga7953.keshin.model.Avatar
+import net.reiga7953.keshin.model.AvatarMotions
 import net.reiga7953.keshin.model.Constraints
 import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.Image
@@ -32,6 +33,7 @@ object KeshinReader {
                         EntryName.GIMMICK -> limits.maxGimmickBytes
                         EntryName.SPRINGS -> limits.maxSpringsBytes
                         EntryName.CONSTRAINTS -> limits.maxConstraintsBytes
+                        EntryName.MOTIONS -> limits.maxMotionsBytes
                         else -> limits.maxImageFileBytes
                     }
                     if (size > max) reject("$path が大きすぎます（$size バイト。$max バイトまで）")
@@ -52,6 +54,7 @@ object KeshinReader {
         var gimmick: ByteArray? = null
         var springs: ByteArray? = null
         var constraints: ByteArray? = null
+        var motions: ByteArray? = null
         val textures = HashMap<Int, Pair<ImageFormat, ByteArray>>()
         val alphas = HashMap<Int, ByteArray>()
         val icons = ArrayList<ByteArray>()
@@ -64,6 +67,7 @@ object KeshinReader {
                 EntryName.GIMMICK -> gimmick = bytes
                 EntryName.SPRINGS -> springs = bytes
                 EntryName.CONSTRAINTS -> constraints = bytes
+                EntryName.MOTIONS -> motions = bytes
                 EntryName.TEXTURE -> if (n.alpha) alphas[n.number] = bytes else textures[n.number] = n.format!! to bytes
                 EntryName.ICON -> {
                     if (n.number != icons.size) reject("${n.path} の番号が飛んでいます（アイコンは 0 番から隙間なく並べる）")
@@ -82,9 +86,10 @@ object KeshinReader {
             val gimmick = gimmick?.let { GimmickReader.read(it, glb, icons.size, limits) } ?: Gimmick.EMPTY
             val springs = springs?.let { SpringsReader.read(it, glb.nodeNames, limits) } ?: Springs.EMPTY
             val constraints = constraints?.let { ConstraintsReader.read(it, glb.nodeNames, limits) } ?: Constraints.EMPTY
+            val motions = motions?.let { MotionsReader.read(it, humanoid, limits) } ?: AvatarMotions.EMPTY
             return Avatar(
                 manifest.meta, glb.nodes, glb.nodeOrder, glb.skins, glb.meshes, glb.materials,
-                images, icons, humanoid, gimmick, springs, constraints,
+                images, icons, humanoid, gimmick, springs, constraints, motions,
             )
         }
 
@@ -149,8 +154,9 @@ object KeshinReader {
             const val GIMMICK = 2
             const val SPRINGS = 3
             const val CONSTRAINTS = 4
-            const val TEXTURE = 5
-            const val ICON = 6
+            const val MOTIONS = 5
+            const val TEXTURE = 6
+            const val ICON = 7
 
             fun parse(path: String): EntryName? {
                 when (path) {
@@ -159,6 +165,7 @@ object KeshinReader {
                     "gimmick.json" -> return EntryName(path, GIMMICK, 0, false, null)
                     "springs.json" -> return EntryName(path, SPRINGS, 0, false, null)
                     "constraints.json" -> return EntryName(path, CONSTRAINTS, 0, false, null)
+                    "motions.json" -> return EntryName(path, MOTIONS, 0, false, null)
                 }
                 if (path.startsWith("textures/")) {
                     val rest = path.removePrefix("textures/")

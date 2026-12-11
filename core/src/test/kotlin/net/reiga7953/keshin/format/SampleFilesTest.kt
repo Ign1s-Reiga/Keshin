@@ -1,6 +1,7 @@
 package net.reiga7953.keshin.format
 
 import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.model.AvatarMotions
 import net.reiga7953.keshin.model.Constraints
 import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.Springs
@@ -35,6 +36,7 @@ class SampleFilesTest {
         GimmickReaderTest().checkGimmick(a.gimmick)
         GimmickReaderTest().checkSprings(a.springs)
         ConstraintsReaderTest().checkConstraints(a.constraints)
+        MotionsReaderTest().checkMotions(a.motions)
     }
 
     @Test
@@ -58,5 +60,6 @@ class SampleFilesTest {
         assertSame(Gimmick.EMPTY, a.gimmick)
         assertSame(Springs.EMPTY, a.springs)
         assertSame(Constraints.EMPTY, a.constraints)
+        assertSame(AvatarMotions.EMPTY, a.motions)
     }
 }

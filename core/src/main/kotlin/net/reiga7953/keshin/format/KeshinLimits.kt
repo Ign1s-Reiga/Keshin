@@ -55,6 +55,9 @@ data class KeshinLimits(
     val maxConstraintSources: Int = 16,
     /** 設計書「画像と大きさの上限」 */
     val maxConstraintsBytes: Int = 16 * 1024 * 1024,
+    val maxMotionsBytes: Int = 16 * 1024 * 1024,
+    /** motions.json の 1 つのモーションのフレームの数 */
+    val maxMotionFrames: Int = 600,
 ) {
     companion object {
         val DEFAULT = KeshinLimits()

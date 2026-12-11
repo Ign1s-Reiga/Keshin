@@ -18,6 +18,7 @@ class TestKeshin {
     var gimmick: MutableMap<String, Any?>?
     var springs: MutableMap<String, Any?>?
     var constraints: MutableMap<String, Any?>?
+    var motions: MutableMap<String, Any?>?
 
     /** tar に入れる画像（名前と中身） */
     val images: MutableList<Pair<String, ByteArray>> = mutableListOf()
@@ -241,6 +242,19 @@ class TestKeshin {
                 ),
             ),
         )
+
+        // C# の TestAvatars.SampleMotions と同じ中身
+        motions = obj(
+            "fps" to 30,
+            "motions" to arr(
+                obj(
+                    "name" to "walk", "frames" to 2,
+                    "bones" to obj("hips" to arr(arr(0, 0, 0, 1), arr(0, 0.6f, 0, 0.8f)), "leftUpperLeg" to arr(arr(0.6f, 0, 0, 0.8f))),
+                    "hips" to arr(arr(0, 0.9f, 0), arr(0, 0.875f, 0.03125f)),
+                ),
+                obj("name" to "idle", "frames" to 3, "loop" to true, "bones" to obj()),
+            ),
+        )
     }
 
     /** tar に入れる順の名前と中身。[model] を渡すと model.glb をそれに替える */
@@ -249,6 +263,7 @@ class TestKeshin {
         gimmick?.let { list += "gimmick.json" to TestJson.bytes(it) }
         springs?.let { list += "springs.json" to TestJson.bytes(it) }
         constraints?.let { list += "constraints.json" to TestJson.bytes(it) }
+        motions?.let { list += "motions.json" to TestJson.bytes(it) }
         list += images
         return list
     }
