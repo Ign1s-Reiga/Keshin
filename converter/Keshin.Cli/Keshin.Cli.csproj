@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <PackageReference Include="SharpGLTF.Core" Version="1.0.7" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
   </ItemGroup>
 
   <PropertyGroup>

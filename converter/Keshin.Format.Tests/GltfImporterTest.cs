@@ -271,6 +271,22 @@ public class CliTest
     }
 
     [Fact]
+    public void JpegOptionWritesJpegTextures()
+    {
+        var dir = Directory.CreateTempSubdirectory("keshin-cli-").FullName;
+        var input = Path.Combine(dir, "avatar.glb");
+        File.WriteAllBytes(input, TestGltf.HumanoidAvatar().Build());
+        var map = Path.Combine(dir, "humanoid.json");
+        File.WriteAllText(map, TestGltf.HumanoidMapJson());
+        var (code, _, error) = Run(input, "--humanoid", map, "--jpeg");
+        Assert.True(code == 0, error);
+        using var tar = new TarReader(new GZipStream(File.OpenRead(Path.Combine(dir, "avatar.keshin")), CompressionMode.Decompress));
+        var names = new List<string>();
+        for (var e = tar.GetNextEntry(); e != null; e = tar.GetNextEntry()) names.Add(e.Name);
+        Assert.Equal(new[] { "manifest.json", "model.glb", "textures/0.jpg", "textures/0.alpha.png" }, names);
+    }
+
+    [Fact]
     public void ReportsMistakesInTheArguments()
     {
         Assert.Equal(2, Run().Code);
