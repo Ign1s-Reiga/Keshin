@@ -4,7 +4,7 @@ import net.reiga7953.keshin.format.KeshinLimits
 import net.reiga7953.keshin.mod.network.AvatarRulesS2C
 import net.neoforged.neoforge.common.ModConfigSpec
 
-/** サーバー設定（ワールドの serverconfig/keshin-server.toml）。 */
+/** サーバー設定（`config/keshin-server.toml`。ワールドの `serverconfig/` に同じ名前で置くと、そのワールドだけ上書きできる）。 */
 object KeshinConfig {
     private val BUILDER = ModConfigSpec.Builder()
 
