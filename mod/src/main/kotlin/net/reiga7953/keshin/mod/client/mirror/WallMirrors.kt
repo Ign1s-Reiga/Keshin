@@ -3,6 +3,7 @@ package net.reiga7953.keshin.mod.client.mirror
 import net.minecraft.client.Minecraft
 import net.minecraft.core.Direction
 import net.minecraft.resources.Identifier
+import net.minecraft.client.renderer.state.level.CameraRenderState
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.phys.Vec3
 import net.reiga7953.keshin.mod.KeshinMod
@@ -11,8 +12,8 @@ import net.reiga7953.keshin.mod.entity.WallMirrorEntity
 import org.joml.Matrix4f
 import org.joml.Vector3f
 import org.joml.Vector4f
+import kotlin.math.ceil
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * 壁ミラーの映り込みを描く。同時に描く鏡は 1 枚で、カメラから見えていて、前に立っている中で一番近いもの。
@@ -26,9 +27,13 @@ object WallMirrors {
     /** これより遠い鏡は描かない（m） */
     private const val RANGE = 24.0
 
-    /** 1 ブロックあたりの画素数と、1 辺の上限 */
-    private const val PIXELS_PER_BLOCK = 384
-    private const val MAX_SIDE = 1280
+    /**
+     * 描く大きさは、鏡が画面で占める大きさ（画素）をこの刻みで切り上げる。刻むのは、近づくたびに
+     * テクスチャを作り直さないため。1 辺は [MIN_SIDE]〜[MAX_SIDE]
+     */
+    private const val STEP = 256
+    private const val MIN_SIDE = 256
+    private const val MAX_SIDE = 2048
 
     /** 鏡の奥に描く距離（m） */
     private const val DEPTH = 48f
@@ -90,7 +95,7 @@ object WallMirrors {
         val top = ys.max()
         if (right - left < 1e-4f || top - bottom < 1e-4f) return
 
-        val (w, h) = pixels(m.size)
+        val (w, h) = pixels(corners, camera)
         val players: List<Player> = level.players().filter { p ->
             val toPlayer = p.position().subtract(corners[0])
             toPlayer.lengthSqr() < RANGE * RANGE && toPlayer.dot(n) > -0.3
@@ -108,16 +113,28 @@ object WallMirrors {
         activeId = m.id
     }
 
-    private fun pixels(size: MirrorSize): Pair<Int, Int> {
-        var w = size.width * PIXELS_PER_BLOCK
-        var h = size.height * PIXELS_PER_BLOCK
-        val longest = max(w, h)
-        if (longest > MAX_SIDE) {
-            w = w * MAX_SIDE / longest
-            h = h * MAX_SIDE / longest
+    /**
+     * 鏡の四隅を今のカメラで画面に写したときの、横と縦の画素数。カメラの後ろに回り込む隅があれば上限にする
+     */
+    private fun pixels(corners: List<Vec3>, camera: CameraRenderState): Pair<Int, Int> {
+        val target = Minecraft.getInstance().gameRenderer.mainRenderTarget()
+        val m = Matrix4f(camera.projectionMatrix).mul(camera.viewRotationMatrix)
+        var minX = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        for (c in corners) {
+            val p = m.transform(Vector4f(c.subtract(camera.pos).toVector3f(), 1f))
+            if (p.w <= 0.01f) return MAX_SIDE to MAX_SIDE
+            minX = minOf(minX, p.x / p.w)
+            maxX = maxOf(maxX, p.x / p.w)
+            minY = minOf(minY, p.y / p.w)
+            maxY = maxOf(maxY, p.y / p.w)
         }
-        return min(w, MAX_SIDE) to min(h, MAX_SIDE)
+        return side((maxX - minX) / 2f * target.width) to side((maxY - minY) / 2f * target.height)
     }
+
+    private fun side(pixels: Float): Int = (ceil(pixels / STEP).toInt() * STEP).coerceIn(MIN_SIDE, MAX_SIDE)
 
     private fun normal(direction: Direction) = Vec3(direction.stepX.toDouble(), direction.stepY.toDouble(), direction.stepZ.toDouble())
 }

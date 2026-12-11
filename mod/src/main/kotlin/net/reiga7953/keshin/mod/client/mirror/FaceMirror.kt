@@ -15,8 +15,11 @@ import kotlin.math.sin
  */
 object FaceMirror {
     /** 画面に出す大きさ（GUI の単位） */
-    private const val SIZE = 112
+    private const val SIZE = 160
     private const val MARGIN = 8
+
+    /** 画面の画素の何倍の細かさで描くか。縮めて出すと輪郭のギザギザが目立たなくなる */
+    private const val SUPERSAMPLE = 2
 
     /** 目からカメラまでの距離（m）。体の大きさ（scale 属性）を掛ける */
     private const val DISTANCE = 0.7
@@ -43,7 +46,7 @@ object FaceMirror {
         if (!enabled) return
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
-        val pixels = SIZE * mc.window.guiScale
+        val pixels = SIZE * mc.window.guiScale * SUPERSAMPLE
         val v = view ?: OffscreenView("face mirror").also { view = it }
         val eye = player.getEyePosition(partialTick)
         val yaw = Math.toRadians(player.getViewYRot(partialTick).toDouble())
