@@ -160,11 +160,12 @@ object AvatarRenderHook {
     /**
      * アバターのモデル空間（+Z 前、足元 y=0）からエンティティの描画空間（足元が原点）への変換を積む。
      * バニラのモデルは −Z を向くので 180° − 体の向き で回すが、アバターは +Z を向くので −体の向き で回す。
+     * 大きさは、アバターの目（[LoadedAvatar.eyeHeight]）がバニラの目の高さに来るように決める。
      * scale 属性の倍率（[entityScale]）は、バニラでは LivingEntityRenderer が掛けるので、ここで掛ける。
      */
     fun applyModelTransform(poseStack: PoseStack, avatar: LoadedAvatar, bodyYawDeg: Float, entityScale: Float) {
         poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(-bodyYawDeg))
-        val s = entityScale * HeightScale.avatarRenderScale(avatar.avatar.meta.baseHeight)
+        val s = entityScale * HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
         poseStack.scale(s, s, s)
     }
 }

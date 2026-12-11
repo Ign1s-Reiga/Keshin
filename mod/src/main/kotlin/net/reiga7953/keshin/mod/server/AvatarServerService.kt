@@ -45,7 +45,7 @@ import java.util.concurrent.Executors
  *   受け取ったクライアントが守る
  * - 保管庫はワールドフォルダの `keshin/avatars/<hash>.keshin`（中継用の本体）
  * - 知らせるのは「見えている人」だけ。中継で送る量は 1 tick ・1 人あたりの上限つき
- * - ギミックのパラメーター・表情は最新の値を覚えておき、あとから見えるようになった人にも送る。エモートは一度きり
+ * - ギミックのパラメーター・表情・目の高さは最新の値を覚えておき、あとから見えるようになった人にも送る。エモートは一度きり
  */
 object AvatarServerService {
 
@@ -81,6 +81,9 @@ object AvatarServerService {
     /** プレイヤー → 今の表情（種類, 値） */
     private val expressions = HashMap<UUID, Pair<Int, Int>>()
 
+    /** プレイヤー → 目の高さ（ActionKind.EYE_HEIGHT の値） */
+    private val eyeHeights = HashMap<UUID, Int>()
+
     fun registerEvents(bus: IEventBus) {
         bus.addListener(ServerStartedEvent::class.java) { e ->
             server = e.server
@@ -91,7 +94,7 @@ object AvatarServerService {
         bus.addListener(ServerStoppedEvent::class.java) { _ ->
             StunResponder.stop()
             server = null; store = null
-            selected.clear(); uploads.clear(); outgoing.clear(); budgets.clear(); params.clear(); expressions.clear()
+            selected.clear(); uploads.clear(); outgoing.clear(); budgets.clear(); params.clear(); expressions.clear(); eyeHeights.clear()
             PeerRelay.clear()
         }
         bus.addListener(PlayerEvent.PlayerLoggedInEvent::class.java) { e ->
@@ -102,7 +105,7 @@ object AvatarServerService {
         bus.addListener(PlayerEvent.PlayerLoggedOutEvent::class.java) { e ->
             val id = e.entity.uuid
             selected.remove(id); uploads.remove(id); outgoing.remove(id); budgets.remove(id)
-            params.remove(id); expressions.remove(id)
+            params.remove(id); expressions.remove(id); eyeHeights.remove(id)
             PeerRelay.forget(id)
         }
         // 誰かが見えるようになったら、その人のアバターを教える
@@ -116,6 +119,7 @@ object AvatarServerService {
                 send(viewer, AvatarParamsS2C(target.uuid, pub.avatarId, keys, FloatArray(keys.size) { m.getValue(keys[it]) }))
             }
             expressions[target.uuid]?.let { (kind, value) -> send(viewer, AvatarActionS2C(target.uuid, kind, value)) }
+            eyeHeights[target.uuid]?.let { value -> send(viewer, AvatarActionS2C(target.uuid, ActionKind.EYE_HEIGHT, value)) }
         }
         bus.addListener(ServerTickEvent.Post::class.java) { _ -> pumpDownloads() }
     }
@@ -136,7 +140,7 @@ object AvatarServerService {
         val store = store ?: return
         if (p.manifest.isEmpty()) {
             selected.remove(player.uuid); uploads.remove(player.uuid)
-            params.remove(player.uuid); expressions.remove(player.uuid)
+            params.remove(player.uuid); expressions.remove(player.uuid); eyeHeights.remove(player.uuid)
             sendToTracking(player, AvatarAnnounceS2C.none(player.uuid), andSelf = true)
             return
         }
@@ -192,12 +196,13 @@ object AvatarServerService {
         sendToTracking(player, AvatarParamsS2C(player.uuid, p.hash, okIdx.toIntArray(), okVal.toFloatArray()), andSelf = false)
     }
 
-    /** エモート・表情。表情は覚えておき、あとから見えるようになった人にも送る */
+    /** エモート・表情・目の高さ。表情と目の高さは覚えておき、あとから見えるようになった人にも送る */
     fun onAction(player: ServerPlayer, p: AvatarActionC2S) {
         when (p.kind) {
             ActionKind.EMOTE -> if (p.value !in 0..64) return
             ActionKind.EXPRESSION -> if (p.value !in -1..63) return else expressions[player.uuid] = p.kind to p.value
             ActionKind.GESTURE -> if (p.value !in 0..7) return else expressions[player.uuid] = p.kind to p.value
+            ActionKind.EYE_HEIGHT -> if (p.value !in ActionKind.EYE_HEIGHT_RANGE || selected[player.uuid] == null) return else eyeHeights[player.uuid] = p.value
             else -> return
         }
         sendToTracking(player, AvatarActionS2C(player.uuid, p.kind, p.value), andSelf = false)
@@ -239,7 +244,7 @@ object AvatarServerService {
 
     private fun setAvatar(player: ServerPlayer, pub: Published, store: HashStore) {
         if (selected[player.uuid]?.avatarId != pub.avatarId) {
-            params.remove(player.uuid); expressions.remove(player.uuid)
+            params.remove(player.uuid); expressions.remove(player.uuid); eyeHeights.remove(player.uuid)
         }
         selected[player.uuid] = pub
         uploads.remove(player.uuid)

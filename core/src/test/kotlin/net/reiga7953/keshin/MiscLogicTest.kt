@@ -23,6 +23,16 @@ class MiscLogicTest {
         assertEquals(1f, HeightScale.scaleFor(Float.NaN), 1e-6f) // NaN は 1.8 m 扱い
         assertEquals(0.0, HeightScale.modifierValue(1.8f), 1e-9)
         assertEquals(1.8f / 1.6f, HeightScale.avatarRenderScale(1.6f), 1e-6f)
+        // 目の高さの初期値は、全体を 1.8 m にするのと同じ拡大率になる
+        val base = 1.406f
+        val eye = HeightScale.defaultEyeHeight(base)
+        assertEquals(HeightScale.avatarRenderScale(base), HeightScale.avatarRenderScaleForEye(eye), 1e-5f)
+        // 目を 2 cm 上げると、描いた目（モデルの目 × 拡大率）が 1.62 m から 1.64 m になる
+        val up = HeightScale.nudgeEyeHeight(eye, 0.02f, base)
+        assertEquals(1.64f, eye * HeightScale.avatarRenderScaleForEye(up), 1e-5f)
+        // 動かせるのは全体の高さの 0.3〜1.2 倍まで
+        assertEquals(base * 0.3f, HeightScale.nudgeEyeHeight(eye, 100f, base), 1e-6f)
+        assertEquals(base * 1.2f, HeightScale.nudgeEyeHeight(eye, -1.5f, base), 1e-6f)
     }
 
     @Test

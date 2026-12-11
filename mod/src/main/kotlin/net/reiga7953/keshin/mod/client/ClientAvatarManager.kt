@@ -25,6 +25,7 @@ import net.reiga7953.keshin.p2p.AvatarManifest
 import net.reiga7953.keshin.p2p.ManifestException
 import net.reiga7953.keshin.net.ChunkAssembler
 import net.reiga7953.keshin.net.ChunkSplitter
+import net.reiga7953.keshin.scale.HeightScale
 import net.reiga7953.keshin.store.HashStore
 import net.reiga7953.keshin.store.LocalAvatarFolder
 import net.minecraft.client.Minecraft
@@ -51,6 +52,12 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
     /** 最後に姿勢を計算したフレーム（AvatarRenderHook.frame） */
     var posedFrame = -1L
 
+    /**
+     * 目の高さ（モデルの中でのメートル）。この目がバニラのカメラの高さに来るように拡大して描く。
+     * 自分のアバターはメニューで調整して保存し、ほかの人のアバターは持ち主から届いた値を使う
+     */
+    var eyeHeight: Float = HeightScale.defaultEyeHeight(avatar.meta.baseHeight)
+
     /** テクスチャは描画スレッドで初めて使うときに作る（AvatarTextures）。外すときに消す */
     fun close() {
         AvatarTextures.release(hash)
@@ -64,6 +71,7 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
  * - `<ゲームフォルダ>/keshin/cache/` … アバターのキャッシュ（ファイルの SHA-256 名）
  * - `<ゲームフォルダ>/keshin/cache/partial/` … P2P で受け取り途中のもの
  * - `<ゲームフォルダ>/keshin/params/<識別子>.properties` … 保存するパラメーター（ギミックのオン・オフなど）
+ * - `<ゲームフォルダ>/keshin/settings/<識別子>.properties` … アバターごとの設定（目の高さ）
  *
  * 他人のアバターは、まずキャッシュ、なければ P2P で集め、届くまではバニラのスキンで表示する。
  * サーバーが本体を中継していれば、10 秒たっても持っている人とつながらないときにサーバーから受け取る。
@@ -103,9 +111,10 @@ object ClientAvatarManager {
     @Volatile
     private var rules = AvatarRulesS2C.DEFAULT
 
-    /** 読み込みが終わる前に届いたパラメーターと表情 */
+    /** 読み込みが終わる前に届いたパラメーター・表情・目の高さ */
     private val pendingParams = HashMap<UUID, HashMap<Int, Float>>()
     private val pendingExpression = HashMap<UUID, Pair<Int, Int>>()
+    private val pendingEyeHeight = HashMap<UUID, Float>()
 
     /** 自分のアバターの目録 */
     private class Mine(val manifest: AvatarManifest)
@@ -156,6 +165,7 @@ object ClientAvatarManager {
                     mine = Mine(manifest)
                     val la = LoadedAvatar(manifest.id, avatar, own = true)
                     loadParams(la)
+                    loadSettings(la)
                     replace(selfId, la)
                     ClientP2p.serve(manifest, cache.path(manifest.fileHashHex))
                     ClientNetwork.sendToServer(AvatarPublishC2S(manifestBytes))
@@ -188,7 +198,7 @@ object ClientAvatarManager {
         val selfId = Minecraft.getInstance().player?.uuid
         loaded.entries.removeIf { (id, a) -> (id != selfId).also { if (it) a.close() } }
         wanted.clear(); fetching.clear(); downloads.clear(); requested.clear(); rejected.clear(); uploadQueue.clear(); uploadBytes = null
-        pendingParams.clear(); pendingExpression.clear()
+        pendingParams.clear(); pendingExpression.clear(); pendingEyeHeight.clear()
         rules = AvatarRulesS2C.DEFAULT
     }
 
@@ -291,6 +301,52 @@ object ClientAvatarManager {
         ClientNetwork.sendToServer(AvatarActionC2S(ActionKind.GESTURE, gesture))
     }
 
+    /** 描いたときの目を [meters] だけ上げる（負なら下げる）。保存して、ほかの人にも知らせる */
+    fun nudgeEyeHeight(meters: Float) {
+        val me = self ?: return
+        setEyeHeight(me, HeightScale.nudgeEyeHeight(me.eyeHeight, meters, me.avatar.meta.baseHeight))
+    }
+
+    /** 目の高さを初期値（全体の高さの 0.9 倍）に戻す */
+    fun resetEyeHeight() {
+        val me = self ?: return
+        setEyeHeight(me, HeightScale.defaultEyeHeight(me.avatar.meta.baseHeight))
+    }
+
+    private fun setEyeHeight(me: LoadedAvatar, eyeHeight: Float) {
+        me.eyeHeight = eyeHeight
+        saveSettings(me)
+        ClientNetwork.sendToServer(AvatarActionC2S(ActionKind.EYE_HEIGHT, ActionKind.encodeEyeHeight(eyeHeight)))
+        toast("message.keshin.eye_height", String.format(java.util.Locale.ROOT, "%.3f", eyeHeight))
+    }
+
+    // ------------------------------------------------------------------ アバターごとの設定
+
+    private fun settingsFile(hash: String): Path = root.resolve("settings").resolve("$hash.properties")
+
+    private fun loadSettings(la: LoadedAvatar) {
+        val file = settingsFile(la.hash)
+        if (!Files.isRegularFile(file)) return
+        val props = Properties()
+        runCatching { Files.newBufferedReader(file).use { props.load(it) } }
+        props.getProperty(EYE_HEIGHT_KEY)?.toFloatOrNull()?.takeIf { it.isFinite() }?.let { v ->
+            val base = la.avatar.meta.baseHeight
+            la.eyeHeight = v.coerceIn(base * 0.3f, base * 1.2f)
+        }
+    }
+
+    private fun saveSettings(la: LoadedAvatar) {
+        val props = Properties()
+        props.setProperty(EYE_HEIGHT_KEY, la.eyeHeight.toString())
+        runCatching {
+            val file = settingsFile(la.hash)
+            Files.createDirectories(file.parent)
+            Files.newBufferedWriter(file).use { props.store(it, "Keshin avatar settings") }
+        }
+    }
+
+    private const val EYE_HEIGHT_KEY = "eyeHeight"
+
     // ------------------------------------------------------------------ 保存するパラメーター
 
     private fun paramsFile(hash: String): Path = root.resolve("params").resolve("$hash.properties")
@@ -320,6 +376,7 @@ object ClientAvatarManager {
 
     /** 今のパラメーターをすべて送る（サーバーがアバターを受け付けた直後に、ほかの人へ伝えるため） */
     private fun sendFullSnapshot(me: LoadedAvatar) {
+        ClientNetwork.sendToServer(AvatarActionC2S(ActionKind.EYE_HEIGHT, ActionKind.encodeEyeHeight(me.eyeHeight)))
         val idx = me.avatar.gimmick.parameters.indices.filter { me.avatar.gimmick.parameters[it].synced }
         if (idx.isEmpty()) return
         ClientNetwork.sendToServer(AvatarParamsC2S(me.hash, idx.toIntArray(), FloatArray(idx.size) { me.driver.gimmicks.params[idx[it]] }))
@@ -353,7 +410,7 @@ object ClientAvatarManager {
         // 前のアバターは外し、新しいものが届くまではバニラのスキンにする
         if (current != null) {
             loaded.remove(p.player)?.close()
-            pendingParams.remove(p.player); pendingExpression.remove(p.player)
+            pendingParams.remove(p.player); pendingExpression.remove(p.player); pendingEyeHeight.remove(p.player)
         }
         if (p.avatarId in rejected) return
         val fileHash = manifest.fileHashHex
@@ -385,9 +442,22 @@ object ClientAvatarManager {
     }
 
     fun onAction(p: AvatarActionS2C) {
+        if (p.kind == ActionKind.EYE_HEIGHT) {
+            if (p.value !in ActionKind.EYE_HEIGHT_RANGE) return
+            val eyeHeight = ActionKind.decodeEyeHeight(p.value)
+            pendingEyeHeight[p.player] = eyeHeight
+            loaded[p.player]?.let { applyEyeHeight(it, eyeHeight) }
+            return
+        }
         val target = loaded[p.player]
         if (p.kind != ActionKind.EMOTE) pendingExpression[p.player] = p.kind to p.value
         target?.let { applyAction(it, p.kind, p.value) }
+    }
+
+    /** ほかの人から届いた目の高さ。壊れた値で極端な大きさにならないよう、全体の高さの 0.3〜1.2 倍に収める */
+    private fun applyEyeHeight(target: LoadedAvatar, eyeHeight: Float) {
+        val base = target.avatar.meta.baseHeight
+        target.eyeHeight = eyeHeight.coerceIn(base * 0.3f, base * 1.2f)
     }
 
     private fun applyAction(target: LoadedAvatar, kind: Int, value: Int) {
@@ -450,6 +520,7 @@ object ClientAvatarManager {
                     val la = LoadedAvatar(avatarId, avatar)
                     pendingParams.remove(id)?.forEach { (i, v) -> la.driver.gimmicks.setParam(i, v) }
                     pendingExpression[id]?.let { (kind, value) -> applyAction(la, kind, value) }
+                    pendingEyeHeight[id]?.let { applyEyeHeight(la, it) }
                     replace(id, la)
                 }
             }

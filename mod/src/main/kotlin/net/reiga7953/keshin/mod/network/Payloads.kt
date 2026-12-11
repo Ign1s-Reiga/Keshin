@@ -240,6 +240,16 @@ object ActionKind {
 
     /** 表情のないアバター向けのハンドジェスチャー。値は 0..7 */
     const val GESTURE = 2
+
+    /** 目の高さ（アバターのモデルの中でのメートル）。値は 1/10000 m 単位の整数で、[EYE_HEIGHT_RANGE] の中 */
+    const val EYE_HEIGHT = 3
+
+    /** 0.05〜20 m（manifest.json の基準身長と同じ範囲） */
+    val EYE_HEIGHT_RANGE = 500..200_000
+
+    fun encodeEyeHeight(meters: Float): Int = Math.round(meters * 10_000f).coerceIn(EYE_HEIGHT_RANGE)
+
+    fun decodeEyeHeight(value: Int): Float = value / 10_000f
 }
 
 /** 自分がエモートや表情を出した。 */

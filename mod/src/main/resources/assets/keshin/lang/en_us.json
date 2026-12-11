@@ -56,5 +56,12 @@
   "item.keshin.wall_mirror_large": "Wall Mirror (2x3)",
   "entity.keshin.wall_mirror": "Wall Mirror",
   "message.keshin.face_mirror_on": "Face mirror: on",
-  "message.keshin.face_mirror_off": "Face mirror: off"
+  "message.keshin.face_mirror_off": "Face mirror: off",
+  "menu.keshin.eye_height": "Eye height",
+  "menu.keshin.eye_up_2cm": "Up 2 cm",
+  "menu.keshin.eye_up_05cm": "Up 0.5 cm",
+  "menu.keshin.eye_down_05cm": "Down 0.5 cm",
+  "menu.keshin.eye_down_2cm": "Down 2 cm",
+  "menu.keshin.eye_reset": "Reset",
+  "message.keshin.eye_height": "Eye height: %s m in the model"
 }

@@ -56,5 +56,12 @@
   "item.keshin.wall_mirror_large": "壁ミラー（2×3）",
   "entity.keshin.wall_mirror": "壁ミラー",
   "message.keshin.face_mirror_on": "フェイスミラー: オン",
-  "message.keshin.face_mirror_off": "フェイスミラー: オフ"
+  "message.keshin.face_mirror_off": "フェイスミラー: オフ",
+  "menu.keshin.eye_height": "目の高さ",
+  "menu.keshin.eye_up_2cm": "2 cm 上げる",
+  "menu.keshin.eye_up_05cm": "0.5 cm 上げる",
+  "menu.keshin.eye_down_05cm": "0.5 cm 下げる",
+  "menu.keshin.eye_down_2cm": "2 cm 下げる",
+  "menu.keshin.eye_reset": "元に戻す",
+  "message.keshin.eye_height": "目の高さ: モデルの %s m"
 }

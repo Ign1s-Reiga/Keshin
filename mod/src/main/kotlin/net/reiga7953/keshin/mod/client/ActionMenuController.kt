@@ -70,8 +70,24 @@ object ActionMenuController {
 
     private fun heightPage() = RadialMenu.Page(
         "menu.keshin.height",
-        HEIGHTS.map { h -> RadialMenu.Item("height:$h", "$LITERAL${h} m", "height", action = { ClientNetwork.sendToServer(HeightRequestC2S(h)) }) },
+        HEIGHTS.map { h -> RadialMenu.Item("height:$h", "$LITERAL${h} m", "height", action = { ClientNetwork.sendToServer(HeightRequestC2S(h)) }) } +
+            RadialMenu.Item("eye_height", "menu.keshin.eye_height", "face", page = ::eyeHeightPage),
     )
+
+    /** 目の高さ。描いたときの目をカメラの高さに合わせる。押してもメニューは閉じないので続けて動かせる */
+    private fun eyeHeightPage(): RadialMenu.Page {
+        if (ClientAvatarManager.self == null) return messagePage("menu.keshin.eye_height", "message.keshin.no_avatar")
+        return RadialMenu.Page(
+            "menu.keshin.eye_height",
+            listOf(
+                RadialMenu.Item("eye:up2", "menu.keshin.eye_up_2cm", "height", action = { ClientAvatarManager.nudgeEyeHeight(0.02f) }),
+                RadialMenu.Item("eye:up05", "menu.keshin.eye_up_05cm", "height", action = { ClientAvatarManager.nudgeEyeHeight(0.005f) }),
+                RadialMenu.Item("eye:down05", "menu.keshin.eye_down_05cm", "height", action = { ClientAvatarManager.nudgeEyeHeight(-0.005f) }),
+                RadialMenu.Item("eye:down2", "menu.keshin.eye_down_2cm", "height", action = { ClientAvatarManager.nudgeEyeHeight(-0.02f) }),
+                RadialMenu.Item("eye:reset", "menu.keshin.eye_reset", "close", action = { ClientAvatarManager.resetEyeHeight() }),
+            ),
+        )
+    }
 
     /**
      * 顔の表情。アバターに表情の一覧（ハンドジェスチャーの表情や設定ファイルの表情）があればそれを、
