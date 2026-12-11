@@ -4,36 +4,96 @@ import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.blaze3d.vertex.VertexConsumer
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.avatar.BuiltinInput
+import net.reiga7953.keshin.mod.client.AvatarTextures
+import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.LoadedAvatar
+import net.reiga7953.keshin.model.AlphaMode
+import net.reiga7953.keshin.model.Material
 import net.reiga7953.keshin.scale.HeightScale
 import net.reiga7953.keshin.skin.VertexSink
+import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.SubmitNodeCollector
+import net.minecraft.client.renderer.entity.LivingEntityRenderer
+import net.minecraft.client.renderer.entity.state.AvatarRenderState
+import net.minecraft.client.renderer.rendertype.RenderType
+import net.minecraft.client.renderer.rendertype.RenderTypes
 import net.minecraft.client.renderer.texture.OverlayTexture
 import net.minecraft.util.Mth
 import net.minecraft.world.entity.HumanoidArm
 import net.minecraft.world.entity.player.Player
 import net.neoforged.bus.api.IEventBus
+import net.neoforged.neoforge.client.event.RenderFrameEvent
+import net.neoforged.neoforge.client.event.RenderPlayerEvent
 
 /**
  * プレイヤーの描画をアバターに置き換える。
  *
- * まだ描画につないでいない。26.2 の描画 API を確かめてから仕上げる。
- * 姿勢の計算（[pose]）と頂点の書き出し（[VertexConsumerSink]）は完成していて、
- * 残りは「バニラのプレイヤーモデルを止めて、アバターの頂点を出す場所」をつなぐこと。
+ * NeoForge の RenderPlayerEvent.Pre（AvatarRenderer.submit の最初）で、アバターを読み込んでいるプレイヤーなら
+ * 頂点を変形してプリミティブごとに submitCustomGeometry で出す。イベントは取り消さず、そのフレームの描画状態で
+ * バニラの体（isInvisible）と重ね描き（防具・持ち物・マント。isSpectator で止まる）だけを止める。
+ * 名前タグ・紐・影はバニラがそのまま出す。
  *
- * 26.1 以降のエンティティ描画は extractRenderState → submit の 2 段階で、
- * 独自メッシュは SubmitNode と RenderTypeFeatureRenderer で出す（NeoForge 26.2 移行ガイド）。
- * 実装の手順案:
- *  1. プレイヤー描画の前に呼ばれるイベント（NeoForge の RenderPlayerEvent.Pre 相当）を購読する
- *  2. [net.reiga7953.keshin.mod.client.ClientAvatarManager.loaded] にそのプレイヤーがいれば、バニラの描画を止める
- *  3. [pose] で頂点を変形し、プリミティブ（通し番号）ごとに [net.reiga7953.keshin.avatar.AvatarDriver.materialOf] でマテリアル
- *     （ギミックで差し替えられていればそちら）を選び、RenderType（半透明・切り抜き）を決めて
- *     [net.reiga7953.keshin.skin.SkinnedAvatar.emitPrimitive] と [VertexConsumerSink] で書く。非表示のメッシュは何も出さない
- *  4. テクスチャは初回に NativeImage → DynamicTexture で登録し、[LoadedAvatar.gpu] に持たせる
+ * 今は持ち物を手の骨に付けること、一人称の手、泳ぐ・寝る・エリトラの姿勢、発光と影の色を扱わない。
  */
 object AvatarRenderHook {
 
-    fun register(@Suppress("UNUSED_PARAMETER") bus: IEventBus) {
-        // TODO: 26.2 のプレイヤー描画イベントを購読する。上のコメントの手順 1〜4。
+    fun register(bus: IEventBus) {
+        bus.addListener(RenderFrameEvent.Pre::class.java) { _ -> AvatarTextures.beginFrame() }
+        bus.addListener(RenderPlayerEvent.Pre::class.java) { e -> onRenderPlayer(e) }
+    }
+
+    private fun onRenderPlayer(e: RenderPlayerEvent.Pre<*>) {
+        val state = e.renderState
+        val player = Minecraft.getInstance().level?.getEntity(state.id) as? Player ?: return
+        val avatar = ClientAvatarManager.loaded[player.uuid] ?: return
+        val invisible = state.isInvisible
+        // バニラの体と重ね描きを止める。描画状態は毎フレーム作り直されるので、ここで変えてよい
+        state.isInvisible = true
+        state.isInvisibleToPlayer = true
+        state.isSpectator = true
+        if (invisible) return
+        pose(avatar, player, e.partialTick)
+        submit(avatar, state, e.poseStack, e.submitNodeCollector)
+    }
+
+    /** 変形した頂点を、プリミティブ（通し番号）ごとにマテリアルの描画の種類で出す */
+    private fun submit(avatar: LoadedAvatar, state: AvatarRenderState, poseStack: PoseStack, collector: SubmitNodeCollector) {
+        val a = avatar.avatar
+        val skinned = avatar.driver.skinned
+        val light = state.lightCoords
+        val overlay = LivingEntityRenderer.getOverlayCoords(state, 0f)
+        poseStack.pushPose()
+        applyModelTransform(poseStack, avatar, state.bodyRot, state.scale)
+        for (primitive in 0 until a.primitiveCount) {
+            val material = a.materials.getOrNull(avatar.driver.materialOf(primitive))
+            val texture = when {
+                material == null || material.image < 0 -> AvatarTextures.white()
+                else -> AvatarTextures.texture(avatar, material.image, material.sampler) ?: continue
+            }
+            val color = material?.let { color(it) } ?: -0x1
+            collector.submitCustomGeometry(poseStack, renderType(material, texture)) { pose, buffer ->
+                skinned.emitPrimitive(primitive, VertexConsumerSink(pose, buffer, light, overlay, color))
+            }
+        }
+        poseStack.popPose()
+    }
+
+    /**
+     * 半透明は entityTranslucent、両面は entityCutout、片面は entityCutoutCull。
+     * 切り抜きのしきい値はバニラの描画の種類に決まっている 0.1 になる（マテリアルの alphaCutoff は使えない）
+     */
+    private fun renderType(material: Material?, texture: net.minecraft.resources.Identifier): RenderType = when {
+        material?.alphaMode == AlphaMode.BLEND -> RenderTypes.entityTranslucent(texture)
+        material?.doubleSided == true -> RenderTypes.entityCutout(texture)
+        else -> RenderTypes.entityCutoutCull(texture)
+    }
+
+    /** 基本の色（線形）を頂点の色（ARGB、sRGB）にする。テクスチャに掛かる */
+    private fun color(material: Material): Int {
+        val c = material.baseColor
+        fun srgb(v: Float) = (Math.pow(v.coerceIn(0f, 1f).toDouble(), 1.0 / 2.2) * 255.0 + 0.5).toInt()
+        val alpha = (c[3].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+        return (alpha shl 24) or (srgb(c[0]) shl 16) or (srgb(c[1]) shl 8) or srgb(c[2])
     }
 
     /**
@@ -84,28 +144,40 @@ object AvatarRenderHook {
     }
 
     /**
-     * アバターのモデル空間（+Z 前、足元 y=0）からエンティティの描画空間への変換を積む。
-     * 体の向きはバニラと同じく 180° − bodyYaw。scale 属性による拡大はバニラ側で掛かる想定。
+     * アバターのモデル空間（+Z 前、足元 y=0）からエンティティの描画空間（足元が原点）への変換を積む。
+     * バニラのモデルは −Z を向くので 180° − 体の向き で回すが、アバターは +Z を向くので −体の向き で回す。
+     * scale 属性の倍率（[entityScale]）は、バニラでは LivingEntityRenderer が掛けるので、ここで掛ける。
      */
-    fun applyModelTransform(poseStack: PoseStack, avatar: LoadedAvatar, bodyYawDeg: Float) {
-        poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(180f - bodyYawDeg))
-        val s = HeightScale.avatarRenderScale(avatar.avatar.meta.baseHeight)
+    fun applyModelTransform(poseStack: PoseStack, avatar: LoadedAvatar, bodyYawDeg: Float, entityScale: Float) {
+        poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(-bodyYawDeg))
+        val s = entityScale * HeightScale.avatarRenderScale(avatar.avatar.meta.baseHeight)
         poseStack.scale(s, s, s)
     }
 }
 
-/** core の [VertexSink] を Minecraft の [VertexConsumer] へ流す。 */
+/**
+ * core の [VertexSink] を Minecraft の [VertexConsumer] へ流す。
+ * エンティティの描画は四角形単位なので、三角形ごとに 3 つ目の頂点をもう一度書いて四角形にする。
+ */
 class VertexConsumerSink(
     private val pose: PoseStack.Pose,
     private val consumer: VertexConsumer,
     private val light: Int,
+    private val overlay: Int = OverlayTexture.NO_OVERLAY,
     private val argb: Int = -0x1,
 ) : VertexSink {
+    private var count = 0
+
     override fun vertex(x: Float, y: Float, z: Float, u: Float, v: Float, nx: Float, ny: Float, nz: Float) {
+        write(x, y, z, u, v, nx, ny, nz)
+        if (++count % 3 == 0) write(x, y, z, u, v, nx, ny, nz)
+    }
+
+    private fun write(x: Float, y: Float, z: Float, u: Float, v: Float, nx: Float, ny: Float, nz: Float) {
         consumer.addVertex(pose, x, y, z)
             .setColor(argb)
             .setUv(u, v)
-            .setOverlay(OverlayTexture.NO_OVERLAY)
+            .setOverlay(overlay)
             .setLight(light)
             .setNormal(pose, nx, ny, nz)
     }

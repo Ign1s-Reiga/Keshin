@@ -1,12 +1,17 @@
 package net.reiga7953.keshin.mod.client
 
 import com.mojang.blaze3d.platform.NativeImage
+import com.mojang.blaze3d.systems.RenderSystem
+import com.mojang.blaze3d.textures.AddressMode
+import com.mojang.blaze3d.textures.FilterMode
 import net.reiga7953.keshin.mod.KeshinMod
 import net.minecraft.client.Minecraft
 import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.resources.Identifier
 import net.reiga7953.keshin.model.Image
 import net.reiga7953.keshin.model.ImageFormat
+import net.reiga7953.keshin.model.Sampler
+import net.reiga7953.keshin.model.Wrap
 import net.reiga7953.keshin.texture.TextureScale
 import org.lwjgl.stb.STBImage
 import org.lwjgl.system.MemoryStack
@@ -17,11 +22,30 @@ import java.nio.ByteBuffer
  * アバターに入っている画像（テクスチャとメニューのアイコン）を Minecraft のテクスチャとして登録する。
  * 描画スレッドから呼ぶこと。アバターを外したら [release] で消す。
  *
- * DynamicTexture のコンストラクタは 1.21.5 以降「名前の Supplier と NativeImage」（26.2 要確認）。
+ * テクスチャは描画の途中で初めて使うときに作る。大きなアバターで描画が長く止まらないよう、
+ * 1 フレームに作る数を [PER_FRAME] までにし、間に合わないものはそのフレームでは描かない。
  */
 object AvatarTextures {
+    /** 1 フレームに作るテクスチャの数 */
+    private const val PER_FRAME = 2
+
     private val registered = HashMap<String, MutableList<Identifier>>()
     private val byKey = HashMap<String, Identifier?>()
+    private var createdThisFrame = 0
+    private var white: Identifier? = null
+
+    /** フレームの初めに呼ぶ（RenderFrameEvent.Pre） */
+    fun beginFrame() {
+        createdThisFrame = 0
+    }
+
+    /** マテリアルや画像のないところに使う 1×1 の白 */
+    fun white(): Identifier = white ?: KeshinMod.id("avatar/white").also { id ->
+        val image = NativeImage(1, 1, false)
+        image.setPixel(0, 0, -0x1)
+        Minecraft.getInstance().textureManager.register(id, DynamicTexture({ "keshin white" }, image))
+        white = id
+    }
 
     /** アイコン [index] のテクスチャ。読めなければ null */
     fun icon(avatar: LoadedAvatar, index: Int): Identifier? {
@@ -43,28 +67,42 @@ object AvatarTextures {
 
     /**
      * テクスチャ（glTF の images の [index]）。ほかの人のアバターは、1 辺がクライアント設定の上限を
-     * 超えるものを縮める（自分のアバターには掛けない）。読めなければ null
+     * 超えるものを縮める（自分のアバターには掛けない）。線形補間で、繰り返しは [sampler] に合わせる。
+     * このフレームではもう作れなければ null。読めなかった画像は白を返す
      */
-    fun texture(avatar: LoadedAvatar, index: Int): Identifier? {
-        val image = avatar.avatar.images.getOrNull(index) ?: return null
+    fun texture(avatar: LoadedAvatar, index: Int, sampler: Sampler = Sampler.DEFAULT): Identifier? {
+        val image = avatar.avatar.images.getOrNull(index) ?: return white()
         val limit = if (avatar.own) Int.MAX_VALUE else KeshinClientConfig.maxTextureSize()
-        val key = "${avatar.hash}/texture/$index/$limit"
-        if (key in byKey) return byKey[key]
+        val u = address(sampler.wrapS)
+        val v = address(sampler.wrapT)
+        val key = "${avatar.hash}/texture/$index/$limit/$u/$v"
+        if (key in byKey) return byKey[key] ?: white()
+        if (createdThisFrame >= PER_FRAME) return null
+        createdThisFrame++
         val id = runCatching {
-            val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/texture_${index}_$limit")
-            Minecraft.getInstance().textureManager.register(id, DynamicTexture({ "keshin avatar texture" }, decode(image, limit)))
+            val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/texture_${index}_${limit}_${u.ordinal}${v.ordinal}")
+            Minecraft.getInstance().textureManager.register(id, AvatarTexture(decode(image, limit), u, v))
             registered.getOrPut(avatar.hash) { ArrayList() } += id
             id
         }.onFailure { e -> KeshinMod.LOGGER.warn("テクスチャを登録できません: {}", e.toString()) }.getOrNull()
         byKey[key] = id
-        return id
+        return id ?: white()
+    }
+
+    /** 鏡写しの繰り返しは使えないので、ふつうの繰り返しにする */
+    private fun address(wrap: Wrap): AddressMode = if (wrap == Wrap.CLAMP_TO_EDGE) AddressMode.CLAMP_TO_EDGE else AddressMode.REPEAT
+
+    /** 線形補間のテクスチャ（DynamicTexture は最近傍・繰り返しに決まっている） */
+    private class AvatarTexture(image: NativeImage, u: AddressMode, v: AddressMode) : DynamicTexture({ "keshin avatar texture" }, image) {
+        init {
+            sampler = RenderSystem.getSamplerCache().getSampler(u, v, FilterMode.LINEAR, FilterMode.LINEAR, false)
+        }
     }
 
     /**
      * 符号化された画像を展開する。PNG は NativeImage.read、JPEG は LWJGL の stb_image で読み、
      * 透明度の PNG があれば合わせる。描画スレッドで呼び、使い終わったら close する。
      * 長い辺が [maxSize] を超えるときは、縦横比を保って縮める（[TextureScale]）。
-     * （26.2 要確認: NativeImage の setPixel が ARGB か、stb の読み込み関数の名前）
      */
     fun decode(image: Image, maxSize: Int = Int.MAX_VALUE): NativeImage {
         val (w, h) = TextureScale.fit(image.width, image.height, maxSize)
@@ -72,15 +110,9 @@ object AvatarTextures {
         if (image.format == ImageFormat.PNG && !scaled) return NativeImage.read(image.bytes)
         var rgba = readRgba(image)
         if (scaled) rgba = TextureScale.downscale(rgba, image.width, image.height, w, h)
+        // NativeImage の RGBA はメモリ上で R・G・B・A の順なので、そのまま写す
         val out = NativeImage(w, h, false)
-        for (y in 0 until h) for (x in 0 until w) {
-            val i = (y * w + x) * 4
-            val r = rgba[i].toInt() and 0xFF
-            val g = rgba[i + 1].toInt() and 0xFF
-            val b = rgba[i + 2].toInt() and 0xFF
-            val a = rgba[i + 3].toInt() and 0xFF
-            out.setPixel(x, y, (a shl 24) or (r shl 16) or (g shl 8) or b)
-        }
+        out.pixelBytes.put(0, rgba)
         return out
     }
 

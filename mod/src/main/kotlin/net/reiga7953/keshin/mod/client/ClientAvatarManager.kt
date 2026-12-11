@@ -45,15 +45,11 @@ import java.util.concurrent.Executors
 class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = false) {
     val driver = AvatarDriver(avatar)
 
-    /** GPU 側のテクスチャ。描画スレッドで初めて使うときに作る（AvatarRenderHook） */
-    var gpu: AutoCloseable? = null
-
     /** 前のフレームの時刻（ナノ秒）。経過時間の計算に使う */
     var lastFrameNanos = 0L
 
+    /** テクスチャは描画スレッドで初めて使うときに作る（AvatarTextures）。外すときに消す */
     fun close() {
-        runCatching { gpu?.close() }
-        gpu = null
         AvatarTextures.release(hash)
     }
 }
