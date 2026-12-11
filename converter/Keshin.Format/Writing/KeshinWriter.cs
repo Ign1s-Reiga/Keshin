@@ -8,31 +8,33 @@ namespace Keshin.Format.Writing
     /// `.keshin` を書く（設計書「.keshin 形式の仕様」）。書き出す前の検査（<see cref="KeshinValidator"/>）を通してから、
     /// manifest.json・model.glb・gimmick.json・springs.json・画像を「全体の形」の表の順に並べ、
     /// ファイルごとの大きさと全体の大きさを確かめて tar.gz にする。
+    /// <c>overLimits</c> を渡すと、サーバー設定で上げられる上限を超えても止めずにそこへ書き足す
+    /// （受け取る側のサーバーが limits を上げていれば読める）。
     /// </summary>
     public static class KeshinWriter
     {
-        public static byte[] Write(Avatar avatar, KeshinLimits? limits = null, CompressionLevel level = CompressionLevel.Optimal)
+        public static byte[] Write(Avatar avatar, KeshinLimits? limits = null, CompressionLevel level = CompressionLevel.Optimal, List<string>? overLimits = null)
         {
             var l = limits ?? KeshinLimits.Default;
-            var tar = KeshinArchiveWriter.Tar(Entries(avatar, l));
+            var tar = KeshinArchiveWriter.Tar(Entries(avatar, l, overLimits));
             if (tar.LongLength > l.MaxExtractedBytes)
             {
-                throw new KeshinWriteException($"展開した大きさが上限を超えています（{tar.LongLength} バイト。{l.MaxExtractedBytes} バイトまで）");
+                Over(overLimits, $"展開した大きさが上限を超えています（{tar.LongLength} バイト。{l.MaxExtractedBytes} バイトまで）");
             }
             var file = KeshinArchiveWriter.Gzip(tar, level);
-            if (file.Length > l.MaxFileBytes) throw new KeshinWriteException($"ファイルが大きすぎます（{file.Length} バイト。{l.MaxFileBytes} バイトまで）");
+            if (file.Length > l.MaxFileBytes) Over(overLimits, $"ファイルが大きすぎます（{file.Length} バイト。{l.MaxFileBytes} バイトまで）");
             return file;
         }
 
         /// <summary>tar に入れるファイルを、決まった並びで作る</summary>
-        public static List<KeyValuePair<string, byte[]>> Entries(Avatar avatar, KeshinLimits? limits = null)
+        public static List<KeyValuePair<string, byte[]>> Entries(Avatar avatar, KeshinLimits? limits = null, List<string>? overLimits = null)
         {
             var l = limits ?? KeshinLimits.Default;
-            KeshinValidator.Require(avatar, l);
+            KeshinValidator.Require(avatar, l, overLimits);
             var list = new List<KeyValuePair<string, byte[]>>();
             void Add(string name, byte[] bytes, int max)
             {
-                if (bytes.Length > max) throw new KeshinWriteException($"{name} が大きすぎます（{bytes.Length} バイト。{max} バイトまで）");
+                if (bytes.Length > max) Over(overLimits, $"{name} が大きすぎます（{bytes.Length} バイト。{max} バイトまで）");
                 list.Add(new KeyValuePair<string, byte[]>(name, bytes));
             }
 
@@ -49,6 +51,13 @@ namespace Keshin.Format.Writing
             for (var i = 0; i < avatar.Icons.Count; i++) Add($"icons/{i}.png", avatar.Icons[i].Bytes, l.MaxImageFileBytes);
             CheckOrder(list);
             return list;
+        }
+
+        /// <summary>上限超え。<paramref name="overLimits"/> があればそこへ足し、なければ止める</summary>
+        private static void Over(List<string>? overLimits, string message)
+        {
+            if (overLimits == null) throw new KeshinWriteException(message);
+            overLimits.Add(message);
         }
 
         /// <summary>中身の一覧が「全体の形」の表の名前だけで、決まった並びになっていることを確かめる</summary>

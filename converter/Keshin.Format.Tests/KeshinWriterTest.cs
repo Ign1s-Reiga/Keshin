@@ -69,6 +69,28 @@ public class KeshinWriterTest
     }
 
     [Fact]
+    public void OverLimitsAreCollectedInsteadOfStopping()
+    {
+        var limits = new KeshinLimits { MaxTriangles = 1, MaxManifestBytes = 16, MaxFileBytes = 64 };
+        var over = new List<string>();
+        var file = KeshinWriter.Write(TestAvatars.Full(), limits, overLimits: over);
+        Assert.NotEmpty(file);
+        Assert.Contains(over, o => o.StartsWith("ポリゴンが多すぎます（2 枚。1 枚まで）"));
+        Assert.Contains(over, o => o.StartsWith("manifest.json が大きすぎます"));
+        Assert.Contains(over, o => o.StartsWith("ファイルが大きすぎます"));
+        // 決まりに合わないものは、上限超えを許しても止める
+        var broken = TestAvatars.Full();
+        broken.Nodes[6].Name = "";
+        var message = Assert.Throws<KeshinWriteException>(() => KeshinWriter.Write(broken, limits, overLimits: new List<string>())).Message;
+        Assert.Contains("ノード 6 番の名前が空です", message);
+        Assert.DoesNotContain("ポリゴン", message);
+        // 上限超えと問題は分けて返す
+        var (problems, overLimits) = KeshinValidator.Inspect(broken, limits);
+        Assert.Equal(new[] { "ノード 6 番の名前が空です" }, problems);
+        Assert.Contains(overLimits, o => o.StartsWith("ポリゴンが多すぎます"));
+    }
+
+    [Fact]
     public void ChecksTheSizeOfEachFileAndOfTheWhole()
     {
         string Fails(KeshinLimits limits) => Assert.Throws<KeshinWriteException>(() => KeshinWriter.Write(TestAvatars.Full(), limits)).Message;

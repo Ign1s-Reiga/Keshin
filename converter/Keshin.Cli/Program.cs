@@ -9,14 +9,15 @@ public static class Program
 {
     public const string Usage =
         "使い方: keshin <入力.glb|.gltf> [-o <出力.keshin>] --humanoid <対応表.json>\n" +
-        "          [--name <表示名>] [--author <作者>] [--license-confirmed] [--height <m>] [--jpeg]\n" +
+        "          [--name <表示名>] [--author <作者>] [--license-confirmed] [--height <m>] [--jpeg] [--over-limits]\n" +
         "  -o, --output         出力先。省くと入力の拡張子を .keshin にしたもの\n" +
         "  --humanoid           Humanoid の骨の名前（hips など）からノードの名前への対応表（JSON）\n" +
         "  --name               表示名。省くと入力のファイル名\n" +
         "  --author             作者\n" +
         "  --license-confirmed  元アバターの利用規約を確認したと申告する\n" +
         "  --height             基準身長（m）。省くと初期姿勢でのメッシュの高さ\n" +
-        "  --jpeg               テクスチャをすべて JPEG にする（透明度は別の PNG）。省くと PNG（縮めない画像は元のまま）";
+        "  --jpeg               テクスチャをすべて JPEG にする（透明度は別の PNG）。省くと PNG（縮めない画像は元のまま）\n" +
+        "  --over-limits        数や大きさの上限を超えても書き出す（警告にする）。読む側はサーバー設定の limits を上げないと読めない";
 
     public static int Main(string[] args) => Run(args, Console.Out, Console.Error);
 
@@ -58,7 +59,12 @@ public static class Program
             importer.Warnings.AddRange(loadWarnings);
             var avatar = importer.Run();
             ImageProcessing.Apply(avatar, new SkiaImageCodec(), o.Jpeg, KeshinLimits.Default, importer.Warnings);
-            var file = KeshinWriter.Write(avatar);
+            var overLimits = o.OverLimits ? new List<string>() : null;
+            var file = KeshinWriter.Write(avatar, overLimits: overLimits);
+            if (overLimits != null)
+            {
+                foreach (var over in overLimits) importer.Warnings.Add($"上限超え（サーバー設定の limits を上げないと読めません）: {over}");
+            }
             File.WriteAllBytes(o.Output, file);
             Summary(output, o.Output, avatar, file.Length);
             Warnings(output, importer.Warnings);
@@ -103,6 +109,7 @@ public static class Program
         public bool LicenseConfirmed { get; private set; }
         public float? Height { get; private set; }
         public bool Jpeg { get; private set; }
+        public bool OverLimits { get; private set; }
         public bool Help { get; private set; }
 
         /// <summary>引数が誤っていれば <see cref="ArgumentException"/></summary>
@@ -142,6 +149,9 @@ public static class Program
                         break;
                     case "--jpeg":
                         o.Jpeg = true;
+                        break;
+                    case "--over-limits":
+                        o.OverLimits = true;
                         break;
                     case "--height":
                         var text = Value();

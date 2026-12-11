@@ -10,18 +10,39 @@ namespace Keshin.Format.Writing
     /// <summary>
     /// 書き出す前の検査（設計書「書き出し（共通部分）」）。読む側（Kotlin の KeshinReader）が拒むものを書く前に見つけ、
     /// 何がどれだけ超えたかを 1 件ずつ出す。見るのは名前、数の上限、参照、値の範囲、画像の見出しとメモリ。
+    /// 見つけたものは、決まりに合わない「問題」と、サーバー設定で上げられる上限を超えた「上限超え」に分ける。
     /// ノードの木の形や頂点の属性の数は <see cref="GlbWriter"/> が書くときに確かめ、
     /// 書いたファイルの大きさは <see cref="KeshinWriter"/> が確かめる。
     /// </summary>
     public static class KeshinValidator
     {
-        public static IReadOnlyList<string> Check(Avatar avatar, KeshinLimits? limits = null) =>
-            new Checker(avatar, limits ?? KeshinLimits.Default).Run();
-
-        /// <summary>問題があれば、すべての問題を並べた <see cref="KeshinWriteException"/> を投げる</summary>
-        public static void Require(Avatar avatar, KeshinLimits? limits = null)
+        /// <summary>問題と上限超えをまとめて返す</summary>
+        public static IReadOnlyList<string> Check(Avatar avatar, KeshinLimits? limits = null)
         {
-            var problems = Check(avatar, limits);
+            var (problems, overLimits) = Inspect(avatar, limits);
+            var all = new List<string>(problems);
+            all.AddRange(overLimits);
+            return all;
+        }
+
+        /// <summary>問題（決まりに合わないもの）と上限超え（サーバー設定の limits で上げれば読めるもの）を分けて返す</summary>
+        public static (IReadOnlyList<string> Problems, IReadOnlyList<string> OverLimits) Inspect(Avatar avatar, KeshinLimits? limits = null)
+        {
+            var checker = new Checker(avatar, limits ?? KeshinLimits.Default);
+            checker.Run();
+            return (checker.Problems, checker.OverLimits);
+        }
+
+        /// <summary>
+        /// 問題があれば、すべての問題を並べた <see cref="KeshinWriteException"/> を投げる。
+        /// <paramref name="overLimits"/> を渡せば上限超えは止めずにそこへ足し、渡さなければ問題として扱う
+        /// </summary>
+        public static void Require(Avatar avatar, KeshinLimits? limits = null, List<string>? overLimits = null)
+        {
+            var (found, over) = Inspect(avatar, limits);
+            var problems = new List<string>(found);
+            if (overLimits != null) overLimits.AddRange(over);
+            else problems.AddRange(over);
             if (problems.Count == 0) return;
             var sb = new StringBuilder($"書き出せません（問題が {problems.Count} 件あります）");
             foreach (var p in problems) sb.Append("\n- ").Append(p);
@@ -37,7 +58,6 @@ namespace Keshin.Format.Writing
 
             private readonly Avatar a;
             private readonly KeshinLimits l;
-            private readonly List<string> problems = new List<string>();
 
             public Checker(Avatar avatar, KeshinLimits limits)
             {
@@ -45,7 +65,11 @@ namespace Keshin.Format.Writing
                 l = limits;
             }
 
-            public IReadOnlyList<string> Run()
+            public List<string> Problems { get; } = new List<string>();
+
+            public List<string> OverLimits { get; } = new List<string>();
+
+            public void Run()
             {
                 Meta();
                 Nodes();
@@ -56,12 +80,14 @@ namespace Keshin.Format.Writing
                 Humanoid();
                 Gimmick();
                 Springs();
-                return problems;
             }
 
             // ------------------------------------------------------------ 共通
 
-            private void Problem(string message) => problems.Add(message);
+            private void Problem(string message) => Problems.Add(message);
+
+            /// <summary>サーバー設定の limits で上げられる上限を超えた</summary>
+            private void OverLimit(string message) => OverLimits.Add(message);
 
             private static string N(long v) => v.ToString("N0", CultureInfo.InvariantCulture);
 
@@ -97,7 +123,7 @@ namespace Keshin.Format.Writing
 
             private void Count(string what, long count, long max, string unit)
             {
-                if (count > max) Problem($"{Sp(what)}が多すぎます（{N(count)} {unit}。{N(max)} {unit}まで）");
+                if (count > max) OverLimit($"{Sp(what)}が多すぎます（{N(count)} {unit}。{N(max)} {unit}まで）");
             }
 
             private void Number(string what, float v)
@@ -286,7 +312,7 @@ namespace Keshin.Format.Writing
                     {
                         if (w < 1 || w > l.MaxTextureSize || h < 1 || h > l.MaxTextureSize)
                         {
-                            Problem($"{path} の大きさ {w}×{h} が上限を超えています（1 辺 {N(l.MaxTextureSize)} px まで）");
+                            OverLimit($"{path} の大きさ {w}×{h} が上限を超えています（1 辺 {N(l.MaxTextureSize)} px まで）");
                         }
                         memory += (long)w * h * 4;
                     }
@@ -305,7 +331,7 @@ namespace Keshin.Format.Writing
                 }
                 if (memory > l.MaxTextureMemoryBytes)
                 {
-                    Problem($"テクスチャを展開したときのメモリが上限を超えています（{N(memory / (1024 * 1024))} MB。{N(l.MaxTextureMemoryBytes / (1024 * 1024))} MB まで）");
+                    OverLimit($"テクスチャを展開したときのメモリが上限を超えています（{N(memory / (1024 * 1024))} MB。{N(l.MaxTextureMemoryBytes / (1024 * 1024))} MB まで）");
                 }
             }
 
@@ -324,7 +350,7 @@ namespace Keshin.Format.Writing
                     if (icon.Alpha != null) Problem($"{path} に透明度の画像は付けられません");
                     if (Header(path, icon, true) is (int w, int h) && (w < 1 || w > l.MaxIconSize || h < 1 || h > l.MaxIconSize))
                     {
-                        Problem($"{path} の大きさ {w}×{h} が上限を超えています（1 辺 {N(l.MaxIconSize)} px まで）");
+                        OverLimit($"{path} の大きさ {w}×{h} が上限を超えています（1 辺 {N(l.MaxIconSize)} px まで）");
                     }
                 }
             }
@@ -348,7 +374,7 @@ namespace Keshin.Format.Writing
 
             private void FileSize(string path, int bytes)
             {
-                if (bytes > l.MaxImageFileBytes) Problem($"{path} が大きすぎます（{N(bytes)} バイト。{N(l.MaxImageFileBytes)} バイトまで）");
+                if (bytes > l.MaxImageFileBytes) OverLimit($"{path} が大きすぎます（{N(bytes)} バイト。{N(l.MaxImageFileBytes)} バイトまで）");
             }
 
             // ------------------------------------------------------------ gimmick.json
