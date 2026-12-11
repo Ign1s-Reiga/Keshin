@@ -54,6 +54,14 @@ object KeshinConfig {
         .comment("テクスチャを展開したときのメモリの合計の上限（MiB）")
         .defineInRange("maxTextureMemoryMiB", 256, 16, 2048)
 
+    val MAX_SPRING_CHAINS: ModConfigSpec.IntValue = BUILDER
+        .comment("揺れもの（VRChat の PhysBone 1 つが 1 つ）の数の上限。毎フレーム計算するので、増やすと重くなる")
+        .defineInRange("maxSpringChains", KeshinLimits.DEFAULT.maxSpringChains, AvatarRulesS2C.SPRING_RANGE.first, AvatarRulesS2C.SPRING_RANGE.last)
+
+    val MAX_COLLIDERS: ModConfigSpec.IntValue = BUILDER
+        .comment("揺れもののコライダーの数の上限")
+        .defineInRange("maxColliders", KeshinLimits.DEFAULT.maxColliders, AvatarRulesS2C.SPRING_RANGE.first, AvatarRulesS2C.SPRING_RANGE.last)
+
     init { BUILDER.pop() }
 
     // ------------------------------------------------------------------ 配布
@@ -88,6 +96,8 @@ object KeshinConfig {
         maxMaterials = MAX_MATERIALS.get(),
         maxTextures = MAX_TEXTURES.get(),
         maxTextureMemoryMiB = MAX_TEXTURE_MEMORY_MIB.get(),
+        maxSpringChains = MAX_SPRING_CHAINS.get(),
+        maxColliders = MAX_COLLIDERS.get(),
     )
 
     /** サーバーが中継する本体を読むときの上限。クライアントに知らせるものと同じにする */

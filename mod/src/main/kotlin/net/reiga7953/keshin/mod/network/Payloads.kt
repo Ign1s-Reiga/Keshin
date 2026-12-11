@@ -138,6 +138,9 @@ data class AvatarRulesS2C(
     val maxMaterials: Int,
     val maxTextures: Int,
     val maxTextureMemoryMiB: Int,
+    /** 揺れもの（PhysBone 1 つが 1 つ）の数 */
+    val maxSpringChains: Int,
+    val maxColliders: Int,
 ) : CustomPacketPayload {
     override fun type(): CustomPacketPayload.Type<AvatarRulesS2C> = TYPE
 
@@ -149,16 +152,28 @@ data class AvatarRulesS2C(
         maxMaterials = maxMaterials.coerceIn(16, 4096),
         maxTextures = maxTextures.coerceIn(8, 4096),
         maxTextureMemoryBytes = maxTextureMemoryMiB.coerceIn(16, 2048) * 1024L * 1024L,
+        maxSpringChains = maxSpringChains.coerceIn(SPRING_RANGE.first, SPRING_RANGE.last),
+        maxColliders = maxColliders.coerceIn(SPRING_RANGE.first, SPRING_RANGE.last),
     )
 
     companion object {
         val TYPE = CustomPacketPayload.Type<AvatarRulesS2C>(KeshinMod.id("avatar_rules"))
+
+        /** 揺れものとコライダーの数の上限に選べる範囲 */
+        val SPRING_RANGE = 4..1024
+
         val CODEC = codec<AvatarRulesS2C>(
             { b, p ->
                 b.writeBoolean(p.requireLicenseConfirmed); b.writeVarInt(p.maxAvatarBytes); b.writeVarInt(p.maxTriangles)
                 b.writeVarInt(p.maxMeshes); b.writeVarInt(p.maxMaterials); b.writeVarInt(p.maxTextures); b.writeVarInt(p.maxTextureMemoryMiB)
+                b.writeVarInt(p.maxSpringChains); b.writeVarInt(p.maxColliders)
             },
-            { b -> AvatarRulesS2C(b.readBoolean(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt()) },
+            { b ->
+                AvatarRulesS2C(
+                    b.readBoolean(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readVarInt(),
+                    b.readVarInt(), b.readVarInt(),
+                )
+            },
         )
 
         /** サーバーから届く前に使う決まり。申告は求める側に倒す */
@@ -171,6 +186,8 @@ data class AvatarRulesS2C(
                 maxMaterials = it.maxMaterials,
                 maxTextures = it.maxTextures,
                 maxTextureMemoryMiB = (it.maxTextureMemoryBytes / (1024 * 1024)).toInt(),
+                maxSpringChains = it.maxSpringChains,
+                maxColliders = it.maxColliders,
             )
         }
     }
