@@ -20,6 +20,8 @@ object ModCreativeTabs {
                 .icon { ItemStack(ModItems.PEN.get()) }
                 .displayItems { _, output ->
                     output.accept(ModItems.MIRROR_BUTTON.get())
+                    output.accept(ModItems.WALL_MIRROR_SMALL.get())
+                    output.accept(ModItems.WALL_MIRROR_LARGE.get())
                     output.accept(ModItems.PEN.get())
                 }
                 .build()

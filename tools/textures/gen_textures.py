@@ -103,6 +103,50 @@ PEN_PALETTE = {
     "h": (255, 96, 176, 255),  # インク
 }
 
+# 壁ミラー（小は縦長、大は横に広い）
+WALL_MIRROR_SMALL = [
+    "................",
+    "....aaaaaaaa....",
+    "....abbbbbba....",
+    "....abccccba....",
+    "....abcdccba....",
+    "....abcddcba....",
+    "....abccddba....",
+    "....abcccdba....",
+    "....abccccba....",
+    "....abcdccba....",
+    "....abccdcba....",
+    "....abcccdba....",
+    "....abccccba....",
+    "....abbbbbba....",
+    "....aaaaaaaa....",
+    "................",
+]
+WALL_MIRROR_LARGE = [
+    "................",
+    ".aaaaaaaaaaaaaa.",
+    ".abbbbbbbbbbbba.",
+    ".abccccccccccba.",
+    ".abcdcccccdccba.",
+    ".abcddccccddcba.",
+    ".abccddccccddba.",
+    ".abcccddccccdba.",
+    ".abccccddccccba.",
+    ".abcccccddcccba.",
+    ".abccccccddccba.",
+    ".abcccccccddcba.",
+    ".abccccccccccba.",
+    ".abbbbbbbbbbbba.",
+    ".aaaaaaaaaaaaaa.",
+    "................",
+]
+WALL_MIRROR_PALETTE = {
+    "a": (60, 40, 28, 255),  # 枠の輪郭
+    "b": (150, 104, 62, 255),  # 枠
+    "c": (150, 196, 224, 255),  # 鏡
+    "d": (232, 246, 255, 255),  # 鏡の光
+}
+
 
 # ---------------------------------------------------------------- GUI
 def action_menu_ring(size: int = 128) -> Image.Image:
@@ -459,6 +503,8 @@ def main() -> None:
         palette = dict(BASE_PALETTE, L=color)
         save(grid_image(MIRROR_BUTTON, palette), f"block/mirror_button_{mode}.png")
     save(grid_image(PEN, PEN_PALETTE), "item/pen.png")
+    save(grid_image(WALL_MIRROR_SMALL, WALL_MIRROR_PALETTE), "item/wall_mirror_small.png")
+    save(grid_image(WALL_MIRROR_LARGE, WALL_MIRROR_PALETTE), "item/wall_mirror_large.png")
     save(action_menu_ring(), "gui/action_menu/ring.png")
     for n in range(1, 13):
         save(action_menu_sector(sectors=n), f"gui/action_menu/sector_{n}.png")

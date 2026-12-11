@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils
 import net.reiga7953.keshin.mod.network.KeshinNetwork
 import net.reiga7953.keshin.mod.registry.ModBlocks
 import net.reiga7953.keshin.mod.registry.ModCreativeTabs
+import net.reiga7953.keshin.mod.registry.ModEntities
 import net.reiga7953.keshin.mod.registry.ModItems
 import net.reiga7953.keshin.mod.server.AvatarServerService
 import net.minecraft.resources.Identifier
@@ -27,6 +28,7 @@ class KeshinMod(modBus: IEventBus, container: ModContainer) {
     init {
         ModBlocks.BLOCKS.register(modBus)
         ModItems.ITEMS.register(modBus)
+        ModEntities.ENTITIES.register(modBus)
         ModCreativeTabs.TABS.register(modBus)
         // Kotlin のラムダはイベント型を推論できないことがあるので、型を明示して登録する
         modBus.addListener(RegisterPayloadHandlersEvent::class.java, KeshinNetwork::register)

@@ -3,8 +3,12 @@ package net.reiga7953.keshin.mod.client
 import com.mojang.blaze3d.platform.InputConstants
 import net.reiga7953.keshin.mod.KeshinMod
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
+import net.reiga7953.keshin.mod.client.mirror.WallMirrors
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
+import net.reiga7953.keshin.mod.client.render.WallMirrorRenderer
+import net.reiga7953.keshin.mod.registry.ModEntities
 import net.minecraft.client.KeyMapping
+import net.minecraft.client.renderer.entity.EntityRendererProvider
 import net.neoforged.api.distmarker.Dist
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.fml.ModContainer
@@ -14,6 +18,7 @@ import net.neoforged.neoforge.client.gui.ConfigurationScreen
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent
 import net.neoforged.neoforge.client.event.ClientTickEvent
+import net.neoforged.neoforge.client.event.EntityRenderersEvent
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent
 import net.neoforged.neoforge.client.event.RenderFrameEvent
@@ -40,6 +45,9 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             e.registerAboveAll(KeshinMod.id("face_mirror")) { graphics, _ -> FaceMirror.renderHud(graphics) }
             e.registerAboveAll(KeshinMod.id("action_menu")) { graphics, delta -> ActionMenuOverlay.render(graphics, delta) }
         }
+        modBus.addListener(EntityRenderersEvent.RegisterRenderers::class.java) { e ->
+            e.registerEntityRenderer(ModEntities.WALL_MIRROR.get(), EntityRendererProvider { context -> WallMirrorRenderer(context) })
+        }
 
         val bus = NeoForge.EVENT_BUS
         // フレームの初め（描画状態を作り終え、描き始める前）。鏡はここで今のフレームのカメラで描く
@@ -47,6 +55,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             AvatarRenderHook.beginFrame()
             val partialTick = e.partialTick.getGameTimeDeltaPartialTick(false)
             FaceMirror.render(partialTick)
+            WallMirrors.render(partialTick)
         }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
             ActionMenuController.tick()

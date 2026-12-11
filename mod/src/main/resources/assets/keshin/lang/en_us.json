@@ -52,6 +52,9 @@
   "keshin.configuration.display": "Display",
   "keshin.configuration.display.button": "Open",
   "keshin.configuration.maxTextureSize": "Texture size limit for others' avatars (px)",
+  "item.keshin.wall_mirror_small": "Wall Mirror (1x2)",
+  "item.keshin.wall_mirror_large": "Wall Mirror (2x3)",
+  "entity.keshin.wall_mirror": "Wall Mirror",
   "message.keshin.face_mirror_on": "Face mirror: on",
   "message.keshin.face_mirror_off": "Face mirror: off"
 }
