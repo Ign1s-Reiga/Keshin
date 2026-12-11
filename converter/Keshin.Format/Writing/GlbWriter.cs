@@ -330,7 +330,9 @@ namespace Keshin.Format.Writing
                         if (m.Image >= a.Images.Count) throw new KeshinWriteException($"マテリアル {m.Name} の画像の番号が範囲外です");
                         pbr.Add("baseColorTexture", new JsonObject { { "index", Texture(m.Image, m.Sampler) } });
                     }
-                    if (pbr.Count > 0) o.Add("pbrMetallicRoughness", pbr);
+                    // glTF では書かないと金属（1）になり、ほかのビューアで金属に見えるので 0 を書く。読む側は使わない
+                    pbr.Add("metallicFactor", 0f);
+                    o.Add("pbrMetallicRoughness", pbr);
                     if (m.Emissive != Vector3.Zero) o.Add("emissiveFactor", Floats(m.Emissive));
                     if (m.AlphaMode == AlphaMode.Mask)
                     {

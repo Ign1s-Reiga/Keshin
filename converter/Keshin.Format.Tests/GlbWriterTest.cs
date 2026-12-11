@@ -76,6 +76,12 @@ public class GlbWriterTest
         Assert.Equal(0.3f, body.GetProperty("alphaCutoff").GetSingle());
         Assert.Equal(0.4f, body.GetProperty("extensions").GetProperty("KESHIN_materials_toon").GetProperty("shadeColorFactor")[1].GetSingle());
         Assert.True(json.GetProperty("materials")[1].GetProperty("extensions").TryGetProperty("KHR_materials_unlit", out _));
+        foreach (var material in json.GetProperty("materials").EnumerateArray())
+        {
+            var pbr = material.GetProperty("pbrMetallicRoughness");
+            Assert.Equal(0f, pbr.GetProperty("metallicFactor").GetSingle());
+            Assert.False(pbr.TryGetProperty("roughnessFactor", out _));
+        }
     }
 
     [Fact]
