@@ -1,12 +1,17 @@
 package net.reiga7953.keshin.mod.client
 
+import com.mojang.blaze3d.GpuFormat
 import com.mojang.blaze3d.platform.NativeImage
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.textures.AddressMode
 import com.mojang.blaze3d.textures.FilterMode
+import com.mojang.blaze3d.textures.GpuTexture
 import net.reiga7953.keshin.mod.KeshinMod
 import net.minecraft.client.Minecraft
+import net.minecraft.client.renderer.texture.AbstractTexture
 import net.minecraft.client.renderer.texture.DynamicTexture
+import net.minecraft.client.renderer.texture.MipmapGenerator
+import net.minecraft.client.renderer.texture.MipmapStrategy
 import net.minecraft.resources.Identifier
 import net.reiga7953.keshin.model.Image
 import net.reiga7953.keshin.model.ImageFormat
@@ -81,7 +86,7 @@ object AvatarTextures {
         createdThisFrame++
         val id = runCatching {
             val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/texture_${index}_${limit}_${u.ordinal}${v.ordinal}")
-            Minecraft.getInstance().textureManager.register(id, AvatarTexture(decode(image, limit), u, v))
+            Minecraft.getInstance().textureManager.register(id, AvatarTexture(mipmaps(id, decode(image, limit)), u, v))
             registered.getOrPut(avatar.hash) { ArrayList() } += id
             id
         }.onFailure { e -> KeshinMod.LOGGER.warn("テクスチャを登録できません: {}", e.toString()) }.getOrNull()
@@ -92,10 +97,42 @@ object AvatarTextures {
     /** 鏡写しの繰り返しは使えないので、ふつうの繰り返しにする */
     private fun address(wrap: Wrap): AddressMode = if (wrap == Wrap.CLAMP_TO_EDGE) AddressMode.CLAMP_TO_EDGE else AddressMode.REPEAT
 
-    /** 線形補間のテクスチャ（DynamicTexture は最近傍・繰り返しに決まっている） */
-    private class AvatarTexture(image: NativeImage, u: AddressMode, v: AddressMode) : DynamicTexture({ "keshin avatar texture" }, image) {
+    /**
+     * 1×1 になるまでの縮小版（ミップマップ）を作る。アバターは画面では小さく、大きなテクスチャをそのまま縮めて
+     * 読むとちらついて粗く見えるため。縮め方はバニラのアトラスと同じ MipmapGenerator（透明なところがあれば
+     * 切り抜きの見え方を保つやり方）
+     */
+    private fun mipmaps(name: Identifier, base: NativeImage): Array<NativeImage> {
+        val levels = 31 - Integer.numberOfLeadingZeros(minOf(base.width, base.height))
+        return MipmapGenerator.generateMipLevels(name, arrayOf(base), levels, MipmapStrategy.AUTO, 0f, base.computeTransparency())
+    }
+
+    /**
+     * ミップマップ付きの線形補間のテクスチャ（DynamicTexture は最近傍・ミップマップなしに決まっている）。
+     * 画像は GPU へ写した時点で手放す（どちらの描画の仕組みも、写すときに中身を写し取る）
+     */
+    private class AvatarTexture(levels: Array<NativeImage>, u: AddressMode, v: AddressMode) : AbstractTexture() {
         init {
-            sampler = RenderSystem.getSamplerCache().getSampler(u, v, FilterMode.LINEAR, FilterMode.LINEAR, false)
+            val device = RenderSystem.getDevice()
+            val base = levels[0]
+            val t = device.createTexture(
+                { "keshin avatar texture" },
+                GpuTexture.USAGE_COPY_DST or GpuTexture.USAGE_TEXTURE_BINDING,
+                GpuFormat.RGBA8_UNORM,
+                base.width,
+                base.height,
+                1,
+                levels.size,
+            )
+            texture = t
+            textureView = device.createTextureView(t)
+            sampler = RenderSystem.getSamplerCache().getSampler(u, v, FilterMode.LINEAR, FilterMode.LINEAR, levels.size > 1)
+            try {
+                val encoder = device.createCommandEncoder()
+                for ((level, image) in levels.withIndex()) encoder.writeToTexture(t, image, level, 0, 0, 0)
+            } finally {
+                levels.forEach { it.close() }
+            }
         }
     }
 
