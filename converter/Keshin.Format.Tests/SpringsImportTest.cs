@@ -1,0 +1,199 @@
+using System.Formats.Tar;
+using System.IO.Compression;
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Keshin.Cli;
+using Keshin.Format.Model;
+
+namespace Keshin.Format.Tests;
+
+public class SpringsImportTest
+{
+    /// <summary>Unity の書き出しスクリプトが書く形の PhysBone。値は既定のもの</summary>
+    private static JsonObject PhysBone(string name, string root, bool enabled = true, bool active = true) => new()
+    {
+        ["name"] = name,
+        ["enabled"] = enabled,
+        ["active"] = active,
+        ["version"] = 1,
+        ["integrationType"] = 1,
+        ["root"] = root,
+        ["ignore"] = new JsonArray(),
+        ["ignoreOtherPhysBones"] = true,
+        ["endpointPosition"] = TestGltf.Numbers(0, 0, 0),
+        ["multiChildType"] = 0,
+        ["pull"] = 0.2f,
+        ["spring"] = 0.7f,
+        ["stiffness"] = 0.3f,
+        ["gravity"] = 0.1f,
+        ["gravityFalloff"] = 1f,
+        ["immobile"] = 0.5f,
+        ["radius"] = 0.02f,
+        ["maxAngleX"] = 40f,
+        ["maxAngleZ"] = 20f,
+        ["maxStretch"] = 0f,
+        ["maxSquish"] = 0f,
+        ["stretchMotion"] = 0f,
+        ["immobileType"] = 1,
+        ["limitType"] = 0,
+        ["limitRotation"] = TestGltf.Numbers(0, 0, 0),
+        ["allowCollision"] = 1,
+        ["collisionFilter"] = new JsonObject { ["allowSelf"] = true, ["allowOthers"] = true },
+        ["colliders"] = new JsonArray(),
+        ["allowGrabbing"] = 1,
+        ["grabFilter"] = new JsonObject { ["allowSelf"] = true, ["allowOthers"] = true },
+        ["allowPosing"] = 0,
+        ["poseFilter"] = new JsonObject { ["allowSelf"] = true, ["allowOthers"] = true },
+        ["snapToHand"] = false,
+        ["grabMovement"] = 0.5f,
+        ["isAnimated"] = false,
+        ["resetWhenDisabled"] = false,
+        ["parameter"] = "",
+    };
+
+    private static JsonObject Collider(string name, string node, int shape = 0, bool enabled = true) => new()
+    {
+        ["name"] = name,
+        ["enabled"] = enabled,
+        ["active"] = true,
+        ["node"] = node,
+        ["shapeType"] = shape,
+        ["radius"] = 0.1f,
+        ["height"] = 0.4f,
+        ["position"] = TestGltf.Numbers(1, 2, 3),
+        ["rotation"] = TestGltf.Numbers(0.1f, 0.2f, 0.3f, 0.9f),
+        ["insideBounds"] = false,
+        ["bonesAsSpheres"] = true,
+        ["globalCollision"] = 0,
+    };
+
+    private static SpringsImport.Source Parse(JsonArray springs, JsonArray? colliders = null) =>
+        SpringsImport.Parse(Encoding.UTF8.GetBytes(new JsonObject
+        {
+            ["format"] = "keshin-springs-unity",
+            ["version"] = 1,
+            ["springs"] = springs,
+            ["colliders"] = colliders ?? new JsonArray(),
+        }.ToJsonString()), "test");
+
+    private static void Close(Vector3 expected, Vector3 actual) =>
+        Assert.True(Vector3.Distance(expected, actual) < 1e-5f, $"{expected} != {actual}");
+
+    [Fact]
+    public void TurnsUnityValuesIntoKeshinOnes()
+    {
+        var p = PhysBone("Hair", "Head/Hair");
+        p["endpointPosition"] = TestGltf.Numbers(1, 2, 3);
+        p["limitType"] = 3;
+        p["limitRotation"] = TestGltf.Numbers(10, 20, 30);
+        p["parameter"] = "Hair";
+        p["allowPosing"] = 2;
+        p["poseFilter"] = new JsonObject { ["allowSelf"] = false, ["allowOthers"] = true };
+        p["pullCurve"] = new JsonArray(0f, 0.5f, null, 1f, 1f, 1f, 1f, 1f, 2f, 3f, 0f, 0f);
+        var s = Parse(new JsonArray(p), new JsonArray(Collider("Head", "Head"))).Springs[0].Spring;
+
+        Assert.Equal(PhysBoneVersion.V1_1, s.Version);
+        Assert.Equal(Integration.Advanced, s.Integration);
+        Assert.Equal(ImmobileType.World, s.ImmobileType);
+        Close(new Vector3(-1, 2, 3), s.Endpoint!.Value);
+        Assert.Equal(0.7f, s.SpringForce.Value);
+        Assert.Equal(0.7f, s.Momentum.Value);
+        Assert.Equal(LimitType.Polar, s.Limit!.Type);
+        Assert.Equal(40f, s.Limit.MaxAngle.Value);
+        Assert.Equal(40f, s.Limit.MaxPitch.Value);
+        Assert.Equal(20f, s.Limit.MaxYaw.Value);
+        Close(new Vector3(10, -20, -30), s.Limit.Rotation);
+        Assert.Equal("Hair", s.Parameter);
+        Assert.Equal(Permission.All, s.AllowGrabbing);
+        Assert.Equal(Permission.Others, s.AllowPosing);
+        // 段差の傾き（null）は無限大、位置が 0～1 の外のキーは落とす
+        Assert.Equal(new[] { 0f, 0.5f, float.PositiveInfinity, 1f, 1f, 1f, 1f, 1f }, s.Pull.Curve);
+    }
+
+    [Fact]
+    public void MirrorsColliders()
+    {
+        var c = Parse(new JsonArray(), new JsonArray(Collider("Head", "Head", shape: 1))).Colliders[0].Collider;
+        Assert.Equal(ColliderShape.Capsule, c.Shape);
+        Close(new Vector3(-1, 2, 3), c.Position);
+        Assert.Equal(new Quaternion(0.1f, -0.2f, -0.3f, 0.9f), c.Rotation);
+        Assert.True(c.BonesAsSphere);
+        Assert.False(c.Global);
+    }
+
+    [Fact]
+    public void KeepsOnlyWorkingPhysBonesAndTheCollidersTheyUse()
+    {
+        var hair = PhysBone("Hair", "Spine/Head");
+        hair["ignore"] = new JsonArray("Spine/Head/Ribbon", "Spine/Head");
+        hair["colliders"] = TestGltf.Ints(2, 1, 3);
+        var global = Collider("Hand", "LeftHand");
+        global["globalCollision"] = 1;
+        var source = Parse(
+            new JsonArray(hair, PhysBone("Off", "Spine", enabled: false), PhysBone("Hidden", "Spine", active: false), PhysBone("Lost", "Tail")),
+            new JsonArray(Collider("Unused", "Spine"), Collider("Disabled", "Head", enabled: false), Collider("Head", "Head"), Collider("Nowhere", "Wing"), global));
+        var avatar = new Avatar();
+        var nodes = new[] { "Hips", "Spine", "Head", "LeftHand" };
+        foreach (var n in nodes) avatar.Nodes.Add(new Node(n));
+        var warnings = new List<string>();
+        SpringsImport.Apply(source, avatar, path => Array.IndexOf(nodes, path.Split('/').Last()), warnings);
+
+        var s = Assert.Single(avatar.Springs.Springs);
+        Assert.Equal("Hair", s.Name);
+        Assert.Equal(2, s.Root);
+        Assert.Equal(new[] { 2 }, s.Ignore);
+        Assert.Equal(new[] { "Head", "Hand" }, avatar.Springs.Colliders.Select(c => c.Name));
+        Assert.Equal(new[] { 0 }, s.Colliders);
+        Assert.Equal(2, avatar.Springs.Colliders[0].Node);
+        Assert.Equal(3, avatar.Springs.Colliders[1].Node);
+        Assert.Contains(warnings, w => w.Contains("ignore のうち、glb に見つからない骨 1 個"));
+        Assert.Contains(warnings, w => w.Contains("無効か、表示されていない PhysBone 2 個は入れませんでした（「Off」、「Hidden」）"));
+        Assert.Contains(warnings, w => w.Contains("根元の骨が glb に見つからない PhysBone 1 個は入れませんでした（「Lost（Tail）」）"));
+        Assert.Contains(warnings, w => w.Contains("コライダーへの参照 2 個を外しました"));
+    }
+
+    [Fact]
+    public void RejectsFilesFromSomewhereElse()
+    {
+        var e = Assert.Throws<ConvertException>(() => SpringsImport.Parse(Encoding.UTF8.GetBytes("{\"springs\": []}"), "x.json"));
+        Assert.Contains("format が keshin-springs-unity", e.Message);
+        var broken = PhysBone("Hair", "Head");
+        broken.Remove("pull");
+        Assert.Contains("pull がありません", Assert.Throws<ConvertException>(() => Parse(new JsonArray(broken))).Message);
+    }
+
+    [Fact]
+    public void CliWritesSpringsJson()
+    {
+        var dir = Directory.CreateTempSubdirectory("keshin-cli-").FullName;
+        var input = Path.Combine(dir, "avatar.glb");
+        File.WriteAllBytes(input, TestGltf.HumanoidAvatar().Build());
+        var map = Path.Combine(dir, "humanoid.json");
+        File.WriteAllText(map, TestGltf.HumanoidMapJson());
+        var springs = Path.Combine(dir, "springs-unity.json");
+        File.WriteAllText(springs, new JsonObject
+        {
+            ["format"] = "keshin-springs-unity",
+            ["version"] = 1,
+            ["springs"] = new JsonArray(PhysBone("Arm", "Spine/LeftUpperArm")),
+            ["colliders"] = new JsonArray(),
+        }.ToJsonString());
+
+        var output = new StringWriter();
+        var error = new StringWriter();
+        Assert.True(Program.Run(new[] { input, "--humanoid", map, "--springs", springs }, output, error) == 0, error.ToString());
+        Assert.Contains("揺れもの 1、コライダー 0", output.ToString());
+        using var tar = new TarReader(new GZipStream(File.OpenRead(Path.Combine(dir, "avatar.keshin")), CompressionMode.Decompress));
+        for (var e = tar.GetNextEntry(); e != null; e = tar.GetNextEntry())
+        {
+            if (e.Name != "springs.json") continue;
+            var spring = JsonDocument.Parse(e.DataStream!).RootElement.GetProperty("springs")[0];
+            Assert.Equal("3-LeftUpperArm", spring.GetProperty("root").GetString());
+            Assert.Equal("1.1", spring.GetProperty("version").GetString());
+            return;
+        }
+        Assert.Fail("springs.json がありません");
+    }
+}

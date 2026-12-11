@@ -36,6 +36,7 @@ public sealed class GltfImporter
     private List<G.Node> nodes = new List<G.Node>();
     private int[] parents = Array.Empty<int>();
     private Matrix4x4[]? worlds;
+    private string[]? paths;
 
     public GltfImporter(G.ModelRoot model, ImportOptions options)
     {
@@ -86,6 +87,11 @@ public sealed class GltfImporter
         Materials();
         Meshes();
         Humanoid();
+        if (options.Springs != null)
+        {
+            // 骨が見つからないか、いくつも当てはまるものは入れない（SpringsImport が警告する）
+            SpringsImport.Apply(options.Springs, avatar, path => FindByPath(path) is { Count: 1 } m ? m[0] : -1, Warnings);
+        }
         avatar.Meta.Name = options.Name;
         avatar.Meta.Author = options.Author;
         avatar.Meta.Source = "gltf";
@@ -567,13 +573,34 @@ public sealed class GltfImporter
 
     // ------------------------------------------------------------ Humanoid と身長
 
+    /// <summary>ノードの道筋（シーンの根からのノードの名前を / でつないだもの）</summary>
+    private string[] Paths()
+    {
+        if (paths != null) return paths;
+        var result = new string[avatar.Nodes.Count];
+        string PathOf(int i) => result[i] ??= parents[i] < 0 ? avatar.Nodes[i].Name : PathOf(parents[i]) + "/" + avatar.Nodes[i].Name;
+        for (var i = 0; i < result.Length; i++) PathOf(i);
+        return paths = result;
+    }
+
+    /// <summary>「/」を含めば道筋の末尾で、含まなければ名前で探す。当てはまるノードの番号をすべて返す</summary>
+    private List<int> FindByPath(string value)
+    {
+        var all = Paths();
+        var byPath = value.Contains('/');
+        var matches = new List<int>();
+        if (value.Length == 0) return matches;
+        for (var i = 0; i < avatar.Nodes.Count; i++)
+        {
+            var hit = byPath ? all[i] == value || all[i].EndsWith("/" + value, StringComparison.Ordinal) : avatar.Nodes[i].Name == value;
+            if (hit) matches.Add(i);
+        }
+        return matches;
+    }
+
     private void Humanoid()
     {
         if (options.Humanoid == null) throw new ConvertException("Humanoid の骨の対応がありません。--humanoid で対応表（骨の名前からノードの名前へ）を渡してください");
-        // ノードの道筋（シーンの根からのノードの名前を / でつないだもの）
-        var paths = new string[avatar.Nodes.Count];
-        string PathOf(int i) => paths[i] ??= parents[i] < 0 ? avatar.Nodes[i].Name : PathOf(parents[i]) + "/" + avatar.Nodes[i].Name;
-        for (var i = 0; i < paths.Length; i++) PathOf(i);
         var unknown = new List<string>();
         foreach (var kv in options.Humanoid)
         {
@@ -582,18 +609,11 @@ public sealed class GltfImporter
                 unknown.Add(kv.Key);
                 continue;
             }
-            // 「/」を含めば道筋の末尾で、含まなければ名前で探す
-            var byPath = kv.Value.Contains('/');
-            var matches = new List<int>();
-            for (var i = 0; i < avatar.Nodes.Count; i++)
-            {
-                var hit = byPath ? paths[i] == kv.Value || paths[i].EndsWith("/" + kv.Value, StringComparison.Ordinal) : avatar.Nodes[i].Name == kv.Value;
-                if (hit) matches.Add(i);
-            }
+            var matches = FindByPath(kv.Value);
             if (matches.Count == 0) throw new ConvertException($"対応表の {kv.Key} のノード「{kv.Value}」が見つかりません");
             if (matches.Count > 1)
             {
-                var where = string.Join("、", matches.Take(3).Select(i => $"「{paths[i]}」"));
+                var where = string.Join("、", matches.Take(3).Select(i => $"「{Paths()[i]}」"));
                 throw new ConvertException($"対応表の {kv.Key} のノード「{kv.Value}」に当てはまるノードが {matches.Count} 個あります（{where}）。親の名前から「親/ノード」のように書くと区別できます");
             }
             avatar.Humanoid[bone] = matches[0];

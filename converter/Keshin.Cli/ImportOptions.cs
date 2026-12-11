@@ -19,6 +19,9 @@ public sealed class ImportOptions
     /// <summary>Humanoid の骨の名前（`hips` など）からノードの名前への対応。並びはファイルのとおり</summary>
     public List<KeyValuePair<string, string>>? Humanoid { get; set; }
 
+    /// <summary>Unity の書き出しスクリプトが書いた揺れもの（springs-unity.json）。null なら揺れものを入れない</summary>
+    public SpringsImport.Source? Springs { get; set; }
+
     /// <summary>対応表の JSON（`{"hips": "ノードの名前", ...}`）を読む</summary>
     public static List<KeyValuePair<string, string>> ReadHumanoidMap(string path)
     {
