@@ -1,0 +1,268 @@
+using System;
+using System.Collections.Generic;
+using Keshin.Format.Import;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Animations;
+
+namespace Keshin.Unity
+{
+    /// <summary>値の木のオブジェクト</summary>
+    internal sealed class Tree : Dictionary<string, object?>
+    {
+    }
+
+    /// <summary>
+    /// PhysBone とそのコライダー、Unity のコンストレイントを、Keshin.Format の <see cref="UnitySprings"/>・<see cref="UnityConstraints"/> が読む値の木にする。
+    /// 木の形は tools/unity-export の書き出しスクリプトが書く JSON と同じ（値は Unity の座標系のまま。右手系への直しは Keshin.Format がする）。
+    /// VRChat SDK の型は参照せず、シリアライズされた欄を名前で読む
+    /// </summary>
+    internal static class ComponentTrees
+    {
+        private const string PhysBoneType = "VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone";
+        private const string ColliderType = "VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider";
+        private const string VrcConstraintPrefix = "VRC.SDK3.Dynamics.Constraint.Components.";
+
+        /// <summary>数値と、鎖の位置ごとの倍率の曲線（`&lt;名前&gt;Curve`）を持つ欄</summary>
+        private static readonly string[] Values =
+        {
+            "pull", "spring", "stiffness", "gravity", "gravityFalloff", "immobile", "radius",
+            "maxAngleX", "maxAngleZ", "maxStretch", "maxSquish", "stretchMotion",
+        };
+
+        public static Tree Springs(GameObject avatar)
+        {
+            var springs = new List<MonoBehaviour>();
+            var colliders = new List<MonoBehaviour>();
+            foreach (var c in avatar.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (c == null) continue;
+                var type = c.GetType().FullName;
+                if (type == PhysBoneType) springs.Add(c);
+                else if (type == ColliderType) colliders.Add(c);
+            }
+            var colliderIndex = new Dictionary<UnityEngine.Object, int>();
+            for (var i = 0; i < colliders.Count; i++) colliderIndex[colliders[i]] = i;
+            var springList = new List<object?>();
+            foreach (var c in springs) springList.Add(Spring(avatar.transform, c, colliderIndex));
+            var colliderList = new List<object?>();
+            foreach (var c in colliders) colliderList.Add(Collider(avatar.transform, c));
+            return new Tree { ["format"] = UnitySprings.Format, ["version"] = 1, ["springs"] = springList, ["colliders"] = colliderList };
+        }
+
+        private static Tree Spring(Transform avatar, MonoBehaviour c, Dictionary<UnityEngine.Object, int> colliderIndex)
+        {
+            var so = new SerializedObject(c);
+            SerializedProperty P(string name) => Prop(so, name, "PhysBone");
+            var root = P("rootTransform").objectReferenceValue as Transform;
+            var ignore = new List<object?>();
+            var ignoreList = P("ignoreTransforms");
+            for (var i = 0; i < ignoreList.arraySize; i++)
+            {
+                if (ignoreList.GetArrayElementAtIndex(i).objectReferenceValue is Transform t) ignore.Add(TransformPaths.OrOutside(t, avatar));
+            }
+            var colliders = new List<object?>();
+            var list = P("colliders");
+            for (var i = 0; i < list.arraySize; i++)
+            {
+                var target = list.GetArrayElementAtIndex(i).objectReferenceValue;
+                if (target != null && colliderIndex.TryGetValue(target, out var index)) colliders.Add(index);
+            }
+            var o = new Tree
+            {
+                ["name"] = c.gameObject.name,
+                ["enabled"] = c.enabled,
+                ["active"] = c.gameObject.activeInHierarchy,
+                ["version"] = Int(P("version")),
+                ["integrationType"] = Int(P("integrationType")),
+                ["root"] = TransformPaths.OrOutside(root != null ? root : c.transform, avatar),
+                ["ignore"] = ignore,
+                ["ignoreOtherPhysBones"] = P("ignoreOtherPhysBones").boolValue,
+                ["endpointPosition"] = Vec(P("endpointPosition").vector3Value),
+                ["multiChildType"] = Int(P("multiChildType")),
+                ["immobileType"] = Int(P("immobileType")),
+                ["limitType"] = Int(P("limitType")),
+                ["limitRotation"] = Vec(P("limitRotation").vector3Value),
+                ["allowCollision"] = Int(P("allowCollision")),
+                ["colliders"] = colliders,
+                ["allowGrabbing"] = Int(P("allowGrabbing")),
+                ["allowPosing"] = Int(P("allowPosing")),
+                ["snapToHand"] = P("snapToHand").boolValue,
+                ["grabMovement"] = P("grabMovement").floatValue,
+                ["isAnimated"] = P("isAnimated").boolValue,
+                ["resetWhenDisabled"] = P("resetWhenDisabled").boolValue,
+                ["parameter"] = P("parameter").stringValue ?? "",
+            };
+            foreach (var name in Values)
+            {
+                o[name] = P(name).floatValue;
+                Curve(o, P(name + "Curve"), name + "Curve");
+            }
+            foreach (var axis in new[] { "X", "Y", "Z" }) Curve(o, P("limitRotation" + axis + "Curve"), "limitRotation" + axis + "Curve");
+            Filter(o, so, "collisionFilter");
+            Filter(o, so, "grabFilter");
+            Filter(o, so, "poseFilter");
+            return o;
+        }
+
+        private static Tree Collider(Transform avatar, MonoBehaviour c)
+        {
+            var so = new SerializedObject(c);
+            SerializedProperty P(string name) => Prop(so, name, "コライダー");
+            var root = P("rootTransform").objectReferenceValue as Transform;
+            var q = P("rotation").quaternionValue;
+            return new Tree
+            {
+                ["name"] = c.gameObject.name,
+                ["enabled"] = c.enabled,
+                ["active"] = c.gameObject.activeInHierarchy,
+                ["node"] = TransformPaths.OrOutside(root != null ? root : c.transform, avatar),
+                ["shapeType"] = Int(P("shapeType")),
+                ["radius"] = P("radius").floatValue,
+                ["height"] = P("height").floatValue,
+                ["position"] = Vec(P("position").vector3Value),
+                ["rotation"] = new List<object?> { q.x, q.y, q.z, q.w },
+                ["insideBounds"] = P("insideBounds").boolValue,
+                ["bonesAsSpheres"] = P("bonesAsSpheres").boolValue,
+                ["globalCollision"] = Int(P("globalCollision")),
+            };
+        }
+
+        /// <summary>Unity のコンストレイントと、まだ写さない VRChat Constraints の数</summary>
+        public static (Tree Tree, int VrcSkipped) Constraints(GameObject avatar)
+        {
+            var list = new List<object?>();
+            foreach (var c in avatar.GetComponentsInChildren<Behaviour>(true))
+            {
+                if (c is IConstraint) list.Add(Constraint(avatar.transform, c));
+            }
+            var vrc = 0;
+            foreach (var c in avatar.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (c != null && c.GetType().FullName!.StartsWith(VrcConstraintPrefix, StringComparison.Ordinal)) vrc++;
+            }
+            return (new Tree { ["format"] = UnityConstraints.Format, ["version"] = 1, ["constraints"] = list }, vrc);
+        }
+
+        private static Tree Constraint(Transform avatar, Behaviour c)
+        {
+            var ic = (IConstraint)c;
+            var sources = new List<object?>();
+            for (var i = 0; i < ic.sourceCount; i++)
+            {
+                var s = ic.GetSource(i);
+                var so = new Tree { ["weight"] = s.weight };
+                if (s.sourceTransform != null) so["node"] = TransformPaths.OrOutside(s.sourceTransform, avatar);
+                sources.Add(so);
+            }
+            var o = new Tree
+            {
+                ["type"] = c switch
+                {
+                    PositionConstraint _ => "position",
+                    RotationConstraint _ => "rotation",
+                    ScaleConstraint _ => "scale",
+                    ParentConstraint _ => "parent",
+                    AimConstraint _ => "aim",
+                    LookAtConstraint _ => "lookAt",
+                    _ => c.GetType().Name,
+                },
+                ["name"] = c.gameObject.name,
+                ["enabled"] = c.enabled,
+                ["active"] = c.gameObject.activeInHierarchy,
+                ["isActive"] = ic.constraintActive,
+                ["locked"] = ic.locked,
+                ["node"] = TransformPaths.OrOutside(c.transform, avatar),
+                ["weight"] = ic.weight,
+                ["sources"] = sources,
+            };
+            switch (c)
+            {
+                case PositionConstraint p:
+                    o["translationAtRest"] = Vec(p.translationAtRest);
+                    o["translationOffset"] = Vec(p.translationOffset);
+                    o["translationAxis"] = Axes(p.translationAxis);
+                    break;
+                case RotationConstraint r:
+                    o["rotationAtRest"] = Vec(r.rotationAtRest);
+                    o["rotationOffset"] = Vec(r.rotationOffset);
+                    o["rotationAxis"] = Axes(r.rotationAxis);
+                    break;
+                case ScaleConstraint s:
+                    o["scaleAtRest"] = Vec(s.scaleAtRest);
+                    o["scaleOffset"] = Vec(s.scaleOffset);
+                    o["scalingAxis"] = Axes(s.scalingAxis);
+                    break;
+                case ParentConstraint p:
+                    o["translationAtRest"] = Vec(p.translationAtRest);
+                    o["rotationAtRest"] = Vec(p.rotationAtRest);
+                    var positions = new List<object?>();
+                    foreach (var v in p.translationOffsets) positions.Add(Vec(v));
+                    o["translationOffsets"] = positions;
+                    var rotations = new List<object?>();
+                    foreach (var v in p.rotationOffsets) rotations.Add(Vec(v));
+                    o["rotationOffsets"] = rotations;
+                    o["translationAxis"] = Axes(p.translationAxis);
+                    o["rotationAxis"] = Axes(p.rotationAxis);
+                    break;
+                case AimConstraint a:
+                    o["rotationAtRest"] = Vec(a.rotationAtRest);
+                    o["rotationOffset"] = Vec(a.rotationOffset);
+                    o["rotationAxis"] = Axes(a.rotationAxis);
+                    o["aimVector"] = Vec(a.aimVector);
+                    o["upVector"] = Vec(a.upVector);
+                    o["worldUpType"] = a.worldUpType.ToString();
+                    o["worldUpVector"] = Vec(a.worldUpVector);
+                    if (a.worldUpObject != null) o["worldUpObject"] = TransformPaths.OrOutside(a.worldUpObject, avatar);
+                    break;
+                case LookAtConstraint l:
+                    o["rotationAtRest"] = Vec(l.rotationAtRest);
+                    o["rotationOffset"] = Vec(l.rotationOffset);
+                    o["roll"] = l.roll;
+                    o["useUpObject"] = l.useUpObject;
+                    if (l.worldUpObject != null) o["worldUpObject"] = TransformPaths.OrOutside(l.worldUpObject, avatar);
+                    break;
+            }
+            return o;
+        }
+
+        private static SerializedProperty Prop(SerializedObject so, string name, string what) =>
+            so.FindProperty(name) ?? throw new ExportException($"{what}に {name} の欄がありません（VRChat SDK の版が想定と違います）");
+
+        /// <summary>enum・整数・真偽を整数で（古い SDK の真偽の欄は 0 か 1）</summary>
+        private static int Int(SerializedProperty p) => p.propertyType == SerializedPropertyType.Boolean ? (p.boolValue ? 1 : 0) : p.intValue;
+
+        private static List<object?> Vec(Vector3 v) => new List<object?> { v.x, v.y, v.z };
+
+        private static List<object?> Axes(Axis axis) => new List<object?> { (axis & Axis.X) != 0, (axis & Axis.Y) != 0, (axis & Axis.Z) != 0 };
+
+        /// <summary>キーがあれば (位置, 値, 入りの傾き, 出の傾き) を並べる。無限大の傾き（段差）は null</summary>
+        private static void Curve(Tree o, SerializedProperty p, string key)
+        {
+            var curve = p.animationCurveValue;
+            if (curve == null || curve.length == 0) return;
+            var keys = new List<object?>();
+            foreach (var k in curve.keys)
+            {
+                keys.Add(k.time);
+                keys.Add(k.value);
+                keys.Add(float.IsInfinity(k.inTangent) || float.IsNaN(k.inTangent) ? (object?)null : k.inTangent);
+                keys.Add(float.IsInfinity(k.outTangent) || float.IsNaN(k.outTangent) ? (object?)null : k.outTangent);
+            }
+            o[key] = keys;
+        }
+
+        /// <summary>「Other」を選んだときの相手の絞り込み</summary>
+        private static void Filter(Tree o, SerializedObject so, string name)
+        {
+            var p = so.FindProperty(name);
+            if (p == null) return;
+            var f = new Tree();
+            var self = p.FindPropertyRelative("allowSelf");
+            var others = p.FindPropertyRelative("allowOthers");
+            if (self != null) f["allowSelf"] = self.boolValue;
+            if (others != null) f["allowOthers"] = others.boolValue;
+            o[name] = f;
+        }
+    }
+}

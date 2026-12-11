@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using Keshin.Format;
+using Keshin.Format.Images;
+using Keshin.Format.Import;
+using Keshin.Format.Writing;
+using UnityEngine;
+using K = Keshin.Format.Model;
+using Object = UnityEngine.Object;
+
+namespace Keshin.Unity
+{
+    /// <summary>書き出せないときに投げる。メッセージはそのまま利用者に見せる</summary>
+    public sealed class ExportException : Exception
+    {
+        public ExportException(string message) : base(message)
+        {
+        }
+    }
+
+    public sealed class ExportSettings
+    {
+        public string Name { get; set; } = "";
+        public string Author { get; set; } = "";
+
+        /// <summary>元アバターの利用規約を確認したと申告したか</summary>
+        public bool LicenseConfirmed { get; set; }
+
+        /// <summary>基準身長（m）。null なら初期姿勢でのメッシュの高さ</summary>
+        public float? Height { get; set; }
+
+        /// <summary>真ならテクスチャを PNG で書く（大きくなるが劣化しない）。偽なら JPEG（透明度は別の PNG）</summary>
+        public bool Png { get; set; }
+
+        /// <summary>真なら、受け取る側で上げられる上限を超えても書き出す（超えたものは <see cref="ExportResult.OverLimits"/> に入る）</summary>
+        public bool AllowOverLimits { get; set; }
+
+        /// <summary>枠ごとのモーション（<see cref="MotionSlots"/> の番号）。null の枠は Mod に同梱したものを使う</summary>
+        public AnimationClip?[] Motions { get; set; } = new AnimationClip?[MotionSlots.Count];
+    }
+
+    public sealed class ExportResult
+    {
+        public ExportResult(byte[] file, K.Avatar avatar, List<string> warnings, List<string> overLimits)
+        {
+            File = file;
+            Avatar = avatar;
+            Warnings = warnings;
+            OverLimits = overLimits;
+        }
+
+        public byte[] File { get; }
+        public K.Avatar Avatar { get; }
+        public List<string> Warnings { get; }
+        public List<string> OverLimits { get; }
+
+        public int Triangles => Avatar.Meshes.Sum(m => m.Primitives.Sum(p => p.Indices.Length / 3));
+        public int Vertices => Avatar.Meshes.Sum(m => m.Primitives.Sum(p => p.VertexCount));
+    }
+
+    /// <summary>
+    /// アバターを `.keshin` にする（設計書「変換の流れ（Unity アドオン）」）。
+    /// 複製を作り、NDMF が入っていれば組み立て処理を走らせ、複製から読んで書き、最後に複製を消す。元のアバターには触らない
+    /// </summary>
+    public static class KeshinExporter
+    {
+        public static ExportResult Export(GameObject avatar, ExportSettings settings)
+        {
+            var warnings = new List<string>();
+            var clone = Object.Instantiate(avatar);
+            clone.name = avatar.name;
+            clone.SetActive(true);
+            var ndmf = false;
+            try
+            {
+                ndmf = Ndmf.Process(clone, warnings);
+                var reader = new AvatarReader(clone, warnings);
+                reader.Read();
+                var a = reader.Avatar;
+                a.Meta.Name = settings.Name.Length > 0 ? settings.Name : avatar.name;
+                a.Meta.Author = settings.Author;
+                a.Meta.Source = "unity";
+                a.Meta.LicenseConfirmed = settings.LicenseConfirmed;
+
+                Run(() => UnitySprings.Apply(UnitySprings.Parse(ComponentTrees.Springs(clone), "PhysBone"), a, reader.Find, warnings));
+                var (constraints, vrc) = ComponentTrees.Constraints(clone);
+                Run(() => UnityConstraints.Apply(UnityConstraints.Parse(constraints, "コンストレイント"), a, reader.Find, warnings));
+                if (vrc > 0) warnings.Add($"VRChat Constraints {vrc} 個は、まだ写しません（次の版で扱います）");
+
+                if (settings.Motions.Any(m => m != null)) MotionBaker.Bake(clone, reader, settings.Motions, warnings);
+
+                Images(reader, settings.Png, warnings);
+                var height = settings.Height ?? K.AvatarGeometry.RestHeight(a);
+                if (!(height > 0f)) throw new ExportException("初期姿勢でのメッシュの高さが 0 なので、基準身長を決められません。基準身長を入れてください");
+                a.Meta.BaseHeight = height;
+
+                var overLimits = new List<string>();
+                var file = KeshinWriter.Write(a, overLimits: settings.AllowOverLimits ? overLimits : null);
+                return new ExportResult(file, a, warnings, overLimits);
+            }
+            finally
+            {
+                Object.DestroyImmediate(clone);
+                if (ndmf) Ndmf.Clean();
+            }
+        }
+
+        private static void Run(Action read)
+        {
+            try
+            {
+                read();
+            }
+            catch (ImportException e)
+            {
+                throw new ExportException(e.Message);
+            }
+        }
+
+        /// <summary>テクスチャの画素を読み、1 辺の上限とメモリの予算に収めて符号化する（CLI の ImageProcessing と同じ決まり）</summary>
+        private static void Images(AvatarReader reader, bool png, List<string> warnings)
+        {
+            var codec = new UnityImageCodec();
+            var limits = KeshinLimits.Default;
+            var rgba = new List<RgbaImage>();
+            foreach (var t in reader.Textures) rgba.Add(UnityImages.Read(t));
+            var sizes = rgba.Select(i => (i.Width, i.Height)).ToList();
+            var fitted = ImageBudget.Fit(sizes, limits.MaxTextureSize, limits.MaxTextureMemoryBytes);
+            var resized = new List<string>();
+            for (var i = 0; i < rgba.Count; i++)
+            {
+                var image = rgba[i];
+                if (fitted[i] != (image.Width, image.Height))
+                {
+                    resized.Add($"「{reader.Textures[i].name}」{image.Width}×{image.Height}→{fitted[i].Width}×{fitted[i].Height}");
+                    image = ImageResize.Downscale(image, fitted[i].Width, fitted[i].Height);
+                }
+                reader.Avatar.Images.Add(ImageEncoder.Encode(codec, image, png ? K.ImageFormat.Png : K.ImageFormat.Jpeg));
+            }
+            if (resized.Count > 0) warnings.Add($"テクスチャ {resized.Count} 枚を縮めました（{string.Join("、", resized.Take(3))}{(resized.Count > 3 ? " など" : "")}）");
+        }
+    }
+
+    /// <summary>NDMF（Modular Avatar などの組み立て処理）が入っていれば、型を名前で探して呼ぶ</summary>
+    internal static class Ndmf
+    {
+        private const string ProcessorType = "nadena.dev.ndmf.AvatarProcessor";
+
+        private static Type? Processor() => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(ProcessorType, false)).FirstOrDefault(t => t != null);
+
+        /// <summary>組み立て処理を走らせたら真</summary>
+        public static bool Process(GameObject clone, List<string> warnings)
+        {
+            var type = Processor();
+            var method = type?.GetMethod("ProcessAvatar", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(GameObject) }, null);
+            if (method == null) return false;
+            try
+            {
+                method.Invoke(null, new object[] { clone });
+                return true;
+            }
+            catch (TargetInvocationException e)
+            {
+                warnings.Add($"NDMF の組み立て処理で問題がありました（組み立て前の形で読みます）: {e.InnerException?.Message ?? e.Message}");
+                return true;
+            }
+        }
+
+        public static void Clean()
+        {
+            Processor()?.GetMethod("CleanTemporaryAssets", BindingFlags.Public | BindingFlags.Static, null, Type.EmptyTypes, null)?.Invoke(null, null);
+        }
+    }
+}
