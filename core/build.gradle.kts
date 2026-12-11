@@ -15,4 +15,9 @@ tasks.test {
     useJUnitPlatform()
     // C# の変換ツールが書いた見本（samples/）を読むテストがあるので、見本が変われば走り直す
     inputs.dir(rootProject.file("samples"))
+    // 手元の .keshin を読んで確かめる（CheckFileTest）: ./gradlew :core:test --tests "*CheckFileTest*" -Dkeshin.check=<ファイル>
+    providers.systemProperty("keshin.check").orNull?.let { path ->
+        systemProperty("keshin.check", path)
+        inputs.file(path)
+    }
 }
