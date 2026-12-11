@@ -1,0 +1,195 @@
+package net.reiga7953.keshin.constraint
+
+import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.math.Quat
+import net.reiga7953.keshin.math.Transform
+import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.model.Avatar
+import net.reiga7953.keshin.model.AvatarMeta
+import net.reiga7953.keshin.model.Constraint
+import net.reiga7953.keshin.model.ConstraintSource
+import net.reiga7953.keshin.model.ConstraintType
+import net.reiga7953.keshin.model.Constraints
+import net.reiga7953.keshin.model.Gimmick
+import net.reiga7953.keshin.model.Humanoid
+import net.reiga7953.keshin.model.Node
+import net.reiga7953.keshin.model.Springs
+import net.reiga7953.keshin.model.WorldUp
+import net.reiga7953.keshin.skin.Skinner
+import kotlin.math.PI
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertTrue
+
+class ConstraintSolverTest {
+    private val up = Vec3.UP
+
+    /**
+     * 0 root、1 a (1, 0, 0)、2 b (0, 1, 0)、3 target (0, 0, 2)、4 driven（原点）、5 child（driven の子、(0, 0, 1)）。
+     * driven の親は root。[rest] で初期姿勢を替えられる
+     */
+    private fun avatar(constraints: List<Constraint>, rest: Map<Int, Transform> = emptyMap()): Avatar {
+        val parents = listOf(-1, 0, 0, 0, 0, 4)
+        val defaults = listOf(Transform(), Transform(Vec3(1f, 0f, 0f)), Transform(Vec3(0f, 1f, 0f)), Transform(Vec3(0f, 0f, 2f)), Transform(), Transform(Vec3(0f, 0f, 1f)))
+        val nodes = parents.indices.map { i ->
+            Node("n$i", parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rest[i] ?: defaults[i], -1)
+        }
+        return Avatar(
+            AvatarMeta("t", "t", "t", true, 1.6f), nodes, IntArray(nodes.size) { it },
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+            Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY, Springs.EMPTY, Constraints(constraints),
+        )
+    }
+
+    private fun solve(a: Avatar, edit: Skinner.() -> Unit = {}): Skinner {
+        val s = Skinner(a)
+        s.edit()
+        s.update()
+        ConstraintSolver(a, s).solveBeforeSprings()
+        return s
+    }
+
+    private fun Skinner.at(node: Int) = globals[node].translation()
+
+    private fun close(expected: Vec3, actual: Vec3, eps: Float = 1e-4f) =
+        assertTrue((expected - actual).length() < eps, "$expected と $actual")
+
+    private fun close(expected: Quat, actual: Quat) = assertTrue(Quat.approxEquals(expected, actual), "$expected と $actual")
+
+    private fun yaw(degrees: Float) = Quat.axisAngle(up, (degrees * PI / 180).toFloat())
+
+    @Test
+    fun positionFollowsTheAverageAndAddsTheOffsetInParentSpace() {
+        val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, 1f), ConstraintSource(2, 1f)), positionOffset = Vec3(0f, 0f, 1f))
+        val s = solve(avatar(listOf(p), mapOf(0 to Transform(r = yaw(90f)))))
+        // root が Y の周りに 90° 回っているので、親の局所の +Z のずれは世界の +X になる
+        val a = s.at(1)
+        val b = s.at(2)
+        close((a + b) * 0.5f + Vec3(1f, 0f, 0f), s.at(4))
+        close(s.at(4) + Vec3(1f, 0f, 0f), s.at(5))
+    }
+
+    @Test
+    fun frozenAxesAndWeightKeepPartOfThePose() {
+        val p = Constraint("p", ConstraintType.POSITION, 4, 0.5f, listOf(ConstraintSource(1, 1f)), positionAxes = booleanArrayOf(true, false, false))
+        val s = solve(avatar(listOf(p), mapOf(4 to Transform(Vec3(0f, 3f, 0f)))))
+        close(Vec3(0.5f, 3f, 0f), s.at(4))
+    }
+
+    @Test
+    fun restIsUsedWhenTheSourcesWeighNothing() {
+        val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, 0f)), restPosition = Vec3(0f, 0f, -1f))
+        close(Vec3(0f, 0f, -1f), solve(avatar(listOf(p))).at(4))
+    }
+
+    @Test
+    fun rotationCopiesTheSourceThenTheOffset() {
+        val r = Constraint("r", ConstraintType.ROTATION, 4, 1f, listOf(ConstraintSource(1, 1f)), rotationOffset = Quat.axisAngle(Vec3(1f, 0f, 0f), (PI / 2).toFloat()))
+        val s = solve(avatar(listOf(r), mapOf(1 to Transform(Vec3(1f, 0f, 0f), yaw(90f)))))
+        close(yaw(90f) * Quat.axisAngle(Vec3(1f, 0f, 0f), (PI / 2).toFloat()), s.pose[4].r)
+    }
+
+    @Test
+    fun rotationAveragesSourcesByTheirRunningWeight() {
+        val r = Constraint("r", ConstraintType.ROTATION, 4, 1f, listOf(ConstraintSource(1, 1f), ConstraintSource(2, 1f)))
+        val s = solve(avatar(listOf(r), mapOf(2 to Transform(Vec3(0f, 1f, 0f), yaw(90f)))))
+        close(yaw(45f), s.pose[4].r)
+    }
+
+    @Test
+    fun weightsAreDividedByTheirSum() {
+        // source が 1 つなら、重みが -1 でも 2 でも source をそのまま追う
+        for (w in listOf(-1f, 2f)) {
+            val r = Constraint("r", ConstraintType.ROTATION, 4, 1f, listOf(ConstraintSource(1, w)))
+            close(yaw(60f), solve(avatar(listOf(r), mapOf(1 to Transform(Vec3(1f, 0f, 0f), yaw(60f))))).pose[4].r)
+            val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, w)))
+            close(Vec3(1f, 0f, 0f), solve(avatar(listOf(p))).at(4))
+        }
+        // 重みが 2 と -1 なら、合計 1 で割って 2a − b
+        val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, 2f), ConstraintSource(2, -1f)))
+        close(Vec3(2f, -1f, 0f), solve(avatar(listOf(p))).at(4))
+    }
+
+    @Test
+    fun frozenRotationAxesKeepTheirEulerAngle() {
+        // Y（ヨー）だけ動かし、X は今の値（30°）のまま
+        val pitch = Quat.axisAngle(Vec3(1f, 0f, 0f), (PI / 6).toFloat())
+        val r = Constraint("r", ConstraintType.ROTATION, 4, 1f, listOf(ConstraintSource(1, 1f)), rotationAxes = booleanArrayOf(false, true, false))
+        val s = solve(avatar(listOf(r), mapOf(1 to Transform(Vec3(1f, 0f, 0f), yaw(60f)), 4 to Transform(r = pitch))))
+        close(yaw(60f) * pitch, s.pose[4].r)
+    }
+
+    @Test
+    fun scaleCopiesTheWorldScaleTimesTheOffset() {
+        val sc = Constraint("s", ConstraintType.SCALE, 4, 1f, listOf(ConstraintSource(1, 1f)), scaleOffset = Vec3(1f, 2f, 1f))
+        val s = solve(avatar(listOf(sc), mapOf(1 to Transform(Vec3(1f, 0f, 0f), s = Vec3(3f, 3f, 3f)))))
+        close(Vec3(3f, 6f, 3f), s.pose[4].s)
+    }
+
+    @Test
+    fun parentCarriesTheNodeLikeAChild() {
+        val pc = Constraint(
+            "p", ConstraintType.PARENT, 4, 1f,
+            listOf(ConstraintSource(1, 1f, position = Vec3(0f, 0f, 1f), rotation = Quat.IDENTITY)),
+        )
+        // a が Y の周りに 90° 回ると、a の局所の +Z のずれは世界の +X になる
+        val s = solve(avatar(listOf(pc), mapOf(1 to Transform(Vec3(1f, 0f, 0f), yaw(90f)))))
+        close(Vec3(2f, 0f, 0f), s.at(4))
+        close(yaw(90f), s.pose[4].r)
+    }
+
+    @Test
+    fun lookAtPointsZAtTheSourceAndRolls() {
+        val look = { roll: Float -> Constraint("l", ConstraintType.LOOK_AT, 4, 1f, listOf(ConstraintSource(1, 1f)), roll = roll) }
+        // source は +X。+Z を +X に向けるのは Y の周りに +90°
+        close(yaw(90f), solve(avatar(listOf(look(0f)))).pose[4].r)
+        close(yaw(90f) * Quat.axisAngle(Vec3(0f, 0f, 1f), (PI / 2).toFloat()), solve(avatar(listOf(look(90f)))).pose[4].r)
+    }
+
+    @Test
+    fun lookAtUpNodeGivesTheUpDirectionFromItsPosition() {
+        // 上のノード b は自分の真下に置く。+Y は b のほうを向く
+        val l = Constraint("l", ConstraintType.LOOK_AT, 4, 1f, listOf(ConstraintSource(3, 1f)), upNode = 2)
+        val s = solve(avatar(listOf(l), mapOf(2 to Transform(Vec3(0f, -1f, 0f)))))
+        close(Vec3(0f, -1f, 0f), s.pose[4].r.rotate(Vec3.UP))
+        close(Vec3(0f, 0f, 1f), s.pose[4].r.rotate(Vec3(0f, 0f, 1f)))
+    }
+
+    @Test
+    fun aimTurnsItsOwnAxisToTheSource() {
+        val aim = { worldUp: WorldUp ->
+            Constraint("a", ConstraintType.AIM, 4, 1f, listOf(ConstraintSource(3, 1f)), aimAxis = Vec3.UP, upAxis = Vec3(0f, 0f, 1f), worldUp = worldUp, worldUpVector = Vec3(1f, 0f, 0f))
+        }
+        val scene = solve(avatar(listOf(aim(WorldUp.SCENE)))).pose[4].r
+        close(Vec3(0f, 0f, 1f), scene.rotate(Vec3.UP))
+        val vector = solve(avatar(listOf(aim(WorldUp.VECTOR)))).pose[4].r
+        close(Vec3(0f, 0f, 1f), vector.rotate(Vec3.UP))
+        close(Vec3(1f, 0f, 0f), vector.rotate(Vec3(0f, 0f, 1f)))
+        val none = solve(avatar(listOf(aim(WorldUp.NONE)))).pose[4].r
+        close(Quat.fromTo(Vec3.UP, Vec3(0f, 0f, 1f)), none)
+    }
+
+    @Test
+    fun aConstraintWaitsForTheOneThatMovesItsSource() {
+        // ファイルでは後ろでも、source の祖先を動かすコンストレイントを先に解く
+        val follower = Constraint("f", ConstraintType.POSITION, 1, 1f, listOf(ConstraintSource(5, 1f)))
+        val mover = Constraint("m", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(3, 1f)))
+        val a = avatar(listOf(follower, mover))
+        val s = solve(a)
+        close(Vec3(0f, 0f, 3f), s.at(1))
+        assertContentEquals(intArrayOf(1, 0), ConstraintSolver(a, Skinner(a)).order)
+    }
+
+    @Test
+    fun theSecondPassDoesNotApplyTheWeightTwice() {
+        val p = Constraint("p", ConstraintType.POSITION, 4, 0.5f, listOf(ConstraintSource(1, 1f)))
+        val a = avatar(listOf(p))
+        val s = Skinner(a)
+        s.update()
+        val solver = ConstraintSolver(a, s)
+        solver.solveBeforeSprings()
+        s.update()
+        solver.solveAfterSprings()
+        close(Vec3(0.5f, 0f, 0f), s.at(4))
+    }
+}

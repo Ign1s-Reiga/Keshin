@@ -2,6 +2,7 @@ package net.reiga7953.keshin.format
 
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.constraint.ConstraintSolver
 import net.reiga7953.keshin.skin.Skinner
 import net.reiga7953.keshin.spring.Placement
 import net.reiga7953.keshin.spring.SpringSimulator
@@ -15,6 +16,8 @@ import kotlin.test.assertTrue
  * サーバー設定で上限を上げたときと同じように読むには `-Dkeshin.maxTriangles=<数>` などを足す
  * （maxTriangles・maxVertices・maxFileBytes・maxModelBytes・maxSpringChains・maxColliders）。
  * `-Dkeshin.simulate=<フレーム数>` を足すと、歩いて回る動きで揺れものを動かし、1 フレームの時間と骨の長さの狂いを出す。
+ * コンストレイントがあれば、初期姿勢のまま解いたときに、動かすノードが初期姿勢からどれだけずれるかを出す
+ * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
  * 結果はテストの結果（build/test-results）の標準出力に残る。
  */
 class CheckFileTest {
@@ -36,6 +39,7 @@ class CheckFileTest {
         println("ノード ${a.nodes.size}、スキン ${a.skins.size}、メッシュ ${a.meshes.size}、プリミティブ ${a.primitiveCount}")
         println("ポリゴン ${a.triangleCount}、頂点 ${a.vertexCount}、シェイプキー ${a.morphCount}、マテリアル ${a.materials.size}、画像 ${a.images.size}")
         println("ギミックのパラメーター ${a.gimmick.parameters.size}、揺れもの ${a.springs.springs.size}、コライダー ${a.springs.colliders.size}")
+        if (a.constraints.list.isNotEmpty()) checkConstraintsAtRest(a)
 
         val frames = int("simulate", 0)
         if (frames <= 0) return
@@ -73,6 +77,26 @@ class CheckFileTest {
         if (worstNode >= 0) {
             val p = a.nodes[worstNode].parent
             println("  いちばんずれた骨: ${a.nodes[worstNode].name}（親 ${a.nodes[p].name}、親の拡大 ${skinner.globals[p].scale()}、初期の長さ ${(rest[worstNode] - rest[p]).length()} m）")
+        }
+    }
+
+    private fun checkConstraintsAtRest(a: net.reiga7953.keshin.model.Avatar) {
+        val skinner = Skinner(a)
+        skinner.update()
+        val rest = skinner.globals.map { it.translation() to it.rotation() }
+        ConstraintSolver(a, skinner).solveBeforeSprings()
+        val rows = a.constraints.list.map { it.node }.distinct().map { n ->
+            val (p, r) = rest[n]
+            val g = skinner.globals[n]
+            val dot = kotlin.math.abs(r.x * g.rotation().x + r.y * g.rotation().y + r.z * g.rotation().z + r.w * g.rotation().w).coerceAtMost(1f)
+            Triple(n, (g.translation() - p).length(), Math.toDegrees(2.0 * kotlin.math.acos(dot.toDouble())))
+        }
+        println("コンストレイント ${a.constraints.list.size}（動かすノード ${rows.size}）")
+        println("  初期姿勢で解いたずれの最大: 位置 ${"%.5f".format(rows.maxOf { it.second })} m、回転 ${"%.3f".format(rows.maxOf { it.third })}°")
+        for ((n, d, deg) in rows.sortedByDescending { it.second * 100 + it.third }.take(8)) {
+            if (d < 1e-4f && deg < 0.1) break
+            val types = a.constraints.list.filter { it.node == n }.joinToString("・") { it.type.name.lowercase() }
+            println("  ${a.nodes[n].name}（$types）: 位置 ${"%.5f".format(d)} m、回転 ${"%.3f".format(deg)}°")
         }
     }
 }

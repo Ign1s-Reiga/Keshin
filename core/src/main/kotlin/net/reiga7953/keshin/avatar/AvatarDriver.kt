@@ -5,6 +5,7 @@ import net.reiga7953.keshin.anim.EmotePlayer
 import net.reiga7953.keshin.anim.HumanoidRig
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.anim.ProceduralAnimator
+import net.reiga7953.keshin.constraint.ConstraintSolver
 import net.reiga7953.keshin.gimmick.GimmickRuntime
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.skin.SkinnedAvatar
@@ -31,8 +32,10 @@ data class BuiltinInput(
  * 1. 手続きアニメーション（歩き・頭の向き）
  * 2. 体のエモート（手を振るなど）で一部のボーンを上書き
  * 3. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
- * 4. 揺れもの（アニメーションのあとの姿勢を元の姿勢として動かす）
- * 5. 頂点の変形
+ * 4. コンストレイント（1 回目）
+ * 5. 揺れもの（ここまでの姿勢を元の姿勢として動かす）
+ * 6. コンストレイント（2 回目。揺れものの結果を追う）
+ * 7. 頂点の変形
  */
 class AvatarDriver(val avatar: Avatar) {
     val skinned = SkinnedAvatar(avatar)
@@ -41,6 +44,7 @@ class AvatarDriver(val avatar: Avatar) {
     val emotes = EmotePlayer(rig)
     val gimmicks = GimmickRuntime(avatar)
     val springs = SpringSimulator(avatar, skinned.skinner)
+    val constraints = ConstraintSolver(avatar, skinned.skinner)
 
     /** 今の表情（gimmick.expressions の番号）。-1 は通常 */
     var expression = -1
@@ -93,9 +97,14 @@ class AvatarDriver(val avatar: Avatar) {
         emotes.apply()
         g.applyBones(skinned.skinner)
 
-        if (!springs.isEmpty) {
+        val physics = !springs.isEmpty
+        val constrained = !constraints.isEmpty
+        if (physics || constrained) skinned.skinner.update()
+        if (constrained) constraints.solveBeforeSprings()
+        if (physics) springs.update(placement, dt)
+        if (physics && constrained) {
             skinned.skinner.update()
-            springs.update(placement, dt)
+            constraints.solveAfterSprings()
         }
 
         g.morphWeights(skinned.morphWeights)

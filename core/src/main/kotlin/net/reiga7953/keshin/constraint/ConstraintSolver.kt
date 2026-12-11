@@ -1,0 +1,316 @@
+package net.reiga7953.keshin.constraint
+
+import net.reiga7953.keshin.gimmick.UnitySpace
+import net.reiga7953.keshin.math.Mat4
+import net.reiga7953.keshin.math.Quat
+import net.reiga7953.keshin.math.Transform
+import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.model.Avatar
+import net.reiga7953.keshin.model.Constraint
+import net.reiga7953.keshin.model.ConstraintType
+import net.reiga7953.keshin.model.WorldUp
+import net.reiga7953.keshin.skin.Skinner
+
+/**
+ * コンストレイント（constraints.json）を解く。Unity も VRChat も式を公開していないので、
+ * 設計書「コンストレイントの計算」に書いた Keshin の決まりで計算する。
+ *
+ * - 1 フレームに 2 回解く。アニメーションのあと・揺れものの前に [solveBeforeSprings]、揺れもののあとに [solveAfterSprings]
+ * - 解いたノードの [Skinner.pose] を書き換え、そのノードから先の [Skinner.globals] を計算し直す（次のコンストレイントが使う）
+ * - 解く順番は作るときに 1 度だけ決める（[order]）
+ */
+class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner) {
+    private val list: List<Constraint> = avatar.constraints.list
+
+    /** 解く順の、[list] の中の番号 */
+    val order: IntArray
+
+    /** 動かすノード（親から子への順） */
+    private val targets: IntArray
+
+    /** 動かすノードごとの、自分から先のノード（親から子への順）。globals を計算し直すのに使う */
+    private val subtrees = HashMap<Int, IntArray>()
+
+    /** 1 回目の前と後の姿勢。2 回目の前に、揺れものが動かさなかったノードを 1 回目の前に戻すのに使う */
+    private val before = arrayOfNulls<Transform>(avatar.nodes.size)
+    private val after = arrayOfNulls<Transform>(avatar.nodes.size)
+
+    init {
+        val rank = IntArray(avatar.nodes.size)
+        avatar.nodeOrder.forEachIndexed { i, n -> rank[n] = i }
+        targets = list.map { it.node }.distinct().sortedBy { rank[it] }.toIntArray()
+        val children = Array(avatar.nodes.size) { ArrayList<Int>() }
+        for (n in avatar.nodeOrder) avatar.nodes[n].parent.let { if (it >= 0) children[it] += n }
+        for (t in targets) {
+            val out = ArrayList<Int>()
+            val stack = ArrayDeque(listOf(t))
+            while (stack.isNotEmpty()) {
+                val n = stack.removeLast()
+                out += n
+                for (c in children[n].asReversed()) stack.addLast(c)
+            }
+            subtrees[t] = out.toIntArray()
+        }
+        order = solveOrder(rank)
+    }
+
+    val isEmpty: Boolean get() = list.isEmpty()
+
+    /** 1 回目。[Skinner.pose] はアニメーションを当てたあと、[Skinner.globals] はその姿勢で計算したあとに呼ぶ */
+    fun solveBeforeSprings() {
+        if (list.isEmpty()) return
+        for (n in targets) before[n] = skinner.pose[n]
+        solve()
+        for (n in targets) after[n] = skinner.pose[n]
+    }
+
+    /**
+     * 2 回目。揺れもののあと、[Skinner.globals] を計算し直してから呼ぶ。
+     * 揺れものが動かさなかったノードは 1 回目の前の姿勢に戻してから解く（weight や止めた成分が 2 回効かないように）
+     */
+    fun solveAfterSprings() {
+        if (list.isEmpty()) return
+        for (n in targets) {
+            val b = before[n] ?: continue
+            if (skinner.pose[n] === after[n] && b !== after[n]) {
+                skinner.pose[n] = b
+                refresh(n)
+            }
+        }
+        solve()
+    }
+
+    private fun solve() {
+        for (i in order) {
+            val c = list[i]
+            val pose = skinner.pose[c.node]
+            val solved = when (c.type) {
+                ConstraintType.POSITION -> position(c, pose)
+                ConstraintType.ROTATION -> rotation(c, pose)
+                ConstraintType.SCALE -> scale(c, pose)
+                ConstraintType.PARENT -> parent(c, pose)
+                ConstraintType.AIM, ConstraintType.LOOK_AT -> aim(c, pose)
+            }
+            if (solved !== pose) {
+                skinner.pose[c.node] = solved
+                refresh(c.node)
+            }
+        }
+    }
+
+    /** [node] から先のモデル空間の姿勢を計算し直す */
+    private fun refresh(node: Int) {
+        for (n in subtrees[node] ?: intArrayOf(node)) {
+            val p = avatar.nodes[n].parent
+            val local = skinner.pose[n].toMatrix()
+            skinner.globals[n] = if (p < 0) local else skinner.globals[p] * local
+        }
+    }
+
+    // ------------------------------------------------------------ 種類ごとの計算
+
+    private fun position(c: Constraint, pose: Transform): Transform {
+        val target = if (weightless(c)) c.restPosition else toLocal(c.node, averagePosition(c)) + c.positionOffset
+        return Transform(mixPosition(pose.t, pick(pose.t, target, c.positionAxes), c.weight), pose.r, pose.s)
+    }
+
+    private fun rotation(c: Constraint, pose: Transform): Transform {
+        val target = if (weightless(c)) {
+            c.restRotation
+        } else {
+            val world = averageRotation(c.sources.map { skinner.globals[it.node].rotation() }, c) * c.rotationOffset
+            (parentRotation(c.node).conjugate() * world).normalized()
+        }
+        return Transform(pose.t, Quat.slerp(pose.r, pickRotation(pose.r, target, c.rotationAxes), c.weight), pose.s)
+    }
+
+    private fun scale(c: Constraint, pose: Transform): Transform {
+        val target = if (weightless(c)) {
+            c.restScale
+        } else {
+            var sum = Vec3.ZERO
+            for (s in c.sources) sum += skinner.globals[s.node].scale() * s.weight
+            val world = sum * (1f / weightSum(c))
+            val parent = parentWorld(c.node).scale()
+            fun div(w: Float, o: Float, p: Float, cur: Float) = if (p < EPS) cur else w * o / p
+            Vec3(div(world.x, c.scaleOffset.x, parent.x, pose.s.x), div(world.y, c.scaleOffset.y, parent.y, pose.s.y), div(world.z, c.scaleOffset.z, parent.z, pose.s.z))
+        }
+        return Transform(pose.t, pose.r, mixPosition(pose.s, pick(pose.s, target, c.scaleAxes), c.weight))
+    }
+
+    private fun parent(c: Constraint, pose: Transform): Transform {
+        val t: Vec3
+        val r: Quat
+        if (weightless(c)) {
+            t = c.restPosition
+            r = c.restRotation
+        } else {
+            // source ごとに「source の世界の姿勢 × 位置のずれ × 回転のずれ」
+            val each = c.sources.map { s -> skinner.globals[s.node] * Mat4.fromTRS(s.position, s.rotation, Vec3.ONE) }
+            var sum = Vec3.ZERO
+            for ((k, s) in c.sources.withIndex()) sum += each[k].translation() * s.weight
+            t = toLocal(c.node, sum * (1f / weightSum(c)))
+            r = (parentRotation(c.node).conjugate() * averageRotation(each.map { it.rotation() }, c)).normalized()
+        }
+        return Transform(
+            mixPosition(pose.t, pick(pose.t, t, c.positionAxes), c.weight),
+            Quat.slerp(pose.r, pickRotation(pose.r, r, c.rotationAxes), c.weight),
+            pose.s,
+        )
+    }
+
+    /** aim と lookAt。向きが決まらないときは回転を変えない */
+    private fun aim(c: Constraint, pose: Transform): Transform {
+        val target = if (weightless(c)) {
+            c.restRotation
+        } else {
+            val self = skinner.globals[c.node].translation()
+            val forward = averagePosition(c) - self
+            val world = if (c.type == ConstraintType.LOOK_AT) {
+                val up = if (c.upNode >= 0) skinner.globals[c.upNode].translation() - self else Vec3.UP
+                val look = lookRotation(forward, up) ?: return pose
+                look * Quat.axisAngle(Z, Math.toRadians(c.roll.toDouble()).toFloat())
+            } else {
+                val up = when (c.worldUp) {
+                    WorldUp.SCENE -> Vec3.UP
+                    WorldUp.VECTOR -> c.worldUpVector
+                    WorldUp.NODE -> skinner.globals[c.upNode].translation() - self
+                    WorldUp.NODE_ROTATION -> skinner.globals[c.upNode].rotation().rotate(c.worldUpVector)
+                    WorldUp.NONE -> null
+                }
+                val own = lookRotation(c.aimAxis, c.upAxis)
+                if (up == null || own == null) {
+                    if (forward.length() < EPS) return pose
+                    Quat.fromTo(c.aimAxis.normalized(), forward.normalized())
+                } else {
+                    (lookRotation(forward, up) ?: return pose) * own.conjugate()
+                }
+            }
+            (parentRotation(c.node).conjugate() * (world * c.rotationOffset)).normalized()
+        }
+        val axes = if (c.type == ConstraintType.LOOK_AT) ALL else c.rotationAxes
+        return Transform(pose.t, Quat.slerp(pose.r, pickRotation(pose.r, target, axes), c.weight), pose.s)
+    }
+
+    // ------------------------------------------------------------ 共通
+
+    /** source の重みの合計。重みは合計で割って使うので、負や 1 より大きい重みもそのまま足す */
+    private fun weightSum(c: Constraint): Float = c.sources.sumOf { it.weight.toDouble() }.toFloat()
+
+    /** 重みの合計が 0 なら、source の代わりに rest を使う */
+    private fun weightless(c: Constraint): Boolean = kotlin.math.abs(weightSum(c)) <= EPS
+
+    private fun averagePosition(c: Constraint): Vec3 {
+        var sum = Vec3.ZERO
+        for (s in c.sources) sum += skinner.globals[s.node].translation() * s.weight
+        return sum * (1f / weightSum(c))
+    }
+
+    /** 重みが 0 でないものを順に、累計の割合で球面線形補間する（重みの合計で割った平均と同じ考え方） */
+    private fun averageRotation(rotations: List<Quat>, c: Constraint): Quat {
+        var q: Quat? = null
+        var acc = 0f
+        for ((k, s) in c.sources.withIndex()) {
+            if (s.weight == 0f) continue
+            acc += s.weight
+            q = when {
+                q == null -> rotations[k]
+                kotlin.math.abs(acc) < EPS -> q
+                else -> Quat.slerp(q, rotations[k], s.weight / acc)
+            }
+        }
+        return q ?: Quat.IDENTITY
+    }
+
+    private fun parentWorld(node: Int): Mat4 {
+        val p = avatar.nodes[node].parent
+        return if (p < 0) Mat4.identity() else skinner.globals[p]
+    }
+
+    private fun parentRotation(node: Int): Quat {
+        val p = avatar.nodes[node].parent
+        return if (p < 0) Quat.IDENTITY else skinner.globals[p].rotation()
+    }
+
+    /** モデル空間の位置を、親の局所空間に直す */
+    private fun toLocal(node: Int, world: Vec3): Vec3 {
+        val p = avatar.nodes[node].parent
+        return if (p < 0) world else skinner.globals[p].inverse().transformPoint(world)
+    }
+
+    /** 解く順番（設計書「コンストレイントの計算」の「順番」）。輪になったら、ノードが親に近い順・ファイルの順で先に解く */
+    private fun solveOrder(rank: IntArray): IntArray {
+        val n = list.size
+        // C の入力（source・upNode・ノードの親）の、自分と祖先
+        val inputs = list.map { c ->
+            val set = HashSet<Int>()
+            fun up(start: Int) {
+                var x = start
+                while (x >= 0 && set.add(x)) x = avatar.nodes[x].parent
+            }
+            for (s in c.sources) up(s.node)
+            if (c.upNode >= 0) up(c.upNode)
+            up(avatar.nodes[c.node].parent)
+            set
+        }
+        val after = Array(n) { ArrayList<Int>() }
+        val waiting = IntArray(n)
+        for (c in 0 until n) for (d in 0 until n) {
+            if (c == d) continue
+            val dn = list[d].node
+            if (dn in inputs[c] || (dn == list[c].node && d < c)) {
+                after[d] += c
+                waiting[c]++
+            }
+        }
+        val key = compareBy<Int>({ rank[list[it].node] }, { it })
+        val done = BooleanArray(n)
+        val out = IntArray(n)
+        for (k in 0 until n) {
+            val ready = (0 until n).filter { !done[it] && waiting[it] == 0 }
+            val next = (ready.ifEmpty { (0 until n).filter { !done[it] } }).minWith(key)
+            done[next] = true
+            out[k] = next
+            for (c in after[next]) waiting[c]--
+        }
+        return out
+    }
+
+    companion object {
+        private const val EPS = 1e-6f
+        private val Z = Vec3(0f, 0f, 1f)
+        private val ALL = booleanArrayOf(true, true, true)
+
+        /** 止めた成分は今の値のまま */
+        private fun pick(current: Vec3, target: Vec3, axes: BooleanArray): Vec3 =
+            Vec3(if (axes[0]) target.x else current.x, if (axes[1]) target.y else current.y, if (axes[2]) target.z else current.z)
+
+        /** 局所のオイラー角（Z→X→Y の順）で、止めた成分を今の値のままにする */
+        private fun pickRotation(current: Quat, target: Quat, axes: BooleanArray): Quat {
+            if (axes[0] && axes[1] && axes[2]) return target
+            val c = UnitySpace.quatToEuler(current)
+            val t = UnitySpace.quatToEuler(target)
+            return UnitySpace.eulerToQuat(if (axes[0]) t[0] else c[0], if (axes[1]) t[1] else c[1], if (axes[2]) t[2] else c[2])
+        }
+
+        private fun mixPosition(a: Vec3, b: Vec3, t: Float): Vec3 = if (t >= 1f) b else a + (b - a) * t
+
+        /**
+         * z が [forward]、y が [up] に近い向きの回転（Unity の LookRotation と同じ形。x = up × z、y = z × x）。
+         * 長さが 0 か、2 つが平行なら null
+         */
+        fun lookRotation(forward: Vec3, up: Vec3): Quat? {
+            if (forward.length() < EPS) return null
+            val z = forward.normalized()
+            val x0 = up.cross(z)
+            if (x0.length() < EPS * 10f) return null
+            val x = x0.normalized()
+            val y = z.cross(x)
+            val m = Mat4.identity()
+            m.m[0] = x.x; m.m[1] = x.y; m.m[2] = x.z
+            m.m[4] = y.x; m.m[5] = y.y; m.m[6] = y.z
+            m.m[8] = z.x; m.m[9] = z.y; m.m[10] = z.z
+            return m.rotation()
+        }
+    }
+}
