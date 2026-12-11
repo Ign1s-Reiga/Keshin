@@ -48,6 +48,9 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
     /** 前のフレームの時刻（ナノ秒）。経過時間の計算に使う */
     var lastFrameNanos = 0L
 
+    /** 最後に姿勢を計算したフレーム（AvatarRenderHook.frame） */
+    var posedFrame = -1L
+
     /** テクスチャは描画スレッドで初めて使うときに作る（AvatarTextures）。外すときに消す */
     fun close() {
         AvatarTextures.release(hash)

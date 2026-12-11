@@ -22,7 +22,6 @@ import net.minecraft.util.Mth
 import net.minecraft.world.entity.HumanoidArm
 import net.minecraft.world.entity.player.Player
 import net.neoforged.bus.api.IEventBus
-import net.neoforged.neoforge.client.event.RenderFrameEvent
 import net.neoforged.neoforge.client.event.RenderPlayerEvent
 
 /**
@@ -36,10 +35,18 @@ import net.neoforged.neoforge.client.event.RenderPlayerEvent
  * 今は持ち物を手の骨に付けること、一人称の手、泳ぐ・寝る・エリトラの姿勢、発光と影の色を扱わない。
  */
 object AvatarRenderHook {
+    /** フレームの番号。姿勢の計算を 1 フレームに 1 回にするのに使う */
+    var frame = 0L
+        private set
 
     fun register(bus: IEventBus) {
-        bus.addListener(RenderFrameEvent.Pre::class.java) { _ -> AvatarTextures.beginFrame() }
         bus.addListener(RenderPlayerEvent.Pre::class.java) { e -> onRenderPlayer(e) }
+    }
+
+    /** フレームの初めに呼ぶ（RenderFrameEvent.Pre。鏡を描くより前） */
+    fun beginFrame() {
+        frame++
+        AvatarTextures.beginFrame()
     }
 
     private fun onRenderPlayer(e: RenderPlayerEvent.Pre<*>) {
@@ -98,12 +105,14 @@ object AvatarRenderHook {
 
     /**
      * バニラの同期済み状態から、アバターの姿勢・エモート・ギミックを進めて頂点を変形する。
-     * 1 フレームに何度呼ばれても（影や鏡の描画など）、時間は 1 回分しか進めない。
+     * 1 フレームに何度呼ばれても（ワールドと鏡の両方に描くときなど）、計算は最初の 1 回だけ行う。
      */
     fun pose(avatar: LoadedAvatar, player: Player, partialTick: Float) {
+        if (avatar.posedFrame == frame) return
+        avatar.posedFrame = frame
         val now = System.nanoTime()
-        val dt = if (avatar.lastFrameNanos == 0L) 0f else ((now - avatar.lastFrameNanos) / 1e9f)
-        if (avatar.lastFrameNanos != 0L && dt < 0.001f) return
+        // 長く描かれなかった（画面の外にいた）あとは、0.25 秒より先へは飛ばさない
+        val dt = if (avatar.lastFrameNanos == 0L) 0f else ((now - avatar.lastFrameNanos) / 1e9f).coerceAtMost(0.25f)
         avatar.lastFrameNanos = now
         avatar.driver.update(motionInput(player, partialTick), builtins(player), dt)
     }

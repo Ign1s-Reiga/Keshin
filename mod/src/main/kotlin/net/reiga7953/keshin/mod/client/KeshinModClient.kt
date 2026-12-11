@@ -15,6 +15,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent
 import net.neoforged.neoforge.client.event.ClientTickEvent
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent
+import net.neoforged.neoforge.client.event.RenderFrameEvent
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent
 import net.neoforged.neoforge.common.NeoForge
 import org.lwjgl.glfw.GLFW
@@ -38,6 +39,8 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         }
 
         val bus = NeoForge.EVENT_BUS
+        // フレームの初め（描画状態を作り終え、描き始める前）
+        bus.addListener(RenderFrameEvent.Pre::class.java) { _ -> AvatarRenderHook.beginFrame() }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
             ActionMenuController.tick()
             ClientAvatarManager.tick()
