@@ -117,7 +117,10 @@ object AvatarRenderHook {
     /** 持ち替えで腕が下がりきったときに、目のまわりに下へ回す角度 */
     private const val EQUIP_DROP_DEG = 30f
 
-    /** 変形した頂点を、プリミティブ（通し番号）ごとにマテリアルの描画の種類で出す */
+    /**
+     * 変形した頂点を、プリミティブ（通し番号）ごとにマテリアルの描画の種類で出す。
+     * ギミックで隠れているプリミティブは飛ばし、そのテクスチャも作らない（見えたときに初めて広げる）
+     */
     private fun submit(avatar: LoadedAvatar, state: AvatarRenderState, poseStack: PoseStack, collector: SubmitNodeCollector) {
         val a = avatar.avatar
         val skinned = avatar.driver.skinned
@@ -126,6 +129,7 @@ object AvatarRenderHook {
         poseStack.pushPose()
         applyModelTransform(poseStack, avatar, state.bodyRot, state.scale)
         for (primitive in 0 until a.primitiveCount) {
+            if (!skinned.primitiveVisible(primitive)) continue
             val material = a.materials.getOrNull(avatar.driver.materialOf(primitive))
             val texture = when {
                 material == null || material.image < 0 -> AvatarTextures.white()

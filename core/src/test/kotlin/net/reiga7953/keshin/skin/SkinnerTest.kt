@@ -74,6 +74,9 @@ class SkinnerTest {
         var count = 0
         sk.emitPrimitive(0) { _, _, _, _, _, _, _, _ -> count++ }
         assertEquals(0, count)
+        assertEquals(false, sk.primitiveVisible(0))
+        sk.meshVisible[0] = true
+        assertEquals(true, sk.primitiveVisible(0))
     }
 
     /** Armature に拡縮があっても、Humanoid の骨の初期位置と腰のずらしはモデル空間で合う */

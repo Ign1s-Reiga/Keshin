@@ -123,6 +123,9 @@ class SkinnedAvatar(val avatar: Avatar) {
     /** 描かないメッシュ（ギミックで非表示）は変形も飛ばす。メッシュの番号順 */
     val meshVisible = BooleanArray(avatar.meshes.size) { true }
 
+    /** プリミティブ（通し番号）を持つメッシュを描くか。描かないプリミティブのテクスチャは作らなくてよい */
+    fun primitiveVisible(primitive: Int): Boolean = meshVisible[meshOfPrimitive[primitive]]
+
     fun setMorph(name: String, weight: Float) {
         for (m in avatar.meshes) m.morphNames.forEachIndexed { k, n -> if (n == name) morphWeights[m.firstMorph + k] = weight }
     }
@@ -140,7 +143,7 @@ class SkinnedAvatar(val avatar: Avatar) {
 
     /** [skinAll] の結果のうち、プリミティブ 1 つの三角形を書き出す。マテリアルの差し替えは呼ぶ側で選ぶ */
     fun emitPrimitive(primitive: Int, sink: VertexSink) {
-        if (!meshVisible[meshOfPrimitive[primitive]]) return
+        if (!primitiveVisible(primitive)) return
         val prim = primitives[primitive]
         val pos = posBuf[primitive]; val nrm = nrmBuf[primitive]; val uv = prim.uv0
         for (idx in prim.indices) {
