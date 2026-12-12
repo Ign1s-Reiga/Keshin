@@ -37,6 +37,12 @@ namespace Keshin.Unity
         /// <summary>真なら、受け取る側で上げられる上限を超えても書き出す（超えたものは <see cref="ExportResult.OverLimits"/> に入る）</summary>
         public bool AllowOverLimits { get; set; }
 
+        /// <summary>テクスチャを RGBA で展開したときのメモリの予算（MiB）。超えるなら大きい画像から縮める</summary>
+        public int TextureMemoryMiB { get; set; } = (int)(KeshinLimits.Default.MaxTextureMemoryBytes / (1024 * 1024));
+
+        /// <summary>真なら FX レイヤー・表情メニュー・パラメーターをギミックとして入れ、FX で出せる隠れた衣装も入れる</summary>
+        public bool Gimmick { get; set; } = true;
+
         /// <summary>枠ごとのモーション（<see cref="MotionSlots"/> の番号）。null の枠は Mod に同梱したものを使う</summary>
         public AnimationClip?[] Motions { get; set; } = new AnimationClip?[MotionSlots.Count];
     }
@@ -76,7 +82,8 @@ namespace Keshin.Unity
             try
             {
                 ndmf = Ndmf.Process(clone, warnings);
-                var reader = new AvatarReader(clone, warnings);
+                var fx = settings.Gimmick ? new FxScan(clone) : null;
+                var reader = new AvatarReader(clone, warnings, fx);
                 reader.Read();
                 var a = reader.Avatar;
                 a.Meta.Name = settings.Name.Length > 0 ? settings.Name : avatar.name;
@@ -84,14 +91,17 @@ namespace Keshin.Unity
                 a.Meta.Source = "unity";
                 a.Meta.LicenseConfirmed = settings.LicenseConfirmed;
 
-                Run(() => UnitySprings.Apply(UnitySprings.Parse(ComponentTrees.Springs(clone), "PhysBone"), a, reader.Find, warnings));
-                var (constraints, vrc) = ComponentTrees.Constraints(clone);
+                if (fx != null && (fx.Fx != null || fx.Menu != null)) GimmickBuilder.Build(fx, reader, warnings);
+
+                Func<GameObject, bool>? canShow = fx != null ? fx.CanShow : null;
+                Run(() => UnitySprings.Apply(UnitySprings.Parse(ComponentTrees.Springs(clone, canShow), "PhysBone"), a, reader.Find, warnings));
+                var (constraints, vrc) = ComponentTrees.Constraints(clone, canShow);
                 Run(() => UnityConstraints.Apply(UnityConstraints.Parse(constraints, "コンストレイント"), a, reader.Find, warnings));
                 if (vrc > 0) warnings.Add($"VRChat Constraints {vrc} 個は、まだ写しません（次の版で扱います）");
 
                 if (settings.Motions.Any(m => m != null)) MotionBaker.Bake(clone, reader, settings.Motions, warnings);
 
-                Images(reader, settings.Png, warnings);
+                Images(reader, settings.Png, settings.TextureMemoryMiB, warnings);
                 var height = settings.Height ?? K.AvatarGeometry.RestHeight(a);
                 if (!(height > 0f)) throw new ExportException("初期姿勢でのメッシュの高さが 0 なので、基準身長を決められません。基準身長を入れてください");
                 a.Meta.BaseHeight = height;
@@ -119,19 +129,20 @@ namespace Keshin.Unity
             }
         }
 
-        /// <summary>テクスチャの画素を読み、1 辺の上限とメモリの予算に収めて符号化する（CLI の ImageProcessing と同じ決まり）</summary>
-        private static void Images(AvatarReader reader, bool png, List<string> warnings)
+        /// <summary>
+        /// テクスチャの画素を読み、1 辺の上限とメモリの予算に収めて符号化する（CLI の ImageProcessing と同じ決まり）。
+        /// 衣装を全部入れると展開したテクスチャが数 GB になるので、大きさだけで縮め方を決め、画素は 1 枚ずつ読む
+        /// </summary>
+        private static void Images(AvatarReader reader, bool png, int budgetMiB, List<string> warnings)
         {
             var codec = new UnityImageCodec();
             var limits = KeshinLimits.Default;
-            var rgba = new List<RgbaImage>();
-            foreach (var t in reader.Textures) rgba.Add(UnityImages.Read(t));
-            var sizes = rgba.Select(i => (i.Width, i.Height)).ToList();
-            var fitted = ImageBudget.Fit(sizes, limits.MaxTextureSize, limits.MaxTextureMemoryBytes);
+            var sizes = reader.Textures.Select(t => (t.width, t.height)).ToList();
+            var fitted = ImageBudget.Fit(sizes, limits.MaxTextureSize, Math.Max(1, budgetMiB) * 1024L * 1024L);
             var resized = new List<string>();
-            for (var i = 0; i < rgba.Count; i++)
+            for (var i = 0; i < reader.Textures.Count; i++)
             {
-                var image = rgba[i];
+                var image = UnityImages.Read(reader.Textures[i]);
                 if (fitted[i] != (image.Width, image.Height))
                 {
                     resized.Add($"「{reader.Textures[i].name}」{image.Width}×{image.Height}→{fitted[i].Width}×{fitted[i].Height}");

@@ -1,0 +1,708 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Keshin.Format;
+using Keshin.Format.Images;
+using UnityEditor;
+using UnityEditor.Animations;
+using UnityEngine;
+using K = Keshin.Format.Model;
+using Object = UnityEngine.Object;
+
+namespace Keshin.Unity
+{
+    /// <summary>
+    /// FX レイヤー・表情メニュー・パラメーターを gimmick.json の形（<see cref="K.Gimmick"/>）にする（設計書「ギミックの作り方」）。
+    /// メッシュを読んだ後に呼ぶ（曲線をノード・シェイプキー・マテリアル枠の番号に直すため）。
+    /// <list type="bullet">
+    /// <item>写す曲線: 物体の表示、描画の有効、シェイプキー、マテリアルの差し替え、位置・回転・オイラー角・拡縮。ほかは捨てて種類ごとの数を注意に出す</item>
+    /// <item>状態と遷移は Unity の値をそのまま写す。正規化した切り替え時間は元の状態の長さを掛けて秒にする</item>
+    /// <item>何も動かさないレイヤー、どのレイヤーにも使われないパラメーターを動かすメニュー項目、空になったサブメニューは消す</item>
+    /// </list>
+    /// </summary>
+    internal sealed class GimmickBuilder
+    {
+        private const float Inf = float.PositiveInfinity;
+
+        private readonly FxScan fx;
+        private readonly AvatarReader reader;
+        private readonly List<string> warnings;
+        private readonly K.Gimmick g = new K.Gimmick();
+        private readonly Dictionary<string, int> paramIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly Dictionary<AnimationClip, int> clipIndex = new Dictionary<AnimationClip, int>();
+        private readonly Dictionary<Object, int> menuIndex = new Dictionary<Object, int>();
+        private readonly List<Texture2D> iconTextures = new List<Texture2D>();
+
+        /// <summary>写さなかったもの（理由 → 数）</summary>
+        private readonly SortedDictionary<string, int> dropped = new SortedDictionary<string, int>(StringComparer.Ordinal);
+
+        private readonly Dictionary<string, int> droppedCurves = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly Dictionary<int, Dictionary<uint, int>> morphByCrc = new Dictionary<int, Dictionary<uint, int>>();
+        private int missingPaths;
+        private int morphsByCrc;
+
+        private GimmickBuilder(FxScan fx, AvatarReader reader, List<string> warnings)
+        {
+            this.fx = fx;
+            this.reader = reader;
+            this.warnings = warnings;
+        }
+
+        /// <summary>ギミックを作って <see cref="AvatarReader.Avatar"/> に入れる。アイコンも足す</summary>
+        public static void Build(FxScan fx, AvatarReader reader, List<string> warnings) => new GimmickBuilder(fx, reader, warnings).Run();
+
+        private void Run()
+        {
+            var a = reader.Avatar;
+            for (var i = 0; i < reader.Transforms.Count; i++) if (!reader.Transforms[i].gameObject.activeSelf) g.Hidden.Add(i);
+            foreach (var r in reader.GimmickRenderers) if (!r.enabled) g.Disabled.Add(reader.NodeOf[r.transform]);
+            g.Disabled.Sort();
+
+            Parameters();
+            if (fx.Fx != null)
+            {
+                var layers = fx.Fx.layers;
+                for (var i = 0; i < layers.Length; i++) Layer(layers[i], i);
+            }
+            if (fx.Menu != null) MenuIndex(fx.Menu);
+
+            var before = (Layers: g.Layers.Count, Controls: g.Menus.Sum(m => m.Controls.Count));
+            Prune();
+            Icons();
+            a.Gimmick.Hidden.AddRange(g.Hidden);
+            a.Gimmick.Disabled.AddRange(g.Disabled);
+            a.Gimmick.Parameters.AddRange(g.Parameters);
+            a.Gimmick.Clips.AddRange(g.Clips);
+            a.Gimmick.Layers.AddRange(g.Layers);
+            a.Gimmick.Menus.AddRange(g.Menus);
+            Report(before.Layers - g.Layers.Count, before.Controls - g.Menus.Sum(m => m.Controls.Count));
+        }
+
+        private void Drop(string what, int n = 1)
+        {
+            dropped.TryGetValue(what, out var v);
+            dropped[what] = v + n;
+        }
+
+        // ------------------------------------------------------------ パラメーター
+
+        /// <summary>表情のパラメーター（初期値・保存・同期）と、FX の中だけで使うもの（同期しない。初期値はアニメーターの値）</summary>
+        private void Parameters()
+        {
+            if (fx.Parameters != null)
+            {
+                var list = new SerializedObject(fx.Parameters).FindProperty("parameters");
+                for (var i = 0; list != null && i < list.arraySize; i++)
+                {
+                    var p = list.GetArrayElementAtIndex(i);
+                    var name = p.FindPropertyRelative("name")?.stringValue ?? "";
+                    if (name.Length == 0) continue;
+                    if (paramIndex.ContainsKey(name))
+                    {
+                        Drop($"同じ名前の表情のパラメーター（「{name}」など。最初のものを使う）");
+                        continue;
+                    }
+                    var type = (p.FindPropertyRelative("valueType")?.intValue ?? 0) switch
+                    {
+                        0 => K.ParamType.Int,
+                        1 => K.ParamType.Float,
+                        _ => K.ParamType.Bool,
+                    };
+                    var synced = p.FindPropertyRelative("networkSynced");
+                    Add(new K.AvatarParameter(name, type)
+                    {
+                        Default = Clamp(type, p.FindPropertyRelative("defaultValue")?.floatValue ?? 0f),
+                        Saved = p.FindPropertyRelative("saved")?.boolValue ?? false,
+                        Synced = synced == null || synced.boolValue,
+                    });
+                }
+            }
+            if (fx.Fx == null) return;
+            foreach (var p in fx.Fx.parameters)
+            {
+                if (paramIndex.ContainsKey(p.name)) continue;
+                var (type, value) = p.type switch
+                {
+                    AnimatorControllerParameterType.Float => (K.ParamType.Float, p.defaultFloat),
+                    AnimatorControllerParameterType.Int => (K.ParamType.Int, (float)p.defaultInt),
+                    _ => (K.ParamType.Bool, p.defaultBool ? 1f : 0f),
+                };
+                if (p.type == AnimatorControllerParameterType.Trigger) Drop("トリガーのパラメーター（真偽として扱い、自動では戻さない）");
+                Add(new K.AvatarParameter(p.name, type) { Default = Clamp(type, value) });
+            }
+        }
+
+        private void Add(K.AvatarParameter p)
+        {
+            paramIndex[p.Name] = g.Parameters.Count;
+            g.Parameters.Add(p);
+        }
+
+        private static float Clamp(K.ParamType type, float v) => type switch
+        {
+            K.ParamType.Bool => v != 0f ? 1f : 0f,
+            K.ParamType.Int => Mathf.Clamp(Mathf.Round(v), 0f, 255f),
+            _ => Mathf.Clamp(v, -1f, 1f),
+        };
+
+        private int Param(string name) => paramIndex.TryGetValue(name, out var i) ? i : -1;
+
+        // ------------------------------------------------------------ レイヤー
+
+        private void Layer(AnimatorControllerLayer layer, int index)
+        {
+            if (layer.syncedLayerIndex >= 0)
+            {
+                Drop("同期レイヤー（syncedLayerIndex）");
+                return;
+            }
+            var sm = layer.stateMachine;
+            if (sm == null) return;
+            if (sm.stateMachines.Length > 0) Drop("サブステートマシン（中の状態は入れない）", sm.stateMachines.Length);
+            if (layer.blendingMode == AnimatorLayerBlendingMode.Additive) Drop("加算のレイヤー（上書きとして扱う）");
+            if (sm.entryTransitions.Any(t => t.conditions.Length > 0)) Drop("条件のある入口の遷移");
+            var states = sm.states.Select(s => s.state).ToList();
+            // Unity は最初のレイヤーの重みを常に 1 として扱う
+            var k = new K.AnimLayer(layer.name) { Weight = index == 0 ? 1f : Mathf.Clamp01(layer.defaultWeight), DefaultState = Math.Max(0, states.IndexOf(sm.defaultState)) };
+            foreach (var s in states)
+            {
+                if (s.speedParameterActive) Drop("速さを決めるパラメーター（決まった速さで流す）");
+                if (s.behaviours.Any(b => b != null && b.GetType().Name.Contains("ParameterDriver"))) Drop("パラメーター駆動（VRCAvatarParameterDriver）");
+                var state = new K.AnimState(s.name)
+                {
+                    Speed = s.speed,
+                    WriteDefaults = s.writeDefaultValues,
+                    TimeParameter = s.timeParameterActive ? Param(s.timeParameter) : -1,
+                    Motion = Motion(s.motion),
+                };
+                state.Transitions.AddRange(Transitions(s.transitions, sm, states, Length(s.motion)));
+                k.States.Add(state);
+            }
+            k.AnyState.AddRange(Transitions(sm.anyStateTransitions, sm, states, null));
+            if (k.States.Count > 0) g.Layers.Add(k);
+        }
+
+        private IEnumerable<K.Transition> Transitions(AnimatorStateTransition[] list, AnimatorStateMachine sm, List<AnimatorState> states, float? sourceLength)
+        {
+            var active = list.Where(t => t != null && !t.mute).ToList();
+            if (active.Any(t => t.solo)) active = active.Where(t => t.solo).ToList();
+            foreach (var t in active)
+            {
+                int destination;
+                if (t.isExit || (t.destinationState == null && t.destinationStateMachine == sm)) destination = -1;
+                else if (t.destinationState != null && states.IndexOf(t.destinationState) is var d && d >= 0) destination = d;
+                else
+                {
+                    Drop("サブステートマシンへの遷移");
+                    continue;
+                }
+                if (t.offset != 0f) Drop("遷移のオフセット");
+                if (t.interruptionSource != TransitionInterruptionSource.None) Drop("遷移の割り込み");
+                var length = sourceLength ?? (destination >= 0 ? Length(states[destination].motion) : 0f);
+                var k = new K.Transition
+                {
+                    Destination = destination,
+                    HasExitTime = t.hasExitTime,
+                    ExitTime = t.exitTime,
+                    Duration = Mathf.Clamp(t.hasFixedDuration ? t.duration : t.duration * length, 0f, 60f),
+                };
+                var ok = true;
+                foreach (var c in t.conditions)
+                {
+                    var p = Param(c.parameter);
+                    if (p < 0)
+                    {
+                        ok = false;
+                        break;
+                    }
+                    k.Conditions.Add(new K.Condition(p, Mode(c.mode), c.threshold));
+                }
+                if (ok) yield return k;
+                else Drop("無いパラメーターを見る遷移");
+            }
+        }
+
+        private static K.ConditionMode Mode(AnimatorConditionMode m) => m switch
+        {
+            AnimatorConditionMode.If => K.ConditionMode.If,
+            AnimatorConditionMode.IfNot => K.ConditionMode.IfNot,
+            AnimatorConditionMode.Greater => K.ConditionMode.Greater,
+            AnimatorConditionMode.Less => K.ConditionMode.Less,
+            AnimatorConditionMode.Equals => K.ConditionMode.Equal,
+            _ => K.ConditionMode.NotEqual,
+        };
+
+        /// <summary>状態の長さ（秒）。ブレンドツリーはいちばん長い子</summary>
+        private float Length(UnityEngine.Motion? m) => m switch
+        {
+            AnimationClip c => fx.Clip(c).length,
+            BlendTree b => b.children.Select(ch => Length(ch.motion)).DefaultIfEmpty(0f).Max(),
+            _ => 0f,
+        };
+
+        private K.Motion? Motion(UnityEngine.Motion? m)
+        {
+            switch (m)
+            {
+                case null:
+                    return null;
+                case AnimationClip c:
+                    return new K.ClipMotion(ClipIndex(c));
+                case BlendTree b when b.blendType == BlendTreeType.Simple1D:
+                    var p = Param(b.blendParameter);
+                    if (p < 0)
+                    {
+                        Drop("無いパラメーターで混ぜるブレンドツリー");
+                        return null;
+                    }
+                    var blend = new K.Blend1DMotion(p);
+                    foreach (var child in b.children)
+                    {
+                        if (child.motion is AnimationClip cc) blend.Children.Add(new K.BlendChild(child.threshold, ClipIndex(cc)));
+                        else if (child.motion != null) Drop("ブレンドツリーの中のブレンドツリー");
+                    }
+                    return blend.Children.Count > 0 ? blend : null;
+                default:
+                    Drop("1 次元でないブレンドツリー");
+                    return null;
+            }
+        }
+
+        // ------------------------------------------------------------ アニメーション
+
+        private int ClipIndex(AnimationClip source)
+        {
+            if (clipIndex.TryGetValue(source, out var i)) return i;
+            var clip = fx.Clip(source);
+            var k = new K.AnimClip(Truncate(clip.name), Mathf.Clamp(clip.length, 0f, 3600f)) { Loop = clip.isLooping };
+            if (!MotionSlots.IsSdk(clip))
+            {
+                foreach (var b in AnimationUtility.GetCurveBindings(clip)) Curve(k, b, AnimationUtility.GetEditorCurve(clip, b));
+                foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip)) Swap(k, b, AnimationUtility.GetObjectReferenceCurve(clip, b));
+            }
+            i = g.Clips.Count;
+            clipIndex[source] = i;
+            g.Clips.Add(k);
+            return i;
+        }
+
+        /// <summary>写さない曲線の種類の名前（型と性質の頭）</summary>
+        private static string Kind(EditorCurveBinding b)
+        {
+            var prop = b.propertyName;
+            var head = prop.StartsWith("blendShape.", StringComparison.Ordinal) ? "blendShape"
+                : prop.StartsWith("material.", StringComparison.Ordinal) ? "material"
+                : prop.StartsWith("m_Materials", StringComparison.Ordinal) ? "m_Materials"
+                : prop.Split('.')[0];
+            return $"{b.type.Name}.{head}";
+        }
+
+        private void DropCurve(EditorCurveBinding b)
+        {
+            var kind = Kind(b);
+            droppedCurves.TryGetValue(kind, out var v);
+            droppedCurves[kind] = v + 1;
+        }
+
+        /// <summary>道筋の物体のノードの番号。根・見つからないもの・入れなかったものは -1</summary>
+        private int Node(EditorCurveBinding b, out Transform? t)
+        {
+            t = fx.Resolve(b.path);
+            if (t == null)
+            {
+                if (b.path.Length > 0) missingPaths++;
+                return -1;
+            }
+            return reader.NodeOf.TryGetValue(t, out var node) ? node : -1;
+        }
+
+        private void Curve(K.AnimClip clip, EditorCurveBinding b, AnimationCurve? curve)
+        {
+            if (curve == null || curve.length == 0) return;
+            var prop = b.propertyName;
+            if (b.type == typeof(Animator))
+            {
+                DropCurve(b);
+                return;
+            }
+            var node = Node(b, out var t);
+            if (node < 0)
+            {
+                if (t != null) DropCurve(b);
+                return;
+            }
+            if (b.type == typeof(GameObject) && prop == "m_IsActive")
+            {
+                clip.Tracks.Add(new K.Track(K.TrackKind.Active, node, Steps(curve)));
+                return;
+            }
+            if (b.type == typeof(Transform))
+            {
+                var dot = prop.LastIndexOf('.');
+                var c = dot >= 0 && prop.Length == dot + 2 ? "xyzw".IndexOf(prop[dot + 1]) : -1;
+                var head = dot >= 0 ? prop.Substring(0, dot) : prop;
+                (K.TrackKind Kind, bool Flip)? map = head switch
+                {
+                    "m_LocalPosition" when c is >= 0 and <= 2 => (K.TrackKind.Position, c == 0),
+                    "m_LocalRotation" when c >= 0 => (K.TrackKind.Rotation, c == 1 || c == 2),
+                    "localEulerAnglesRaw" or "localEulerAngles" or "localEulerAnglesBaked" when c is >= 0 and <= 2 => (K.TrackKind.Euler, c == 1 || c == 2),
+                    "m_LocalScale" when c is >= 0 and <= 2 => (K.TrackKind.Scale, false),
+                    _ => null,
+                };
+                if (map == null)
+                {
+                    DropCurve(b);
+                    return;
+                }
+                clip.Tracks.Add(new K.Track(map.Value.Kind, node, Keys(curve, map.Value.Flip ? -1f : 1f)) { Component = c });
+                return;
+            }
+            var renderer = typeof(Renderer).IsAssignableFrom(b.type) ? t!.GetComponent(b.type) as Renderer : null;
+            if (renderer == null || !reader.PrimitiveOfSubmesh.ContainsKey(renderer))
+            {
+                DropCurve(b);
+                return;
+            }
+            if (prop == "m_Enabled")
+            {
+                clip.Tracks.Add(new K.Track(K.TrackKind.RendererEnabled, node, Steps(curve)));
+                return;
+            }
+            if (prop.StartsWith("blendShape.", StringComparison.Ordinal))
+            {
+                var morph = Morph(reader.Avatar.Nodes[node].Mesh, prop.Substring("blendShape.".Length));
+                if (morph < 0)
+                {
+                    Drop("無いシェイプキーの曲線");
+                    return;
+                }
+                var weight = reader.MorphFrameWeights[renderer][morph];
+                var track = new K.Track(K.TrackKind.Morph, node, Keys(curve, 1f / (weight > 0f ? weight : 100f))) { Morph = morph };
+                for (var i = 1; i < track.Keys.Length; i += 4) track.Keys[i] = Mathf.Clamp01(track.Keys[i]);
+                clip.Tracks.Add(track);
+                return;
+            }
+            DropCurve(b);
+        }
+
+        /// <summary>メッシュのシェイプキーの番号。名前で無ければ <c>path_0x&lt;名前の CRC32&gt;_…</c> として 1 つだけ合うものを探す。無ければ -1</summary>
+        private int Morph(int mesh, string name)
+        {
+            var names = reader.Avatar.Meshes[mesh].MorphNames;
+            var i = names.IndexOf(name);
+            if (i >= 0 || !FxScan.TryHash(name, out var crc)) return i;
+            if (!morphByCrc.TryGetValue(mesh, out var map))
+            {
+                map = new Dictionary<uint, int>();
+                for (var m = 0; m < names.Count; m++)
+                {
+                    var c = FxScan.Crc32(names[m]);
+                    map[c] = map.ContainsKey(c) ? -1 : m;
+                }
+                morphByCrc[mesh] = map;
+            }
+            if (!map.TryGetValue(crc, out i) || i < 0) return -1;
+            morphsByCrc++;
+            return i;
+        }
+
+        /// <summary>マテリアルの差し替え（m_Materials.Array.data[サブメッシュ]）</summary>
+        private void Swap(K.AnimClip clip, EditorCurveBinding b, ObjectReferenceKeyframe[]? keys)
+        {
+            if (keys == null || keys.Length == 0) return;
+            var node = Node(b, out var t);
+            if (node < 0)
+            {
+                if (t != null) DropCurve(b);
+                return;
+            }
+            var renderer = typeof(Renderer).IsAssignableFrom(b.type) ? t!.GetComponent(b.type) as Renderer : null;
+            const string head = "m_Materials.Array.data[";
+            var prop = b.propertyName;
+            if (renderer == null || !reader.PrimitiveOfSubmesh.TryGetValue(renderer, out var primitives) || !prop.StartsWith(head, StringComparison.Ordinal) || !prop.EndsWith("]", StringComparison.Ordinal)
+                || !int.TryParse(prop.Substring(head.Length, prop.Length - head.Length - 1), NumberStyles.None, CultureInfo.InvariantCulture, out var sub) || sub >= primitives.Length || primitives[sub] < 0)
+            {
+                DropCurve(b);
+                return;
+            }
+            var track = new K.Track(K.TrackKind.Material, node, new float[keys.Length * 4]) { Slot = primitives[sub] };
+            for (var i = 0; i < keys.Length; i++)
+            {
+                if (!(keys[i].value is Material m))
+                {
+                    Drop("マテリアルでない（空の）差し替え");
+                    return;
+                }
+                var index = reader.MaterialIndex(m);
+                var pos = track.Materials.IndexOf(index);
+                if (pos < 0)
+                {
+                    pos = track.Materials.Count;
+                    track.Materials.Add(index);
+                }
+                track.Keys[i * 4] = keys[i].time;
+                track.Keys[i * 4 + 1] = pos;
+                track.Keys[i * 4 + 2] = Inf;
+                track.Keys[i * 4 + 3] = Inf;
+            }
+            clip.Tracks.Add(track);
+        }
+
+        /// <summary>曲線のキー。値と傾きに <paramref name="scale"/> を掛ける（左手系から右手系へ直すときは -1）</summary>
+        private static float[] Keys(AnimationCurve curve, float scale)
+        {
+            var keys = curve.keys;
+            var out_ = new float[keys.Length * 4];
+            for (var i = 0; i < keys.Length; i++)
+            {
+                out_[i * 4] = keys[i].time;
+                out_[i * 4 + 1] = keys[i].value * scale;
+                out_[i * 4 + 2] = keys[i].inTangent * scale;
+                out_[i * 4 + 3] = keys[i].outTangent * scale;
+            }
+            return out_;
+        }
+
+        /// <summary>表示・有効の曲線。値は 0 か 1 にして、キーの間は段差にする</summary>
+        private static float[] Steps(AnimationCurve curve)
+        {
+            var keys = curve.keys;
+            var out_ = new float[keys.Length * 4];
+            for (var i = 0; i < keys.Length; i++)
+            {
+                out_[i * 4] = keys[i].time;
+                out_[i * 4 + 1] = keys[i].value >= 0.5f ? 1f : 0f;
+                out_[i * 4 + 2] = Inf;
+                out_[i * 4 + 3] = Inf;
+            }
+            return out_;
+        }
+
+        private static string Truncate(string s)
+        {
+            if (System.Text.Encoding.UTF8.GetByteCount(s) <= KeshinLimits.Default.MaxStringBytes) return s;
+            while (System.Text.Encoding.UTF8.GetByteCount(s) > KeshinLimits.Default.MaxStringBytes) s = s.Substring(0, s.Length - 1);
+            return s;
+        }
+
+        // ------------------------------------------------------------ メニュー
+
+        private int MenuIndex(Object menu)
+        {
+            if (menuIndex.TryGetValue(menu, out var i)) return i;
+            i = g.Menus.Count;
+            menuIndex[menu] = i;
+            var k = new K.ExpressionMenu(Truncate(menu.name));
+            g.Menus.Add(k);
+            var controls = new SerializedObject(menu).FindProperty("controls");
+            for (var c = 0; controls != null && c < controls.arraySize; c++)
+            {
+                if (k.Controls.Count >= KeshinLimits.Default.MaxMenuControls)
+                {
+                    Drop("多すぎるメニュー項目");
+                    break;
+                }
+                var p = controls.GetArrayElementAtIndex(c);
+                var type = (p.FindPropertyRelative("type")?.intValue ?? 0) switch
+                {
+                    101 => K.ControlType.Button,
+                    102 => K.ControlType.Toggle,
+                    103 => K.ControlType.SubMenu,
+                    201 => K.ControlType.TwoAxis,
+                    202 => K.ControlType.FourAxis,
+                    203 => K.ControlType.Radial,
+                    _ => (K.ControlType?)null,
+                };
+                if (type == null)
+                {
+                    Drop("知らない種類のメニュー項目");
+                    continue;
+                }
+                var control = new K.MenuControl(Truncate(p.FindPropertyRelative("name")?.stringValue ?? ""), type.Value)
+                {
+                    Parameter = Param(p.FindPropertyRelative("parameter")?.FindPropertyRelative("name")?.stringValue ?? ""),
+                    Value = p.FindPropertyRelative("value")?.floatValue ?? 1f,
+                };
+                if (p.FindPropertyRelative("icon")?.objectReferenceValue is Texture2D icon)
+                {
+                    control.Icon = iconTextures.IndexOf(icon);
+                    if (control.Icon < 0)
+                    {
+                        control.Icon = iconTextures.Count;
+                        iconTextures.Add(icon);
+                    }
+                }
+                var subs = p.FindPropertyRelative("subParameters");
+                for (var s = 0; subs != null && s < subs.arraySize && control.SubParameters.Count < KeshinLimits.Default.MaxSubParameters; s++)
+                {
+                    var name = subs.GetArrayElementAtIndex(s).FindPropertyRelative("name")?.stringValue ?? "";
+                    var index = Param(name);
+                    if (index >= 0) control.SubParameters.Add(index);
+                }
+                if (type == K.ControlType.SubMenu && p.FindPropertyRelative("subMenu")?.objectReferenceValue is Object sub) control.SubMenu = MenuIndex(sub);
+                k.Controls.Add(control);
+            }
+            return i;
+        }
+
+        // ------------------------------------------------------------ 使わないものを消す
+
+        private void Prune()
+        {
+            // 1. 何も動かさないレイヤー
+            bool Moves(K.Motion? m) => m switch
+            {
+                K.ClipMotion c => g.Clips[c.Clip].Tracks.Count > 0,
+                K.Blend1DMotion b => b.Children.Any(ch => g.Clips[ch.Clip].Tracks.Count > 0),
+                _ => false,
+            };
+            g.Layers.RemoveAll(l => !l.States.Any(s => Moves(s.Motion)));
+
+            // 2. レイヤーが使うパラメーター
+            var used = new HashSet<int>();
+            foreach (var l in g.Layers)
+            {
+                foreach (var t in l.AnyState) foreach (var c in t.Conditions) used.Add(c.Parameter);
+                foreach (var s in l.States)
+                {
+                    if (s.TimeParameter >= 0) used.Add(s.TimeParameter);
+                    if (s.Motion is K.Blend1DMotion b) used.Add(b.Parameter);
+                    foreach (var t in s.Transitions) foreach (var c in t.Conditions) used.Add(c.Parameter);
+                }
+            }
+
+            // 3. メニュー: 使われないパラメーターだけを動かす項目と、空になったサブメニューを消す
+            var keep = new bool[g.Menus.Count];
+            var visiting = new HashSet<int>();
+            bool PruneMenu(int m)
+            {
+                if (!visiting.Add(m)) return keep[m];
+                g.Menus[m].Controls.RemoveAll(c => c.Type switch
+                {
+                    K.ControlType.Button or K.ControlType.Toggle => c.Parameter < 0 || !used.Contains(c.Parameter),
+                    K.ControlType.SubMenu => c.SubMenu < 0 || !PruneMenu(c.SubMenu),
+                    _ => !(c.Parameter >= 0 && used.Contains(c.Parameter)) && !c.SubParameters.Any(used.Contains),
+                });
+                keep[m] = g.Menus[m].Controls.Count > 0;
+                return keep[m];
+            }
+            if (g.Menus.Count > 0) PruneMenu(0);
+            var menuMap = Compact(g.Menus, i => keep[i]);
+            foreach (var m in g.Menus) foreach (var c in m.Controls) if (c.SubMenu >= 0) c.SubMenu = menuMap[c.SubMenu];
+
+            // 4. パラメーター: レイヤーとメニューが使うものだけ
+            foreach (var m in g.Menus)
+            {
+                foreach (var c in m.Controls)
+                {
+                    if (c.Parameter >= 0) used.Add(c.Parameter);
+                    foreach (var s in c.SubParameters) used.Add(s);
+                }
+            }
+            var paramMap = Compact(g.Parameters, used.Contains);
+            int P(int i) => i < 0 ? -1 : paramMap[i];
+            foreach (var l in g.Layers)
+            {
+                foreach (var t in l.AnyState) foreach (var c in t.Conditions) c.Parameter = P(c.Parameter);
+                foreach (var s in l.States)
+                {
+                    s.TimeParameter = P(s.TimeParameter);
+                    if (s.Motion is K.Blend1DMotion b) b.Parameter = P(b.Parameter);
+                    foreach (var t in s.Transitions) foreach (var c in t.Conditions) c.Parameter = P(c.Parameter);
+                }
+            }
+            foreach (var m in g.Menus)
+            {
+                foreach (var c in m.Controls)
+                {
+                    c.Parameter = P(c.Parameter);
+                    for (var s = 0; s < c.SubParameters.Count; s++) c.SubParameters[s] = P(c.SubParameters[s]);
+                }
+            }
+
+            // 5. アニメーション: 残ったレイヤーが使うものだけ
+            var clips = new HashSet<int>();
+            foreach (var l in g.Layers)
+            {
+                foreach (var s in l.States)
+                {
+                    if (s.Motion is K.ClipMotion c) clips.Add(c.Clip);
+                    if (s.Motion is K.Blend1DMotion b) foreach (var ch in b.Children) clips.Add(ch.Clip);
+                }
+            }
+            var clipMap = Compact(g.Clips, clips.Contains);
+            foreach (var l in g.Layers)
+            {
+                foreach (var s in l.States)
+                {
+                    if (s.Motion is K.ClipMotion c) c.Clip = clipMap[c.Clip];
+                    if (s.Motion is K.Blend1DMotion b) foreach (var ch in b.Children) ch.Clip = clipMap[ch.Clip];
+                }
+            }
+        }
+
+        /// <summary>残すものだけを前へ詰め、元の番号から新しい番号（消したものは -1）を返す</summary>
+        private static int[] Compact<T>(List<T> list, Func<int, bool> keep)
+        {
+            var map = new int[list.Count];
+            var kept = new List<T>();
+            for (var i = 0; i < list.Count; i++)
+            {
+                map[i] = keep(i) ? kept.Count : -1;
+                if (map[i] >= 0) kept.Add(list[i]);
+            }
+            list.Clear();
+            list.AddRange(kept);
+            return map;
+        }
+
+        /// <summary>残ったメニュー項目のアイコンだけを、1 辺 256 px までの PNG にして入れる</summary>
+        private void Icons()
+        {
+            var codec = new UnityImageCodec();
+            var max = KeshinLimits.Default.MaxIconSize;
+            var map = new Dictionary<int, int>();
+            foreach (var m in g.Menus)
+            {
+                foreach (var c in m.Controls)
+                {
+                    if (c.Icon < 0) continue;
+                    if (!map.TryGetValue(c.Icon, out var index))
+                    {
+                        if (reader.Avatar.Icons.Count >= KeshinLimits.Default.MaxIcons)
+                        {
+                            Drop("多すぎるアイコン");
+                            c.Icon = -1;
+                            continue;
+                        }
+                        var image = UnityImages.Read(iconTextures[c.Icon]);
+                        var scale = Mathf.Min(1f, (float)max / Mathf.Max(image.Width, image.Height));
+                        if (scale < 1f) image = ImageResize.Downscale(image, Mathf.Max(1, Mathf.RoundToInt(image.Width * scale)), Mathf.Max(1, Mathf.RoundToInt(image.Height * scale)));
+                        index = reader.Avatar.Icons.Count;
+                        reader.Avatar.Icons.Add(ImageEncoder.Encode(codec, image, K.ImageFormat.Png));
+                        map[c.Icon] = index;
+                    }
+                    c.Icon = index;
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ 注意
+
+        private void Report(int removedLayers, int removedControls)
+        {
+            warnings.Add($"ギミック: パラメーター {g.Parameters.Count} 個・アニメーション {g.Clips.Count} 個・レイヤー {g.Layers.Count} 個・メニュー {g.Menus.Count} 枚・アイコン {reader.Avatar.Icons.Count} 枚、FX で出すメッシュ {reader.GimmickRenderers.Count} 個");
+            if (fx.ResolvedByCrc > 0) warnings.Add($"名前が戻っていない道筋（path_0x…）{fx.ResolvedByCrc} 個を、階層の道筋の CRC32 で戻しました");
+            if (morphsByCrc > 0) warnings.Add($"名前が戻っていないシェイプキー（blendShape.path_0x…）の曲線 {morphsByCrc} 本を、シェイプキーの名前の CRC32 で戻しました");
+            if (missingPaths > 0) warnings.Add($"FX のクリップの曲線 {missingPaths} 本は、指す物体がアバターに無いので捨てました（VRChat でも何も起きません）");
+            if (droppedCurves.Count > 0)
+            {
+                var top = droppedCurves.OrderByDescending(kv => kv.Value).Select(kv => $"{kv.Key} {kv.Value}");
+                warnings.Add($"FX のクリップで写せない種類の曲線 {droppedCurves.Values.Sum()} 本を捨てました（{string.Join("、", top.Take(6))}{(droppedCurves.Count > 6 ? " など" : "")}）");
+            }
+            if (removedLayers > 0 || removedControls > 0) warnings.Add($"何も動かさないレイヤー {removedLayers} 個と、それで何も起きなくなったメニュー項目 {removedControls} 個を消しました");
+            foreach (var kv in dropped) warnings.Add($"ギミックで写さないもの: {kv.Key} {kv.Value} 個");
+        }
+    }
+}

@@ -15,7 +15,8 @@ namespace Keshin.Unity
     /// <summary>
     /// PhysBone とそのコライダー、Unity のコンストレイントを、Keshin.Format の <see cref="UnitySprings"/>・<see cref="UnityConstraints"/> が読む値の木にする。
     /// 木の形は tools/unity-export の書き出しスクリプトが書く JSON と同じ（値は Unity の座標系のまま。右手系への直しは Keshin.Format がする）。
-    /// VRChat SDK の型は参照せず、シリアライズされた欄を名前で読む
+    /// VRChat SDK の型は参照せず、シリアライズされた欄を名前で読む。
+    /// canShow を渡すと、隠れている物体でもそれが真なら（FX のクリップで出せるなら）表示中として書く
     /// </summary>
     internal static class ComponentTrees
     {
@@ -30,7 +31,7 @@ namespace Keshin.Unity
             "maxAngleX", "maxAngleZ", "maxStretch", "maxSquish", "stretchMotion",
         };
 
-        public static Tree Springs(GameObject avatar)
+        public static Tree Springs(GameObject avatar, Func<GameObject, bool>? canShow = null)
         {
             var springs = new List<MonoBehaviour>();
             var colliders = new List<MonoBehaviour>();
@@ -44,13 +45,15 @@ namespace Keshin.Unity
             var colliderIndex = new Dictionary<UnityEngine.Object, int>();
             for (var i = 0; i < colliders.Count; i++) colliderIndex[colliders[i]] = i;
             var springList = new List<object?>();
-            foreach (var c in springs) springList.Add(Spring(avatar.transform, c, colliderIndex));
+            foreach (var c in springs) springList.Add(Spring(avatar.transform, c, colliderIndex, canShow));
             var colliderList = new List<object?>();
-            foreach (var c in colliders) colliderList.Add(Collider(avatar.transform, c));
+            foreach (var c in colliders) colliderList.Add(Collider(avatar.transform, c, canShow));
             return new Tree { ["format"] = UnitySprings.Format, ["version"] = 1, ["springs"] = springList, ["colliders"] = colliderList };
         }
 
-        private static Tree Spring(Transform avatar, MonoBehaviour c, Dictionary<UnityEngine.Object, int> colliderIndex)
+        private static bool Active(GameObject go, Func<GameObject, bool>? canShow) => go.activeInHierarchy || (canShow != null && canShow(go));
+
+        private static Tree Spring(Transform avatar, MonoBehaviour c, Dictionary<UnityEngine.Object, int> colliderIndex, Func<GameObject, bool>? canShow)
         {
             var so = new SerializedObject(c);
             SerializedProperty P(string name) => Prop(so, name, "PhysBone");
@@ -72,7 +75,7 @@ namespace Keshin.Unity
             {
                 ["name"] = c.gameObject.name,
                 ["enabled"] = c.enabled,
-                ["active"] = c.gameObject.activeInHierarchy,
+                ["active"] = Active(c.gameObject, canShow),
                 ["version"] = Int(P("version")),
                 ["integrationType"] = Int(P("integrationType")),
                 ["root"] = TransformPaths.OrOutside(root != null ? root : c.transform, avatar),
@@ -105,7 +108,7 @@ namespace Keshin.Unity
             return o;
         }
 
-        private static Tree Collider(Transform avatar, MonoBehaviour c)
+        private static Tree Collider(Transform avatar, MonoBehaviour c, Func<GameObject, bool>? canShow)
         {
             var so = new SerializedObject(c);
             SerializedProperty P(string name) => Prop(so, name, "コライダー");
@@ -115,7 +118,7 @@ namespace Keshin.Unity
             {
                 ["name"] = c.gameObject.name,
                 ["enabled"] = c.enabled,
-                ["active"] = c.gameObject.activeInHierarchy,
+                ["active"] = Active(c.gameObject, canShow),
                 ["node"] = TransformPaths.OrOutside(root != null ? root : c.transform, avatar),
                 ["shapeType"] = Int(P("shapeType")),
                 ["radius"] = P("radius").floatValue,
@@ -129,12 +132,12 @@ namespace Keshin.Unity
         }
 
         /// <summary>Unity のコンストレイントと、まだ写さない VRChat Constraints の数</summary>
-        public static (Tree Tree, int VrcSkipped) Constraints(GameObject avatar)
+        public static (Tree Tree, int VrcSkipped) Constraints(GameObject avatar, Func<GameObject, bool>? canShow = null)
         {
             var list = new List<object?>();
             foreach (var c in avatar.GetComponentsInChildren<Behaviour>(true))
             {
-                if (c is IConstraint) list.Add(Constraint(avatar.transform, c));
+                if (c is IConstraint) list.Add(Constraint(avatar.transform, c, canShow));
             }
             var vrc = 0;
             foreach (var c in avatar.GetComponentsInChildren<MonoBehaviour>(true))
@@ -144,7 +147,7 @@ namespace Keshin.Unity
             return (new Tree { ["format"] = UnityConstraints.Format, ["version"] = 1, ["constraints"] = list }, vrc);
         }
 
-        private static Tree Constraint(Transform avatar, Behaviour c)
+        private static Tree Constraint(Transform avatar, Behaviour c, Func<GameObject, bool>? canShow)
         {
             var ic = (IConstraint)c;
             var sources = new List<object?>();
@@ -169,7 +172,7 @@ namespace Keshin.Unity
                 },
                 ["name"] = c.gameObject.name,
                 ["enabled"] = c.enabled,
-                ["active"] = c.gameObject.activeInHierarchy,
+                ["active"] = Active(c.gameObject, canShow),
                 ["isActive"] = ic.constraintActive,
                 ["locked"] = ic.locked,
                 ["node"] = TransformPaths.OrOutside(c.transform, avatar),

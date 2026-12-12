@@ -26,6 +26,8 @@ namespace Keshin.Unity
         private float height = 1.5f;
         private bool png;
         private bool allowOverLimits;
+        private bool gimmick = true;
+        private int textureMiB = (int)(KeshinLimits.Default.MaxTextureMemoryBytes / (1024 * 1024));
         private bool showMotions = true;
         private RuntimeAnimatorController? motionSource;
         private AnimationClip?[] motions = new AnimationClip?[MotionSlots.Count];
@@ -101,6 +103,10 @@ namespace Keshin.Unity
             autoHeight = EditorGUILayout.Toggle("身長をメッシュから求める", autoHeight);
             using (new EditorGUI.DisabledScope(autoHeight)) height = EditorGUILayout.FloatField("基準身長（m）", height);
             png = EditorGUILayout.Toggle("テクスチャを PNG で書く", png);
+            textureMiB = Mathf.Clamp(EditorGUILayout.IntField("テクスチャのメモリの予算（MiB）", textureMiB), 16, 4096);
+            EditorGUILayout.LabelField(" ", "全部のテクスチャを広げたときの合計。超えると大きい画像から縮めます", EditorStyles.miniLabel);
+            gimmick = EditorGUILayout.Toggle("ギミックを入れる", gimmick);
+            EditorGUILayout.LabelField(" ", "FX レイヤー・表情メニューと、FX で出せる隠れた衣装", EditorStyles.miniLabel);
             allowOverLimits = EditorGUILayout.Toggle("上限を超えても聞かずに書き出す", allowOverLimits);
             if (allowOverLimits) EditorGUILayout.HelpBox("上限を超えたアバターは、受け取る側のサーバーが上限を上げていないと読めません", MessageType.None);
 
@@ -149,6 +155,8 @@ namespace Keshin.Unity
                 LicenseConfirmed = licenseConfirmed,
                 Height = autoHeight ? (float?)null : height,
                 Png = png,
+                TextureMemoryMiB = textureMiB,
+                Gimmick = gimmick,
                 // 上限超えは止めずに集め、保存先を聞く前に知らせる
                 AllowOverLimits = true,
                 Motions = (AnimationClip?[])motions.Clone(),

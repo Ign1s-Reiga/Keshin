@@ -13,7 +13,7 @@ namespace Keshin.Unity
     /// （設計書「Unity アドオンが読むもの」）。テクスチャはここでは番号を振るだけで、画素は <see cref="KeshinExporter"/> が読む。
     /// <list type="bullet">
     /// <item>ノードは根の子から深さ優先。根そのものはノードにしない（根の向きと位置は使わない）。EditorOnly のタグの物体は下の階層ごと入れない（VRChat も入れない）</item>
-    /// <item>無効か隠れている描画（Renderer）は入れない。ギミックで出すものは次の版で扱う</item>
+    /// <item>無効か隠れている描画（Renderer）は、FX のクリップで出せるもの（<see cref="FxScan.CanDraw"/>）だけ入れる</item>
     /// <item>メッシュはサブメッシュごとに、使っている頂点だけを持つプリミティブにする。シェイプキーは最後のフレームを使う</item>
     /// </list>
     /// </summary>
@@ -21,13 +21,15 @@ namespace Keshin.Unity
     {
         private readonly Transform root;
         private readonly List<string> warnings;
+        private readonly FxScan? fx;
         private readonly Dictionary<Material, (int Index, MaterialInfo Info)> materials = new Dictionary<Material, (int, MaterialInfo)>();
         private readonly Dictionary<Texture, int> textureIndex = new Dictionary<Texture, int>();
 
-        public AvatarReader(GameObject root, List<string> warnings)
+        public AvatarReader(GameObject root, List<string> warnings, FxScan? fx = null)
         {
             this.root = root.transform;
             this.warnings = warnings;
+            this.fx = fx;
         }
 
         public K.Avatar Avatar { get; } = new K.Avatar();
@@ -42,6 +44,15 @@ namespace Keshin.Unity
 
         /// <summary>骨の道筋（<see cref="TransformPaths"/>）からノードの番号</summary>
         public Dictionary<string, int> NodeByPath { get; } = new Dictionary<string, int>();
+
+        /// <summary>入れたメッシュの描画ごとの、サブメッシュの番号からプリミティブの番号（そのメッシュの中の位置。入れなかったサブメッシュは -1）</summary>
+        public Dictionary<Renderer, int[]> PrimitiveOfSubmesh { get; } = new Dictionary<Renderer, int[]>();
+
+        /// <summary>入れたメッシュの描画ごとの、シェイプキーの最後のフレームの重み（Unity の値をこれで割ると 0～1 になる）</summary>
+        public Dictionary<Renderer, float[]> MorphFrameWeights { get; } = new Dictionary<Renderer, float[]>();
+
+        /// <summary>入れたメッシュのうち、最初は隠れているか無効だったもの（FX のクリップで出す）</summary>
+        public List<Renderer> GimmickRenderers { get; } = new List<Renderer>();
 
         public void Read()
         {
@@ -87,17 +98,19 @@ namespace Keshin.Unity
                 if (!NodeOf.TryGetValue(r.transform, out var node)) continue;
                 var mesh = r is SkinnedMeshRenderer smr ? smr.sharedMesh : r.GetComponent<MeshFilter>()?.sharedMesh;
                 if (mesh == null) continue;
-                if (!r.enabled || !r.gameObject.activeInHierarchy)
+                var shown = r.enabled && r.gameObject.activeInHierarchy;
+                if (!shown && (fx == null || !fx.CanDraw(r)))
                 {
                     hidden.Add(r.name);
                     continue;
                 }
-                ReadMesh(r, mesh, node);
+                if (ReadMesh(r, mesh, node) && !shown) GimmickRenderers.Add(r);
             }
-            if (hidden.Count > 0) warnings.Add($"無効か隠れているメッシュ {hidden.Count} 個は入れませんでした（{Names(hidden)}）。ギミックで出すものは次の版で扱います");
+            if (hidden.Count > 0) warnings.Add($"無効か隠れているメッシュ {hidden.Count} 個は、FX のクリップで出せないので入れませんでした（{Names(hidden)}）");
         }
 
-        private void ReadMesh(Renderer r, Mesh mesh, int node)
+        /// <summary>メッシュを入れたら真（三角形が 1 つも無ければ入れない）</summary>
+        private bool ReadMesh(Renderer r, Mesh mesh, int node)
         {
             var n = mesh.vertexCount;
             var positions = mesh.vertices;
@@ -167,6 +180,7 @@ namespace Keshin.Unity
             var shapeCount = mesh.blendShapeCount;
             var shapePositions = new Vector3[shapeCount][];
             var shapeNormals = new Vector3[shapeCount][];
+            var frameWeights = new float[shapeCount];
             var k = new K.Mesh();
             var multiFrame = 0;
             for (var s = 0; s < shapeCount; s++)
@@ -178,6 +192,7 @@ namespace Keshin.Unity
                 mesh.GetBlendShapeFrameVertices(s, last, shapePositions[s], shapeNormals[s], new Vector3[n]);
                 k.MorphNames.Add(mesh.GetBlendShapeName(s));
                 var frameWeight = mesh.GetBlendShapeFrameWeight(s, last);
+                frameWeights[s] = frameWeight;
                 k.MorphWeights.Add(smr != null && frameWeight > 0f ? Mathf.Clamp01(smr.GetBlendShapeWeight(s) / frameWeight) : 0f);
             }
             if (multiFrame > 0) warnings.Add($"メッシュ「{r.name}」のシェイプキー {multiFrame} 個は複数のフレームを持つので、最後のフレームだけを使います");
@@ -186,8 +201,10 @@ namespace Keshin.Unity
 
             var mats = r.sharedMaterials;
             var skippedSubmeshes = 0;
+            var primitiveOf = new int[mesh.subMeshCount];
             for (var sub = 0; sub < mesh.subMeshCount; sub++)
             {
+                primitiveOf[sub] = -1;
                 if (mesh.GetTopology(sub) != MeshTopology.Triangles || sub >= mats.Length)
                 {
                     skippedSubmeshes++;
@@ -267,14 +284,21 @@ namespace Keshin.Unity
                     }
                     p.Morphs.Add(new K.MorphTarget(dp, dn));
                 }
+                primitiveOf[sub] = k.Primitives.Count;
                 k.Primitives.Add(p);
             }
             if (skippedSubmeshes > 0) warnings.Add($"メッシュ「{r.name}」のサブメッシュのうち、三角形でないかマテリアルの無い {skippedSubmeshes} 個は入れませんでした");
-            if (k.Primitives.Count == 0) return;
+            if (k.Primitives.Count == 0) return false;
             Avatar.Meshes.Add(k);
             Avatar.Nodes[node].Mesh = Avatar.Meshes.Count - 1;
             Avatar.Nodes[node].Skin = skinIndex;
+            PrimitiveOfSubmesh[r] = primitiveOf;
+            MorphFrameWeights[r] = frameWeights;
+            return true;
         }
+
+        /// <summary>マテリアルの番号。初めてなら足す（差し替え先のマテリアルもこれで足す）。null なら -1</summary>
+        public int MaterialIndex(Material? m) => MaterialOf(m).Index;
 
         private (int Index, MaterialInfo? Info) MaterialOf(Material? m)
         {
