@@ -1,76 +1,228 @@
 package net.reiga7953.keshin.anim
 
 import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.math.Mat4
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.skin.Skinner
 import net.reiga7953.keshin.skin.VertexSink
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * 一人称で描くアバターの腕（設計書「一人称の腕」）。
  *
- * 上腕の骨とその下のノード（指・袖の揺れもの・手に付けた小物も含む）への重みの合計が [ARM_WEIGHT] 以上の頂点だけでできた三角形を、
- * T ポーズでまっすぐにした腕から取り出す。スキンの無いメッシュは、付いているノードが上腕の下にあれば使う。
- * 手首と指は、待機のモーションの最初の姿勢にする。肩から手首への向きが真下になるように回し、Minecraft のモデルの部品の座標
- * （1 単位がアバターの 1 m、Y が下、正面が −Z、アバターの左が +X）に直す。肩が原点。大きさと置き場所は描く側で決める。
- * 形はシェイプキーの初期値で一度だけ作る（ギミックで変わるシェイプキーは反映しない）。
+ * 上腕の骨とその下のノード（指・袖の揺れもの・手に付けた小物も含む）への重みの合計が [ARM_WEIGHT] 以上の頂点だけでできた三角形を持ち、
+ * 描くたびに [pose] で腕を曲げて変形する。スキンの無いメッシュは、付いているノードが上腕の下にあれば使う。
+ * 肩は、目（カメラ）から見たアバターの本当の肩の位置に置く。手首は、ふだんは画面の右下（バニラの腕の先と同じ向き）に、殴るときは照準の少し右下へ出し、
+ * 肘は 2 本の骨の IK で下へ曲げる。手首と指は、待機のモーションの最初の姿勢にする。
+ * 出す座標はカメラの空間（目が原点、+X が右、+Y が上、−Z が前。1 単位がアバターの 1 m）。大きさは描く側で決める。
+ * 形はシェイプキーの初期値で作る（ギミックで変わるシェイプキーは反映しない）。
  */
-class FirstPersonArm private constructor(val parts: List<Part>) {
-    /** プリミティブ 1 つ分の三角形。頂点は 3 つで 1 枚（位置と法線は 1 頂点に 3 個、UV は 2 個） */
-    class Part(val mesh: Int, val primitive: Int, val positions: FloatArray, val normals: FloatArray, val uvs: FloatArray) {
+class FirstPersonArm private constructor(
+    private val avatar: Avatar,
+    private val skinner: Skinner,
+    private val rig: HumanoidRig,
+    private val right: Boolean,
+    private val handLocal: Array<Quat?>,
+    val parts: List<Part>,
+) {
+    /**
+     * プリミティブ 1 つ分の、腕の三角形。[indices] は [positions] の頂点の番号で、3 つで 1 枚。
+     * 頂点は、元の頂点の初期姿勢の位置（シェイプキーを掛けたもの）と骨の重みを持ち、[pose] で [positions] と [normals] に変形する。
+     */
+    class Part internal constructor(
+        val mesh: Int,
+        val primitive: Int,
+        internal val skin: Int,
+        internal val node: Int,
+        internal val joints: IntArray?,
+        internal val weights: FloatArray?,
+        internal val restPositions: FloatArray,
+        internal val restNormals: FloatArray,
+        val uvs: FloatArray,
+        val indices: IntArray,
+    ) {
+        val positions = FloatArray(restPositions.size)
+        val normals = FloatArray(restNormals.size)
         val vertexCount: Int get() = positions.size / 3
+        val triangleCount: Int get() = indices.size / 3
+    }
+
+    private val upperBone = if (right) HumanBone.RIGHT_UPPER_ARM else HumanBone.LEFT_UPPER_ARM
+    private val lowerBone = if (right) HumanBone.RIGHT_LOWER_ARM else HumanBone.LEFT_LOWER_ARM
+    private val handBone = if (right) HumanBone.RIGHT_HAND else HumanBone.LEFT_HAND
+
+    /**
+     * 腕の置き方。向きは右腕のカメラの空間（目から見た向き。左腕は左右反転して使う）、距離は肩から手首までの、腕の長さ（上腕と前腕の和）に対する割合。
+     * [restDirection] と [restReach] はふだんの手首、[punchDirection] と [punchReach] は殴ったときの手首、[elbowHint] は肘を出す向き、
+     * [twist] は前腕のひねり（ラジアン。前腕の軸のまわり。正で手のひらが下を向く）
+     *
+     * 初期値では、ふだんの手首がバニラの腕の先と同じ画面の位置に来て、前腕はバニラの腕と同じく少し内へ傾いて画面の下から伸びる。
+     * 肘を曲げて手首を目に近づけ（腕の長さの 0.65 倍）、腕を太く見せる。前腕は 60° ひねり、手の向きを前の版（バニラの腕の場所にまっすぐな腕を置いた形）にそろえる
+     */
+    data class Tuning(
+        val restDirection: Vec3 = Vec3(0.53f, -0.31f, -0.77f).normalized(),
+        val restReach: Float = 0.65f,
+        val punchDirection: Vec3 = Vec3(0.1f, -0.12f, -1f).normalized(),
+        val punchReach: Float = 0.97f,
+        val elbowHint: Vec3 = Vec3(0f, -1f, 0f),
+        val twist: Float = (PI / 3).toFloat(),
+    )
+
+    var tuning = Tuning()
+
+    /** T ポーズの肩（上腕の骨の付け根。モデル空間）。腕より上の骨は T ポーズのまま動かさない */
+    private val shoulderAt = rig.tposePosition(upperBone)!!
+    private val upperLength = (rig.tposePosition(lowerBone)!! - shoulderAt).length()
+    private val lowerLength = (rig.tposePosition(handBone)!! - rig.tposePosition(lowerBone)!!).length()
+    private val world = Array(HumanBone.entries.size) { Quat.IDENTITY }
+    private val blended = FloatArray(16)
+
+    /** 最後の [pose] での肩・肘・手首の骨の位置（カメラの空間） */
+    var shoulder = Vec3.ZERO
+        private set
+    var elbow = Vec3.ZERO
+        private set
+    var wrist = Vec3.ZERO
+        private set
+
+    /**
+     * 腕を曲げて [Part.positions] と [Part.normals] を作る。[eyeHeight] はアバターのモデルの中での目（カメラ）の高さ（m）で、目は足元の真上にある。
+     * [swing] は殴る動きの進み具合（0〜1。Minecraft の attackAnim）で、手首は初めの 4 分の 1 で照準の側へ出て、残りで戻る
+     */
+    fun pose(eyeHeight: Float, swing: Float) {
+        val tuning = tuning
+        val s = toView(shoulderAt, eyeHeight)
+        val reach = upperLength + lowerLength
+        val rest = reachAlong(s, mirror(tuning.restDirection.normalized()), tuning.restReach * reach)
+        val punch = reachAlong(s, mirror(tuning.punchDirection.normalized()), tuning.punchReach * reach)
+        val out = sin(sqrt(swing.coerceIn(0f, 1f)) * PI.toFloat())
+        val target = rest + (punch - rest) * out
+
+        // 2 本の骨の IK。肘は肩と手首を結ぶ線から elbowHint の側へ出す
+        val u = (target - s).normalized()
+        val d = (target - s).length().coerceIn(abs(upperLength - lowerLength) + 1e-4f, reach - 1e-4f)
+        val along = (upperLength * upperLength - lowerLength * lowerLength + d * d) / (2f * d)
+        val off = sqrt((upperLength * upperLength - along * along).coerceAtLeast(0f))
+        val hint = perpendicular(mirror(tuning.elbowHint), u)
+        val e = s + u * along + hint * off
+        val w = s + u * d
+        val d1 = (e - s).normalized()
+        val d2 = (w - e).normalized()
+        // 前腕が曲がっていく向き（上腕に直交）。腕がまっすぐでも決まるよう、肘を出した向きの反対から取る
+        val bend = perpendicular(-hint, d1)
+        val theta = acos(d1.dot(d2).coerceIn(-1f, 1f))
+
+        // T ポーズの腕は ±X へ伸び、肘で前（+Z）へ曲がる。上腕はその ±X を d1 へ、+Z を bend へ向ける
+        val a = toModel(d1)
+        val b = toModel(bend)
+        val upper = if (right) basis(-a, a.cross(b), b) else basis(a, b.cross(a), b)
+        val lower = (Quat.axisAngle(Y_AXIS, if (right) theta else -theta) * Quat.axisAngle(X_AXIS, tuning.twist)).normalized()
+        for (bone in HumanBone.entries) {
+            val local = when (bone) {
+                upperBone -> upper
+                lowerBone -> lower
+                else -> handLocal[bone.ordinal] ?: Quat.IDENTITY
+            }
+            val parent = HumanBone.PARENT[bone]
+            world[bone.ordinal] = (if (parent == null) local else world[parent.ordinal] * local).normalized()
+        }
+        skinner.resetToRest()
+        rig.poseNormalized(world)
+        skinner.update()
+        shoulder = toView(skinner.globals[avatar.humanoid[upperBone]].translation(), eyeHeight)
+        elbow = toView(skinner.globals[avatar.humanoid[lowerBone]].translation(), eyeHeight)
+        wrist = toView(skinner.globals[avatar.humanoid[handBone]].translation(), eyeHeight)
+        for (part in parts) skin(part, eyeHeight)
     }
 
     fun emit(part: Part, sink: VertexSink) {
         val p = part.positions
         val n = part.normals
         val t = part.uvs
-        for (v in 0 until part.vertexCount) sink.vertex(p[v * 3], p[v * 3 + 1], p[v * 3 + 2], t[v * 2], t[v * 2 + 1], n[v * 3], n[v * 3 + 1], n[v * 3 + 2])
+        for (v in part.indices) sink.vertex(p[v * 3], p[v * 3 + 1], p[v * 3 + 2], t[v * 2], t[v * 2 + 1], n[v * 3], n[v * 3 + 1], n[v * 3 + 2])
     }
+
+    /** 頂点を骨で変形し、カメラの空間へ直す（Skinner.skin と同じ計算を、腕の頂点だけに行う） */
+    private fun skin(part: Part, eyeHeight: Float) {
+        val m = blended
+        val matrices = if (part.skin >= 0) skinner.jointMatrices[part.skin] else null
+        val joints = part.joints
+        val weights = part.weights
+        val skinned = matrices != null && joints != null && weights != null
+        if (!skinned) skinner.globals[part.node].m.copyInto(m)
+        val p = part.restPositions
+        val n = part.restNormals
+        for (v in 0 until part.vertexCount) {
+            val o = v * 3
+            if (skinned) {
+                java.util.Arrays.fill(m, 0f)
+                for (k in 0 until 4) {
+                    val wt = weights!![v * 4 + k]
+                    if (wt == 0f) continue
+                    val jm = matrices!![joints!![v * 4 + k]].m
+                    for (i in 0 until 16) m[i] += jm[i] * wt
+                }
+            }
+            val x = p[o]; val y = p[o + 1]; val z = p[o + 2]
+            val nx = n[o]; val ny = n[o + 1]; val nz = n[o + 2]
+            part.positions[o] = -(m[0] * x + m[4] * y + m[8] * z + m[12])
+            part.positions[o + 1] = m[1] * x + m[5] * y + m[9] * z + m[13] - eyeHeight
+            part.positions[o + 2] = -(m[2] * x + m[6] * y + m[10] * z + m[14])
+            var rx = m[0] * nx + m[4] * ny + m[8] * nz
+            var ry = m[1] * nx + m[5] * ny + m[9] * nz
+            var rz = m[2] * nx + m[6] * ny + m[10] * nz
+            val len = sqrt(rx * rx + ry * ry + rz * rz)
+            if (len > 1e-6f) { rx /= len; ry /= len; rz /= len }
+            part.normals[o] = -rx; part.normals[o + 1] = ry; part.normals[o + 2] = -rz
+        }
+    }
+
+    /** 右腕の向きを、左腕なら左右反転する */
+    private fun mirror(v: Vec3) = if (right) v else Vec3(-v.x, v.y, v.z)
 
     companion object {
         /** 腕の頂点とみなす、上腕とその下のノードへの重みの合計 */
         const val ARM_WEIGHT = 0.5f
 
-        /** 手首と指を、アバター自身の待機のモーション（無ければ同梱のもの）の最初の姿勢にして作る。上腕か手の骨が無ければ null */
+        private val X_AXIS = Vec3(1f, 0f, 0f)
+        private val Y_AXIS = Vec3(0f, 1f, 0f)
+
+        /** 手首と指を、アバター自身の待機のモーション（無ければ同梱のもの）の最初の姿勢にして作る。上腕・前腕・手の骨のどれかが無ければ null */
         fun build(avatar: Avatar, right: Boolean): FirstPersonArm? {
             val skinner = Skinner(avatar)
             val rig = HumanoidRig(avatar, skinner)
             return build(avatar, skinner, rig, right, MotionLibrary.builtIn.withAvatar(avatar.motions, rig)[MotionSlot.IDLE])
         }
 
-        /** [idle] の時刻 0 の姿勢で手首と指を曲げて作る。[skinner] の姿勢は書き換える */
+        /** [idle] の時刻 0 の姿勢で手首と指を曲げる腕を作る。[skinner] と [rig] は腕を曲げるのに使い続ける */
         fun build(avatar: Avatar, skinner: Skinner, rig: HumanoidRig, right: Boolean, idle: MotionTrack?): FirstPersonArm? {
-            val upperNode = avatar.humanoid[if (right) HumanBone.RIGHT_UPPER_ARM else HumanBone.LEFT_UPPER_ARM]
+            val upper = if (right) HumanBone.RIGHT_UPPER_ARM else HumanBone.LEFT_UPPER_ARM
+            val lower = if (right) HumanBone.RIGHT_LOWER_ARM else HumanBone.LEFT_LOWER_ARM
             val hand = if (right) HumanBone.RIGHT_HAND else HumanBone.LEFT_HAND
-            val handNode = avatar.humanoid[hand]
-            if (upperNode < 0 || handNode < 0) return null
+            val s = rig.tposePosition(upper) ?: return null
+            val e = rig.tposePosition(lower) ?: return null
+            val w = rig.tposePosition(hand) ?: return null
+            if ((e - s).length() < 1e-3f || (w - e).length() < 1e-3f) return null
 
             // 上腕とその下のノード
             val inArm = BooleanArray(avatar.nodes.size)
             val stack = ArrayDeque<Int>()
-            stack.add(upperNode)
+            stack.add(avatar.humanoid[upper])
             while (stack.isNotEmpty()) {
                 val i = stack.removeLast()
                 inArm[i] = true
                 for (c in avatar.nodes[i].children) stack.add(c)
             }
-
-            // T ポーズで腕をまっすぐにし、手首と指だけ待機の姿勢にする（親が先に並ぶ）
-            val world = Array(HumanBone.entries.size) { Quat.IDENTITY }
-            for (b in HumanBone.entries) {
-                val local = if (idle != null && isUnder(b, hand)) idle.rotation(b, 0f) ?: Quat.IDENTITY else Quat.IDENTITY
-                val parent = HumanBone.PARENT[b]
-                world[b.ordinal] = (if (parent == null) local else world[parent.ordinal] * local).normalized()
+            val handLocal = Array(HumanBone.entries.size) { i ->
+                val b = HumanBone.entries[i]
+                if (idle != null && isUnder(b, hand)) idle.rotation(b, 0f) else null
             }
-            skinner.resetToRest()
-            rig.poseNormalized(world)
-            skinner.update()
-
-            val shoulder = skinner.globals[upperNode].translation()
-            val wrist = skinner.globals[handNode].translation()
-            val toDown = Quat.fromTo((wrist - shoulder).normalized(), Vec3(0f, -1f, 0f))
 
             val morphs = FloatArray(avatar.morphCount).also { out -> for (m in avatar.meshes) m.morphWeights.copyInto(out, m.firstMorph) }
             val parts = ArrayList<Part>()
@@ -80,16 +232,17 @@ class FirstPersonArm private constructor(val parts: List<Part>) {
                     val n = prim.vertexCount
                     val joints = prim.joints
                     val weights = prim.weights
+                    val skinned = skin != null && joints != null && weights != null
                     val arm = BooleanArray(n)
-                    if (skin == null || joints == null || weights == null) {
+                    if (!skinned) {
                         if (!inArm[mesh.node]) continue
                         arm.fill(true)
                     } else {
                         for (v in 0 until n) {
                             var sum = 0f
                             for (q in 0 until 4) {
-                                val w = weights[v * 4 + q]
-                                if (w != 0f && inArm[skin.joints[joints[v * 4 + q]]]) sum += w
+                                val wt = weights!![v * 4 + q]
+                                if (wt != 0f && inArm[skin!!.joints[joints!![v * 4 + q]]]) sum += wt
                             }
                             arm[v] = sum >= ARM_WEIGHT
                         }
@@ -98,30 +251,73 @@ class FirstPersonArm private constructor(val parts: List<Part>) {
                     val tris = (0 until idx.size / 3).filter { t -> arm[idx[t * 3]] && arm[idx[t * 3 + 1]] && arm[idx[t * 3 + 2]] }
                     if (tris.isEmpty()) continue
 
-                    val pos = FloatArray(n * 3)
-                    val nrm = FloatArray(n * 3)
-                    skinner.skin(mesh, prim, pos, nrm, morphs)
-                    val outPos = FloatArray(tris.size * 9)
-                    val outNrm = FloatArray(tris.size * 9)
-                    val outUv = FloatArray(tris.size * 6)
-                    var o = 0
-                    for (t in tris) {
+                    // 使う頂点だけを、元の順に詰め直す
+                    val renumber = IntArray(n) { -1 }
+                    var count = 0
+                    for (t in tris) for (c in 0 until 3) {
+                        val v = idx[t * 3 + c]
+                        if (renumber[v] < 0) renumber[v] = count++
+                    }
+                    val source = IntArray(count)
+                    for (v in 0 until n) if (renumber[v] >= 0) source[renumber[v]] = v
+                    val active = prim.morphs.indices.filter { morphs.getOrElse(mesh.firstMorph + it) { 0f } != 0f }
+                    val pos = FloatArray(count * 3)
+                    val nrm = FloatArray(count * 3)
+                    val uv = FloatArray(count * 2)
+                    val vj = if (skinned) IntArray(count * 4) else null
+                    val vw = if (skinned) FloatArray(count * 4) else null
+                    for ((i, v) in source.withIndex()) {
                         for (c in 0 until 3) {
-                            val v = idx[t * 3 + c]
-                            // 肩を原点にして腕を真下へ回し、モデルの部品の座標（Y と Z を反転）にする
-                            val d = toDown.rotate(Vec3(pos[v * 3] - shoulder.x, pos[v * 3 + 1] - shoulder.y, pos[v * 3 + 2] - shoulder.z))
-                            val r = toDown.rotate(Vec3(nrm[v * 3], nrm[v * 3 + 1], nrm[v * 3 + 2]))
-                            outPos[o * 3] = d.x; outPos[o * 3 + 1] = -d.y; outPos[o * 3 + 2] = -d.z
-                            outNrm[o * 3] = r.x; outNrm[o * 3 + 1] = -r.y; outNrm[o * 3 + 2] = -r.z
-                            outUv[o * 2] = prim.uv0[v * 2]; outUv[o * 2 + 1] = prim.uv0[v * 2 + 1]
-                            o++
+                            var p = prim.positions[v * 3 + c]
+                            var q = prim.normals[v * 3 + c]
+                            for (mk in active) {
+                                val wt = morphs[mesh.firstMorph + mk]
+                                val target = prim.morphs[mk]
+                                p += target.positions[v * 3 + c] * wt
+                                target.normals?.let { q += it[v * 3 + c] * wt }
+                            }
+                            pos[i * 3 + c] = p
+                            nrm[i * 3 + c] = q
+                        }
+                        uv[i * 2] = prim.uv0[v * 2]; uv[i * 2 + 1] = prim.uv0[v * 2 + 1]
+                        if (vj != null && vw != null) {
+                            joints!!.copyInto(vj, i * 4, v * 4, v * 4 + 4)
+                            weights!!.copyInto(vw, i * 4, v * 4, v * 4 + 4)
                         }
                     }
-                    parts += Part(mi, mesh.firstPrimitive + k, outPos, outNrm, outUv)
+                    val indices = IntArray(tris.size * 3) { renumber[idx[tris[it / 3] * 3 + it % 3]] }
+                    parts += Part(mi, mesh.firstPrimitive + k, if (skinned) mesh.skin else -1, mesh.node, vj, vw, pos, nrm, uv, indices)
                 }
             }
-            return FirstPersonArm(parts)
+            return FirstPersonArm(avatar, skinner, rig, right, handLocal, parts)
         }
+
+        /** モデル空間（+X が左、+Z が前）の点を、目を原点にしたカメラの空間（+X が右、−Z が前）へ */
+        private fun toView(p: Vec3, eyeHeight: Float) = Vec3(-p.x, p.y - eyeHeight, -p.z)
+
+        /** カメラの空間の向きをモデル空間へ（Y のまわりに半回転するだけなので、逆も同じ形） */
+        private fun toModel(v: Vec3) = Vec3(-v.x, v.y, -v.z)
+
+        /** 目から [dir] へ伸ばした線の上で、[from] からの距離が [distance] の点（前の側）。届かなければ [from] から [dir] へ [distance] 進んだ点 */
+        private fun reachAlong(from: Vec3, dir: Vec3, distance: Float): Vec3 {
+            val k = dir.dot(from)
+            val disc = k * k - from.dot(from) + distance * distance
+            if (disc < 0f) return from + dir * distance
+            val t = k + sqrt(disc)
+            return if (t > 0f) dir * t else from + dir * distance
+        }
+
+        /** [v] の [axis]（単位ベクトル）に直交する成分の向き。平行なら、ほかの軸から取る */
+        private fun perpendicular(v: Vec3, axis: Vec3): Vec3 {
+            val p = v - axis * v.dot(axis)
+            if (p.length() > 1e-5f) return p.normalized()
+            val other = if (abs(axis.y) < 0.9f) Vec3(0f, 1f, 0f) else Vec3(1f, 0f, 0f)
+            return (other - axis * other.dot(axis)).normalized()
+        }
+
+        /** 軸 X・Y・Z をそれぞれ [x]・[y]・[z]（正規直交）へ向ける回転 */
+        private fun basis(x: Vec3, y: Vec3, z: Vec3): Quat =
+            Mat4(floatArrayOf(x.x, x.y, x.z, 0f, y.x, y.y, y.z, 0f, z.x, z.y, z.z, 0f, 0f, 0f, 0f, 1f)).rotation()
 
         /** [bone] が [root] か、決まった親子関係で [root] の下にあるか */
         private fun isUnder(bone: HumanBone, root: HumanBone): Boolean {

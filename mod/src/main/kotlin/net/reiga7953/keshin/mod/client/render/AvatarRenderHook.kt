@@ -23,10 +23,12 @@ import net.minecraft.client.renderer.rendertype.RenderType
 import net.minecraft.client.renderer.rendertype.RenderTypes
 import net.minecraft.client.renderer.texture.OverlayTexture
 import net.minecraft.util.Mth
+import net.minecraft.world.InteractionHand
 import net.minecraft.world.entity.HumanoidArm
 import net.minecraft.world.entity.player.Player
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.neoforge.client.event.RenderArmEvent
+import net.neoforged.neoforge.client.event.RenderHandEvent
 import net.neoforged.neoforge.client.event.RenderPlayerEvent
 
 /**
@@ -36,7 +38,7 @@ import net.neoforged.neoforge.client.event.RenderPlayerEvent
  * 頂点を変形してプリミティブごとに submitCustomGeometry で出す。イベントは取り消さず、そのフレームの描画状態で
  * バニラの体（isInvisible）と重ね描き（防具・持ち物・マント。isSpectator で止まる）だけを止める。
  * 名前タグ・紐・影はバニラがそのまま出す。
- * 一人称の素手の腕は、バニラの腕の代わりにアバターの腕を出す（[onRenderArm]）。
+ * 一人称の素手の腕は、バニラの腕の代わりにアバターの腕を出す（[onRenderHand]）。
  *
  * 今は持ち物を手の骨に付けること、泳ぐ・寝る・エリトラの姿勢、発光と影の色を扱わない。
  */
@@ -47,6 +49,7 @@ object AvatarRenderHook {
 
     fun register(bus: IEventBus) {
         bus.addListener(RenderPlayerEvent.Pre::class.java) { e -> onRenderPlayer(e) }
+        bus.addListener(RenderHandEvent::class.java) { e -> onRenderHand(e) }
         bus.addListener(RenderArmEvent::class.java) { e -> onRenderArm(e) }
     }
 
@@ -71,25 +74,26 @@ object AvatarRenderHook {
     }
 
     /**
-     * 一人称の素手の腕。アバターを着ていればバニラの腕（スキン）を止め、アバターの腕（[net.reiga7953.keshin.anim.FirstPersonArm]）を描く。
-     * PoseStack は、バニラが腕の部品を描く直前のもの（モデルの部品の座標。1 単位が 1 ブロック、Y が下）で、振りや揺れはもう入っている。
-     * 付け根と傾きはバニラの PlayerModel の腕と同じ（右 (-5, 2, 0)/16・zRot 0.1、左 (5, 2, 0)/16・zRot −0.1）。
-     * そこから腕の箱の中心の線（右の箱は x が -3〜1、左は -1〜3）へ 1/16 ずらした所に肩を置き、三人称と同じ倍率（目の高さを合わせる倍率）で描く
+     * 一人称の素手の主の手。アバターを着ていればバニラの手を止め、アバターの腕（[net.reiga7953.keshin.anim.FirstPersonArm]）を描く。
+     * PoseStack はカメラの空間（目が原点、+X が右、+Y が上、−Z が前。1 単位が 1 ブロック）で、画面の揺れと視点の遅れはもう入っている。
+     * 腕はアバターの本当の肩の位置から曲げて置き、三人称と同じ倍率（目の高さを合わせる倍率）で描く。殴る動きは swingProgress（attackAnim）から腕を曲げて作る。
+     * 持ち替えで腕が下がる分（equipProgress。1 で下がりきる）は、目のまわりに下へ回して出す。
+     * バニラが素手の腕を描かないとき（遠眼鏡をのぞいている・透明）は、何もしない
      */
-    private fun onRenderArm(e: RenderArmEvent<*>) {
-        val avatar = ClientAvatarManager.loaded[e.avatar.uuid] ?: return
+    private fun onRenderHand(e: RenderHandEvent) {
+        if (e.hand != InteractionHand.MAIN_HAND || !e.itemStack.isEmpty) return
+        val player = Minecraft.getInstance().player ?: return
+        if (player.isScoping || player.isInvisible) return
+        val avatar = ClientAvatarManager.loaded[player.uuid] ?: return
+        val arm = avatar.firstPersonArm(player.mainArm == HumanoidArm.RIGHT) ?: return
         e.isCanceled = true
-        val right = e.arm == HumanoidArm.RIGHT
-        val arm = avatar.firstPersonArm(right) ?: return
-        val side = if (right) 1f else -1f
+        arm.pose(avatar.eyeHeight, e.swingProgress)
         val poseStack = e.poseStack
         poseStack.pushPose()
-        poseStack.translate(-side * 5f / 16f, 2f / 16f, 0f)
-        poseStack.mulPose(Axis.ZP.rotation(side * 0.1f))
-        poseStack.translate(-side / 16f, 0f, 0f)
+        poseStack.mulPose(Axis.XP.rotationDegrees(-EQUIP_DROP_DEG * e.equipProgress))
         val s = HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
         poseStack.scale(s, s, s)
-        val light = e.lightCoords
+        val light = e.packedLight
         for (part in arm.parts) {
             if (!avatar.driver.skinned.meshVisible[part.mesh]) continue
             val material = avatar.avatar.materials.getOrNull(avatar.driver.materialOf(part.primitive))
@@ -104,6 +108,14 @@ object AvatarRenderHook {
         }
         poseStack.popPose()
     }
+
+    /** 素手のほかでバニラが腕を描くとき（地図を持っているとき）は、アバターを着ていればバニラの腕（スキン）を出さない */
+    private fun onRenderArm(e: RenderArmEvent<*>) {
+        if (ClientAvatarManager.loaded[e.avatar.uuid] != null) e.isCanceled = true
+    }
+
+    /** 持ち替えで腕が下がりきったときに、目のまわりに下へ回す角度 */
+    private const val EQUIP_DROP_DEG = 30f
 
     /** 変形した頂点を、プリミティブ（通し番号）ごとにマテリアルの描画の種類で出す */
     private fun submit(avatar: LoadedAvatar, state: AvatarRenderState, poseStack: PoseStack, collector: SubmitNodeCollector) {

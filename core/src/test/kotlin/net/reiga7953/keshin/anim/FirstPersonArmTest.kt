@@ -7,6 +7,7 @@ import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.Primitive
 import net.reiga7953.keshin.skin.Skinner
 import kotlin.math.PI
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -14,7 +15,7 @@ import kotlin.test.assertTrue
 
 class FirstPersonArmTest {
     /**
-     * T ポーズの人型（[TestAvatars.humanoid]）の三角形 4 枚。右肩は (-0.18, 1.3, 0)、右手首は (-0.65, 1.3, 0)、左は X を反転した位置。
+     * T ポーズの人型（[TestAvatars.humanoid]）の三角形 4 枚。右肩は (-0.18, 1.3, 0)、右肘は (-0.43, 1.3, 0)、右手首は (-0.65, 1.3, 0)、左は X を反転した位置。
      * 0: 右腕（上腕・前腕・手） 1: 胸 2: 右上腕と胸の境目（1 頂点の重みが上腕 0.4・胸 0.6） 3: 左腕
      */
     private fun avatar() = TestAvatars.humanoid(
@@ -47,36 +48,105 @@ class FirstPersonArmTest {
         ),
     )
 
+    /** 目の高さ（モデルの中）。右肩はカメラの空間で (0.18, -0.14, 0) に来る */
+    private val eye = 1.44f
+
+    /** 初期の置き方 */
+    private val tuning = FirstPersonArm.Tuning()
+
+    /** 待機のモーションを使わない腕 */
+    private fun bare(right: Boolean): FirstPersonArm {
+        val avatar = avatar()
+        val skinner = Skinner(avatar)
+        return assertNotNull(FirstPersonArm.build(avatar, skinner, HumanoidRig(avatar, skinner), right, null))
+    }
+
     private fun vertex(arm: FirstPersonArm, v: Int): Vec3 {
         val p = arm.parts.single().positions
         return Vec3(p[v * 3], p[v * 3 + 1], p[v * 3 + 2])
     }
 
-    private fun assertNear(expected: Vec3, actual: Vec3) {
-        assertTrue((expected - actual).length() < 1e-4f, "$expected / $actual")
+    private fun assertNear(expected: Vec3, actual: Vec3, eps: Float = 1e-4f) {
+        assertTrue((expected - actual).length() < eps, "$expected / $actual")
     }
 
+    private fun assertDirection(expected: Vec3, actual: Vec3) = assertNear(expected.normalized(), actual.normalized(), 1e-3f)
+
     @Test
-    fun takesOnlyTheTrianglesOfTheArmAndHangsItDownFromTheShoulder() {
+    fun takesOnlyTheTrianglesOfTheArm() {
         val right = assertNotNull(FirstPersonArm.build(avatar(), right = true))
         val part = right.parts.single()
+        assertEquals(1, part.triangleCount)
         assertEquals(3, part.vertexCount)
         assertEquals(0, part.primitive)
-        // 肩が原点、腕は真下（Y が下なので +Y）、アバターの前（+Z）は −Z
-        assertNear(Vec3(0f, 0.12f, -0.05f), vertex(right, 0))
-        assertNear(Vec3(0f, 0.32f, -0.05f), vertex(right, 1))
-        assertNear(Vec3(0f, 0.52f, 0.02f), vertex(right, 2))
-        assertNear(Vec3(0f, 0f, -1f), Vec3(part.normals[0], part.normals[1], part.normals[2]))
         // 3 つ目の頂点の UV は元の頂点 2 のもの
         assertEquals(0.04f, part.uvs[4], 1e-6f)
 
-        val left = assertNotNull(FirstPersonArm.build(avatar(), right = false))
-        assertEquals(3, left.parts.single().vertexCount)
-        assertNear(Vec3(0f, 0.12f, -0.05f), vertex(left, 0))
-        assertNear(Vec3(0f, 0.52f, 0.02f), vertex(left, 2))
+        val left = assertNotNull(FirstPersonArm.build(avatar(), right = false)).parts.single()
+        assertEquals(1, left.triangleCount)
+        // 左腕の最初の頂点は元の頂点 9
+        assertEquals(0.18f, left.uvs[0], 1e-6f)
     }
 
-    /** 手首と指は待機のモーションの最初の姿勢にする（手首を Y のまわりに 90° 回すと、手の頂点が手首のまわりで回る） */
+    /** ふだんは、手首が画面の右下（restDirection の先）で肩から腕の長さの restReach 倍のところに来る。肘は elbowHint の側へ出て、骨の長さは変わらない */
+    @Test
+    fun restsTheWristAtTheLowerRightAndBendsTheElbowDown() {
+        val arm = bare(true)
+        arm.pose(eye, 0f)
+        assertNear(Vec3(0.18f, -0.14f, 0f), arm.shoulder)
+        assertDirection(tuning.restDirection, arm.wrist)
+        assertEquals(tuning.restReach * 0.47f, (arm.wrist - arm.shoulder).length(), 1e-4f)
+        assertEquals(0.25f, (arm.elbow - arm.shoulder).length(), 1e-4f)
+        assertEquals(0.22f, (arm.wrist - arm.elbow).length(), 1e-4f)
+        // 肘は、肩と手首を結ぶ線から、elbowHint のその線に直交する向きへ出る
+        val line = (arm.wrist - arm.shoulder).normalized()
+        val offset = (arm.elbow - arm.shoulder).let { it - line * it.dot(line) }
+        val hint = tuning.elbowHint.let { it - line * it.dot(line) }
+        assertDirection(hint, offset)
+        assertTrue(offset.y < 0f, "$offset")
+    }
+
+    /** 殴る動きの 4 分の 1 で、手首は照準の少し右下（punchDirection の先）へほぼ伸びきり、終わりには元へ戻る */
+    @Test
+    fun punchesTowardTheCrosshairAndComesBack() {
+        val arm = bare(true)
+        arm.pose(eye, 0f)
+        val rest = arm.wrist
+        arm.pose(eye, 0.25f)
+        assertDirection(tuning.punchDirection, arm.wrist)
+        assertEquals(tuning.punchReach * 0.47f, (arm.wrist - arm.shoulder).length(), 1e-4f)
+        assertEquals(0.22f, (arm.wrist - arm.elbow).length(), 1e-4f)
+        arm.pose(eye, 1f)
+        assertNear(rest, arm.wrist)
+    }
+
+    /** 頂点は骨に付いて動く。前腕の頂点（肘から腕の先へ 0.07・前へ 0.05）は、肘から同じ距離にあり、前腕の向きに 0.07 進んだところにある */
+    @Test
+    fun verticesFollowTheBones() {
+        val arm = bare(true)
+        arm.pose(eye, 0f)
+        val v = vertex(arm, 1) - arm.elbow
+        val forearm = (arm.wrist - arm.elbow).normalized()
+        assertEquals(sqrt(0.07f * 0.07f + 0.05f * 0.05f), v.length(), 1e-4f)
+        assertEquals(0.07f, v.dot(forearm), 1e-4f)
+        val n = arm.parts.single().normals
+        assertEquals(1f, Vec3(n[3], n[4], n[5]).length(), 1e-4f)
+    }
+
+    /** 左腕は右腕を左右反転した形になる（テストの人型は左右対称） */
+    @Test
+    fun mirrorsTheLeftArm() {
+        val right = bare(true)
+        val left = bare(false)
+        right.pose(eye, 0.1f)
+        left.pose(eye, 0.1f)
+        fun mirror(v: Vec3) = Vec3(-v.x, v.y, v.z)
+        assertNear(mirror(right.elbow), left.elbow)
+        assertNear(mirror(right.wrist), left.wrist)
+        for (v in 0 until 3) assertNear(mirror(vertex(right, v)), vertex(left, v))
+    }
+
+    /** 手首と指は待機のモーションの最初の姿勢にする（手首を Y のまわりに 90° 回すと、手の頂点が手首のまわりで 90° 回る）。上腕の回転は使わない */
     @Test
     fun bendsTheWristAsTheIdleMotionDoes() {
         val avatar = avatar()
@@ -91,24 +161,33 @@ class FirstPersonArmTest {
                 if (bone == HumanBone.RIGHT_HAND || bone == HumanBone.RIGHT_UPPER_ARM) Quat.axisAngle(Vec3(0f, 1f, 0f), (PI / 2).toFloat()) else null
             override fun hips(time: Float, out: FloatArray) = false
         }
-        val arm = assertNotNull(FirstPersonArm.build(avatar, skinner, rig, true, idle))
-        // 手首より 0.05 先・0.02 後ろの頂点は、手首のまわりで (-0.02, 0, 0.05) に回る。上腕の回転は使わないので、腕はまっすぐのまま
-        assertNear(Vec3(0f, 0.12f, -0.05f), vertex(arm, 0))
-        assertNear(Vec3(0f, 0.49f, -0.05f), vertex(arm, 2))
+        val bent = assertNotNull(FirstPersonArm.build(avatar, skinner, rig, true, idle))
+        bent.pose(eye, 0f)
+        val plain = bare(true)
+        plain.pose(eye, 0f)
+        assertNear(plain.elbow, bent.elbow)
+        assertNear(plain.wrist, bent.wrist)
+        // 手の頂点は手首から (-0.05, 0, -0.02)。Y のまわりに 90° 回すと、元の向きと直交する
+        val a = vertex(plain, 2) - plain.wrist
+        val b = vertex(bent, 2) - bent.wrist
+        assertEquals(a.length(), b.length(), 1e-4f)
+        assertEquals(0f, a.dot(b), 1e-4f)
     }
 
-    /** A ポーズで骨の軸がばらばらなアバターでも、T ポーズでまっすぐにしてから真下へ向けるので、手首は肩の真下に来る */
+    /** A ポーズで骨の軸がばらばらなアバターでも、T ポーズの人型と同じ所へ肘と手首が来て、骨の長さも変わらない */
     @Test
-    fun hangsTheArmStraightDownFromAnAPose() {
+    fun reachesTheSameSpotsFromAnAPose() {
         val avatar = TestAvatars.aPoseHumanoid()
         val skinner = Skinner(avatar)
-        val rig = HumanoidRig(avatar, skinner)
-        assertNotNull(FirstPersonArm.build(avatar, skinner, rig, true, null))
-        val shoulder = skinner.globals[avatar.humanoid[HumanBone.RIGHT_UPPER_ARM]].translation()
-        val wrist = skinner.globals[avatar.humanoid[HumanBone.RIGHT_HAND]].translation()
-        // T ポーズにした腕は −X（アバターの右）へ伸びる
-        val dir = (wrist - shoulder).normalized()
-        assertNear(Vec3(-1f, 0f, 0f), dir)
-        assertEquals(0.47f, (wrist - shoulder).length(), 1e-4f)
+        val arm = assertNotNull(FirstPersonArm.build(avatar, skinner, HumanoidRig(avatar, skinner), true, null))
+        assertTrue(arm.parts.isEmpty())
+        arm.pose(eye, 0f)
+        val t = bare(true)
+        t.pose(eye, 0f)
+        assertNear(t.shoulder, arm.shoulder)
+        assertNear(t.elbow, arm.elbow)
+        assertNear(t.wrist, arm.wrist)
+        assertEquals(0.25f, (arm.elbow - arm.shoulder).length(), 1e-4f)
+        assertEquals(0.22f, (arm.wrist - arm.elbow).length(), 1e-4f)
     }
 }
