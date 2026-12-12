@@ -13,5 +13,5 @@ mod/run-server/
 *.keshin
 # 見本のファイルはコミットする（C# のテストが作り、Kotlin のテストが読む）
 !samples/*.keshin
-# Unity アドオンに入れる Keshin.Format の DLL（tools/vpm/build_package.py が組み立てて入れる）
+# Unity アドオンに入れる Keshin.Format の DLL（tools/unity-addon/build_package.py が組み立てて入れる）
 converter/Keshin.Unity/Editor/Plugins/Keshin.Format.dll
