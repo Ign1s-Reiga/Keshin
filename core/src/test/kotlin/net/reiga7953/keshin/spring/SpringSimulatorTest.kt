@@ -78,13 +78,13 @@ class SpringSimulatorTest {
     }
 
     /** アニメーションの代わりに毎フレーム初期姿勢へ戻してから進める */
-    private fun run(a: Avatar, frames: Int, where: (Int) -> Placement = { Placement.ORIGIN }): Skinner {
+    private fun run(a: Avatar, frames: Int, active: (Int) -> Boolean = SpringSimulator.ALL, where: (Int) -> Placement = { Placement.ORIGIN }): Skinner {
         val skinner = Skinner(a)
         val sim = SpringSimulator(a, skinner)
         for (f in 0 until frames) {
             skinner.resetToRest()
             skinner.update()
-            sim.update(where(f), 0.02f)
+            sim.update(where(f), 0.02f, active)
             skinner.update()
         }
         return skinner
@@ -138,12 +138,12 @@ class SpringSimulatorTest {
     @Test
     fun movingAvatarLeavesTheStrandBehindUnlessImmobile() {
         val moving = { f: Int -> Placement(f * 0.05, 0.0, 0.0, Quat.IDENTITY, 1f) }
-        val lagging = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f))), 30, moving)
+        val lagging = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f))), 30, where = moving)
         assertTrue(lagging.at(3).x < -0.01f, "${lagging.at(3)}")
-        val fixed = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f, immobile = 1f))), 30, moving)
+        val fixed = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f, immobile = 1f))), 30, where = moving)
         close(Vec3(0f, 1.3f, 0f), fixed.at(3), 1e-3f)
         // world は移動だけを打ち消す
-        val world = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f, immobile = 1f, immobileType = ImmobileType.WORLD))), 30, moving)
+        val world = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f, immobile = 1f, immobileType = ImmobileType.WORLD))), 30, where = moving)
         close(Vec3(0f, 1.3f, 0f), world.at(3), 1e-3f)
     }
 
@@ -151,7 +151,7 @@ class SpringSimulatorTest {
     fun teleportPutsThePointsBack() {
         // 動いて遅れていた点も、瞬間移動したら元の姿勢に戻る
         val jump = { f: Int -> Placement(if (f < 29) f * 0.05 else 100.0, 0.0, 0.0, Quat.IDENTITY, 1f) }
-        val s = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f))), 30, jump)
+        val s = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f))), 30, where = jump)
         close(Vec3(0f, 1.3f, 0f), s.at(3), 1e-4f)
     }
 
@@ -223,12 +223,52 @@ class SpringSimulatorTest {
     }
 
     @Test
+    fun stoppedSpringLeavesTheBonesAndRestartsFromThePose() {
+        val rest = Vec3(0f, 1.5f, 0.2f)
+        val a = avatar(forward, listOf(spring(1, pull = 0.05f, keep = 0.3f, gravity = 0.5f)))
+        // 1 フレームをちょうど 1 刻みにして、毎フレーム同じだけ進める
+        fun simulator(): Pair<Skinner, (Boolean) -> Unit> {
+            val skinner = Skinner(a)
+            val sim = SpringSimulator(a, skinner)
+            return skinner to { on ->
+                skinner.resetToRest()
+                skinner.update()
+                sim.update(Placement.ORIGIN, SpringSimulator.STEP) { on }
+                skinner.update()
+            }
+        }
+        val (skinner, frame) = simulator()
+        repeat(200) { frame(false) }
+        close(rest, skinner.at(3), 1e-5f) // 止まっている間はアニメーション（ここでは初期姿勢）のまま
+        repeat(300) { frame(true) }
+        assertTrue(skinner.at(3).y < 1.4f, "${skinner.at(3)}")
+        frame(false)
+        close(rest, skinner.at(3), 1e-5f)
+        // 動き出すときは点を置き直すので、垂れていた続きからではなく、新しく動かし始めたものと同じになる
+        frame(true)
+        val (fresh, freshFrame) = simulator()
+        freshFrame(true) // 最初のフレームは置き場所を覚えるだけで進めない
+        freshFrame(true)
+        close(fresh.at(3), skinner.at(3), 1e-5f)
+        assertTrue((skinner.at(3) - rest).length() > 1e-3f, "1 刻みは進んでいる")
+    }
+
+    @Test
+    fun onlyTheFirstActiveSpringOnARootMoves() {
+        val a = avatar(forward, listOf(spring(1, pull = 0.05f, keep = 0.3f, gravity = 0.5f), spring(1, pull = 0.2f, keep = 0.5f)))
+        // 両方動かせるときは最初の 1 つ（重力のあるもの）だけ
+        assertTrue(run(a, 300).at(3).y < 1.4f)
+        // 最初のものを止めると 2 つ目が動く（重力が無いので元の姿勢のまま）
+        close(Vec3(0f, 1.5f, 0.2f), run(a, 300, active = { it == 1 }).at(3), 1e-4f)
+    }
+
+    @Test
     fun stiffnessCalmsTheSwing() {
         // 歩いて止まったあと、stiffness があるほうが早く落ち着く
         val walkThenStop = { f: Int -> Placement(0.0, 0.0, minOf(f, 30) * 0.07, Quat.IDENTITY, 1f) }
         fun swing(stiffness: Float): Float {
             val a = avatar(down, listOf(spring(1, integration = Integration.ADVANCED, pull = 0.05f, keep = 0.9f, stiffness = stiffness)))
-            return (run(a, 90, walkThenStop).at(3) - Vec3(0f, 1.3f, 0f)).length()
+            return (run(a, 90, where = walkThenStop).at(3) - Vec3(0f, 1.3f, 0f)).length()
         }
         val loose = swing(0f)
         val stiff = swing(0.3f)

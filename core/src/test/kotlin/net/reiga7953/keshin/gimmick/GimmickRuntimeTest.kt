@@ -209,6 +209,17 @@ class GimmickRuntimeTest {
     }
 
     @Test
+    fun nodeShownLooksAtTheAncestors() {
+        // 板（2 番）は隠れている帽子（1 番 tip）の子
+        val g = GimmickRuntime(gimmickAvatar())
+        g.update(0.016f)
+        assertTrue(g.nodeShown(0))
+        assertFalse(g.nodeShown(2), "親が隠れている")
+        g.setParam("Hat", 1f); g.update(0.016f)
+        assertTrue(g.nodeShown(2))
+    }
+
+    @Test
     fun boneAnimationRotatesHat() {
         val a = gimmickAvatar()
         val g = GimmickRuntime(a)

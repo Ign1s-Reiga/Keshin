@@ -273,16 +273,21 @@ class GimmickRuntime(val avatar: Avatar) {
     fun nodeActive(node: Int): Boolean =
         propIndex[key(TrackKind.ACTIVE, node)]?.let { values[it] > 0.5f } ?: activeByDefault[node]
 
-    /** メッシュを描くか。持っているノードとその祖先がすべて表示中で、メッシュ自体が有効なとき */
-    fun meshVisible(mesh: Int): Boolean {
-        var n = avatar.meshes[mesh].node
-        val renderer = propIndex[key(TrackKind.RENDERER_ENABLED, n)]?.let { values[it] > 0.5f } ?: rendererByDefault[n]
-        if (!renderer) return false
+    /** ノードとその祖先がすべて表示中か（Unity の activeInHierarchy） */
+    fun nodeShown(node: Int): Boolean {
+        var n = node
         while (n >= 0) {
             if (!nodeActive(n)) return false
             n = avatar.nodes[n].parent
         }
         return true
+    }
+
+    /** メッシュを描くか。持っているノードとその祖先がすべて表示中で、メッシュ自体が有効なとき */
+    fun meshVisible(mesh: Int): Boolean {
+        val n = avatar.meshes[mesh].node
+        val renderer = propIndex[key(TrackKind.RENDERER_ENABLED, n)]?.let { values[it] > 0.5f } ?: rendererByDefault[n]
+        return renderer && nodeShown(n)
     }
 
     /** プリミティブ（通し番号）を描くマテリアル。差し替えられていればそちら。マテリアルがなければ -1 */

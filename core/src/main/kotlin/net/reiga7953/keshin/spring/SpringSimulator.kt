@@ -44,6 +44,11 @@ class Placement(val x: Double, val y: Double, val z: Double, val rotation: Quat,
  *
  * 根元が別の揺れものの中にあるときは、外側を先に計算し、その結果の上に内側を載せる。
  * 外側の鎖は、内側の根元から先を含まない（PhysBone の ignoreOtherPhysBones と同じ）。
+ * 内側が止まっていても、外側の鎖の切り方は変えない。
+ *
+ * 揺れものは [update] の active で止められる（部品が無効なときや、部品を持つ物体が隠れているとき）。
+ * 止まった鎖は骨を書かないので、骨はアニメーションの姿勢のままになる。動き出すときは点を今の姿勢に置き直す。
+ * 同じ根元の揺れものがいくつかあれば、動かせるもののうち最初の 1 つだけを動かす。
  */
 class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) {
     private val chains: List<Chain>
@@ -53,12 +58,16 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
     /** このフレームに動かした骨のモデル空間の姿勢。入れ子の揺れものとコライダーの位置に使う */
     private val moved = HashMap<Int, Mat4>()
 
+    /** このフレームに動かした鎖の根元（同じ根元の 2 つ目を動かさないため） */
+    private val taken = HashSet<Int>()
+
     init {
-        val springs = avatar.springs.springs.distinctBy { it.root }
+        val springs = avatar.springs.springs
         val roots = springs.map { it.root }.toHashSet()
         val order = IntArray(avatar.nodes.size)
         avatar.nodeOrder.forEachIndexed { i, n -> order[n] = i }
-        chains = springs.map { Chain(it, roots) }.filter { it.size > 1 }.sortedBy { order[it.rootNode] }
+        // 並べ替えは安定なので、同じ根元の鎖は springs.json の順のまま
+        chains = springs.mapIndexed { i, s -> Chain(i, s, roots) }.filter { it.size > 1 }.sortedBy { order[it.rootNode] }
     }
 
     val isEmpty: Boolean get() = chains.isEmpty()
@@ -73,8 +82,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
      * 1 フレーム進める。[Skinner.pose] はアニメーションを当てたあと、[Skinner.globals] はその姿勢で計算したあとに呼ぶ。
      * 揺れものの骨の pose を書き換えるので、呼んだあとで globals を計算し直すこと。
      * 前のフレームから [TELEPORT] より遠くへ動いたとき（瞬間移動）は、点を置き直す。
+     * [active] は揺れもの（springs.json の番号）を動かすかどうか。
      */
-    fun update(where: Placement, dt: Float) {
+    fun update(where: Placement, dt: Float, active: (Int) -> Boolean = ALL) {
         if (chains.isEmpty()) return
         val last = placement
         placement = where
@@ -106,7 +116,14 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         }
         val down = where.rotation.conjugate().rotate(DOWN).normalized()
         moved.clear()
-        for (c in chains) c.update(free, turn, down, steps)
+        taken.clear()
+        for (c in chains) {
+            if (!active(c.index) || !taken.add(c.rootNode)) {
+                c.sleep()
+                continue
+            }
+            c.update(free, turn, down, steps)
+        }
     }
 
     /** 揺れものの計算を反映したモデル空間の姿勢（このフレームにまだ計算していない骨はアニメーションのまま） */
@@ -126,8 +143,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         return false
     }
 
-    /** PhysBone 1 つ。点は根元の骨・揺れる骨・末端の仮の骨で、親を子より先に、深さの順に並ぶ */
-    private inner class Chain(val spring: Spring, roots: Set<Int>) {
+    /** PhysBone 1 つ（[index] は springs.json の番号）。点は根元の骨・揺れる骨・末端の仮の骨で、親を子より先に、深さの順に並ぶ */
+    private inner class Chain(val index: Int, val spring: Spring, roots: Set<Int>) {
         val rootNode = spring.root
         private val rootParent = avatar.nodes[rootNode].parent
         private val v11 = spring.version == PhysBoneVersion.V1_1
@@ -256,6 +273,11 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             restAngle = FloatArray(size)
             rotMemo = Array(size) { Quat.IDENTITY }
             rotStamp = IntArray(size) { -1 }
+        }
+
+        /** このフレームは動かさない。次に動かすときは点を置き直す */
+        fun sleep() {
+            lastParent = null
         }
 
         /** [free] が null なら点を置き直す */
@@ -503,6 +525,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
     companion object {
         /** 計算の刻み（秒） */
         const val STEP = 1f / 60f
+
+        /** すべての揺れものを動かす */
+        val ALL: (Int) -> Boolean = { true }
 
         /** 1 フレームに進める刻みの数の上限。重いフレームが続いても計算が積もらないように */
         const val MAX_STEPS = 8
