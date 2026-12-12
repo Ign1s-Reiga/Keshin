@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Keshin.Format;
 using UnityEditor;
 using UnityEngine;
@@ -9,10 +10,12 @@ namespace Keshin.Unity
 {
     /// <summary>
     /// メニュー「ConvertVRCAtoKeshin / 書き出し」の画面（設計書「Unity アドオンの作り方」）。
-    /// アバター・名前・作者・基準身長・利用規約の申告・状態ごとのモーション・書き出し先を選び、結果（大きさ・注意・上限超え）を見せる
+    /// アバター・名前・作者・基準身長・利用規約の申告・状態ごとのモーション・書き出し先を選び、結果（大きさ・注意・上限超え）を見せる。
+    /// 書き出す中身を先に作り、上限を超えていれば保存先を聞く前に書き出すかを聞く。結果はダイアログとコンソールにも出す
     /// </summary>
     public sealed class KeshinExportWindow : EditorWindow
     {
+        private const string Title = "ConvertVRCAtoKeshin";
         private const string DescriptorType = "VRC.SDK3.Avatars.Components.VRCAvatarDescriptor";
 
         private GameObject? avatar;
@@ -36,7 +39,7 @@ namespace Keshin.Unity
         [MenuItem("ConvertVRCAtoKeshin/書き出し")]
         public static void Open()
         {
-            var w = GetWindow<KeshinExportWindow>("ConvertVRCAtoKeshin");
+            var w = GetWindow<KeshinExportWindow>(Title);
             w.minSize = new Vector2(420, 480);
             if (w.avatar == null) w.SetAvatar(FromSelection());
         }
@@ -98,7 +101,7 @@ namespace Keshin.Unity
             autoHeight = EditorGUILayout.Toggle("身長をメッシュから求める", autoHeight);
             using (new EditorGUI.DisabledScope(autoHeight)) height = EditorGUILayout.FloatField("基準身長（m）", height);
             png = EditorGUILayout.Toggle("テクスチャを PNG で書く", png);
-            allowOverLimits = EditorGUILayout.Toggle("上限を超えても書き出す", allowOverLimits);
+            allowOverLimits = EditorGUILayout.Toggle("上限を超えても聞かずに書き出す", allowOverLimits);
             if (allowOverLimits) EditorGUILayout.HelpBox("上限を超えたアバターは、受け取る側のサーバーが上限を上げていないと読めません", MessageType.None);
 
             EditorGUILayout.Space();
@@ -109,7 +112,8 @@ namespace Keshin.Unity
             if (showMotions) Motions();
 
             EditorGUILayout.Space();
-            if (GUILayout.Button("書き出す…", GUILayout.Height(32))) Export();
+            // ダイアログは画面を描き終えてから出す（描いている途中に出すとレイアウトが崩れる）
+            if (GUILayout.Button("書き出す…", GUILayout.Height(32))) EditorApplication.delayCall += Export;
             if (message != null) EditorGUILayout.HelpBox(message, messageType);
             foreach (var d in details) EditorGUILayout.HelpBox(d, MessageType.Warning);
             EditorGUILayout.EndScrollView();
@@ -138,8 +142,6 @@ namespace Keshin.Unity
         private void Export()
         {
             if (avatar == null) return;
-            var path = EditorUtility.SaveFilePanel("Keshin の書き出し先", "", (avatarName.Length > 0 ? avatarName : avatar.name) + ".keshin", "keshin");
-            if (string.IsNullOrEmpty(path)) return;
             var settings = new ExportSettings
             {
                 Name = avatarName,
@@ -147,32 +149,84 @@ namespace Keshin.Unity
                 LicenseConfirmed = licenseConfirmed,
                 Height = autoHeight ? (float?)null : height,
                 Png = png,
-                AllowOverLimits = allowOverLimits,
+                // 上限超えは止めずに集め、保存先を聞く前に知らせる
+                AllowOverLimits = true,
                 Motions = (AnimationClip?[])motions.Clone(),
             };
             details.Clear();
+            message = null;
+            ExportResult result;
             try
             {
-                EditorUtility.DisplayProgressBar("ConvertVRCAtoKeshin", "書き出しています…", 0.5f);
-                var result = KeshinExporter.Export(avatar, settings);
-                File.WriteAllBytes(path, result.File);
-                var a = result.Avatar;
-                message = $"書き出しました: {path}\n{result.File.Length / (1024f * 1024f):0.0} MB、ポリゴン {result.Triangles:N0}、頂点 {result.Vertices:N0}、" +
-                          $"マテリアル {a.Materials.Count}、テクスチャ {a.Images.Count}、揺れもの {a.Springs.Springs.Count}、" +
-                          $"コンストレイント {a.Constraints.Constraints.Count}、モーション {a.Motions.Motions.Count}、基準身長 {a.Meta.BaseHeight:0.00} m";
-                messageType = MessageType.Info;
-                foreach (var o in result.OverLimits) details.Add("上限超え: " + o);
-                details.AddRange(result.Warnings);
+                EditorUtility.DisplayProgressBar(Title, "書き出す中身を作っています…", 0.5f);
+                result = KeshinExporter.Export(avatar, settings);
             }
             catch (Exception e) when (e is ExportException || e is KeshinWriteException)
             {
-                message = "書き出せませんでした: " + e.Message;
-                messageType = MessageType.Error;
+                Fail(e.Message);
+                return;
             }
             finally
             {
                 EditorUtility.ClearProgressBar();
             }
+            foreach (var o in result.OverLimits) details.Add("上限超え: " + o);
+            details.AddRange(result.Warnings);
+
+            if (result.OverLimits.Count > 0 && !allowOverLimits)
+            {
+                var over = string.Join("\n", result.OverLimits.Select(o => "・" + o));
+                var ask = $"上限を超えています。受け取る側のサーバーが上限を上げていないと、このアバターは読めません。\n\n{over}\n\nこのまま書き出しますか？";
+                if (!EditorUtility.DisplayDialog(Title, ask, "書き出す", "やめる"))
+                {
+                    Report("書き出しをやめました（上限を超えています）", MessageType.Warning);
+                    return;
+                }
+            }
+
+            var path = EditorUtility.SaveFilePanel("Keshin の書き出し先", "", (avatarName.Length > 0 ? avatarName : avatar.name) + ".keshin", "keshin");
+            if (string.IsNullOrEmpty(path))
+            {
+                Report("書き出しをやめました", MessageType.Info);
+                return;
+            }
+            try
+            {
+                File.WriteAllBytes(path, result.File);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                Fail($"{path} に書けませんでした: {e.Message}");
+                return;
+            }
+
+            var a = result.Avatar;
+            Report($"書き出しました: {path}\n{result.File.Length / (1024f * 1024f):0.0} MB、ポリゴン {result.Triangles:N0}、頂点 {result.Vertices:N0}、" +
+                 $"マテリアル {a.Materials.Count}、テクスチャ {a.Images.Count}、揺れもの {a.Springs.Springs.Count}、" +
+                 $"コンストレイント {a.Constraints.Constraints.Count}、モーション {a.Motions.Motions.Count}、基準身長 {a.Meta.BaseHeight:0.00} m", MessageType.Info);
+            foreach (var d in details) Debug.LogWarning($"{Title}: {d}");
+            var done = $"書き出しました。\n\n{path}\n{result.File.Length / (1024f * 1024f):0.0} MB" + (result.OverLimits.Count > 0 ? $"（上限超え {result.OverLimits.Count} 件）" : "");
+            if (EditorUtility.DisplayDialog(Title, done, "フォルダを開く", "閉じる")) EditorUtility.RevealInFinder(path);
+        }
+
+        /// <summary>画面の下とコンソールに結果を出す</summary>
+        private void Report(string text, MessageType type)
+        {
+            message = text;
+            messageType = type;
+            if (type == MessageType.Warning) Debug.LogWarning($"{Title}: {text}");
+            else Debug.Log($"{Title}: {text}");
+            Repaint();
+        }
+
+        /// <summary>書き出せなかったことを、画面の下・コンソール・ダイアログに出す</summary>
+        private void Fail(string why)
+        {
+            message = "書き出せませんでした: " + why;
+            messageType = MessageType.Error;
+            Debug.LogError($"{Title}: {message}");
+            Repaint();
+            EditorUtility.DisplayDialog(Title, message, "閉じる");
         }
     }
 }
