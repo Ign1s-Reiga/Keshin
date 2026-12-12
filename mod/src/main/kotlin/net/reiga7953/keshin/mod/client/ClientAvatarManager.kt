@@ -58,6 +58,13 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
      */
     var eyeHeight: Float = HeightScale.defaultEyeHeight(avatar.meta.baseHeight)
 
+    // 一人称の腕。初めて一人称で描くときに作る（描画スレッドだけで使う）
+    private val rightArm by lazy(LazyThreadSafetyMode.NONE) { net.reiga7953.keshin.anim.FirstPersonArm.build(avatar, right = true) }
+    private val leftArm by lazy(LazyThreadSafetyMode.NONE) { net.reiga7953.keshin.anim.FirstPersonArm.build(avatar, right = false) }
+
+    /** 一人称で描く腕。上腕か手の骨が無ければ null */
+    fun firstPersonArm(right: Boolean): net.reiga7953.keshin.anim.FirstPersonArm? = if (right) rightArm else leftArm
+
     /** テクスチャは描画スレッドで初めて使うときに作る（AvatarTextures）。外すときに消す */
     fun close() {
         AvatarTextures.release(hash)

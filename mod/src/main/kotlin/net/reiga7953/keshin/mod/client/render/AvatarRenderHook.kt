@@ -2,6 +2,7 @@ package net.reiga7953.keshin.mod.client.render
 
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.blaze3d.vertex.VertexConsumer
+import com.mojang.math.Axis
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.avatar.BuiltinInput
 import net.reiga7953.keshin.math.Quat
@@ -35,8 +36,9 @@ import net.neoforged.neoforge.client.event.RenderPlayerEvent
  * 頂点を変形してプリミティブごとに submitCustomGeometry で出す。イベントは取り消さず、そのフレームの描画状態で
  * バニラの体（isInvisible）と重ね描き（防具・持ち物・マント。isSpectator で止まる）だけを止める。
  * 名前タグ・紐・影はバニラがそのまま出す。
+ * 一人称の素手の腕は、バニラの腕の代わりにアバターの腕を出す（[onRenderArm]）。
  *
- * 今は持ち物を手の骨に付けること、一人称の手、泳ぐ・寝る・エリトラの姿勢、発光と影の色を扱わない。
+ * 今は持ち物を手の骨に付けること、泳ぐ・寝る・エリトラの姿勢、発光と影の色を扱わない。
  */
 object AvatarRenderHook {
     /** フレームの番号。姿勢の計算を 1 フレームに 1 回にするのに使う */
@@ -45,10 +47,7 @@ object AvatarRenderHook {
 
     fun register(bus: IEventBus) {
         bus.addListener(RenderPlayerEvent.Pre::class.java) { e -> onRenderPlayer(e) }
-        // 一人称の素手の腕（バニラのスキン）は、アバターを着ている間は出さない。アバターの腕を出すのはまだ
-        bus.addListener(RenderArmEvent::class.java) { e ->
-            if (ClientAvatarManager.loaded.containsKey(e.avatar.uuid)) e.isCanceled = true
-        }
+        bus.addListener(RenderArmEvent::class.java) { e -> onRenderArm(e) }
     }
 
     /** フレームの初めに呼ぶ（RenderFrameEvent.Pre。鏡を描くより前） */
@@ -69,6 +68,41 @@ object AvatarRenderHook {
         if (invisible) return
         pose(avatar, player, e.partialTick)
         submit(avatar, state, e.poseStack, e.submitNodeCollector)
+    }
+
+    /**
+     * 一人称の素手の腕。アバターを着ていればバニラの腕（スキン）を止め、アバターの腕（[net.reiga7953.keshin.anim.FirstPersonArm]）を描く。
+     * PoseStack は、バニラが腕の部品を描く直前のもの（モデルの部品の座標。1 単位が 1 ブロック、Y が下）で、振りや揺れはもう入っている。
+     * 付け根と傾きはバニラの PlayerModel の腕と同じ（右 (-5, 2, 0)/16・zRot 0.1、左 (5, 2, 0)/16・zRot −0.1）。
+     * そこから腕の箱の中心の線（右の箱は x が -3〜1、左は -1〜3）へ 1/16 ずらした所に肩を置き、三人称と同じ倍率（目の高さを合わせる倍率）で描く
+     */
+    private fun onRenderArm(e: RenderArmEvent<*>) {
+        val avatar = ClientAvatarManager.loaded[e.avatar.uuid] ?: return
+        e.isCanceled = true
+        val right = e.arm == HumanoidArm.RIGHT
+        val arm = avatar.firstPersonArm(right) ?: return
+        val side = if (right) 1f else -1f
+        val poseStack = e.poseStack
+        poseStack.pushPose()
+        poseStack.translate(-side * 5f / 16f, 2f / 16f, 0f)
+        poseStack.mulPose(Axis.ZP.rotation(side * 0.1f))
+        poseStack.translate(-side / 16f, 0f, 0f)
+        val s = HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
+        poseStack.scale(s, s, s)
+        val light = e.lightCoords
+        for (part in arm.parts) {
+            if (!avatar.driver.skinned.meshVisible[part.mesh]) continue
+            val material = avatar.avatar.materials.getOrNull(avatar.driver.materialOf(part.primitive))
+            val texture = when {
+                material == null || material.image < 0 -> AvatarTextures.white()
+                else -> AvatarTextures.texture(avatar, material.image, material.sampler) ?: continue
+            }
+            val color = material?.let { color(it) } ?: -0x1
+            e.submitNodeCollector.submitCustomGeometry(poseStack, renderType(material, texture)) { pose, buffer ->
+                arm.emit(part, VertexConsumerSink(pose, buffer, light, OverlayTexture.NO_OVERLAY, color))
+            }
+        }
+        poseStack.popPose()
     }
 
     /** 変形した頂点を、プリミティブ（通し番号）ごとにマテリアルの描画の種類で出す */

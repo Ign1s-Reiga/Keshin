@@ -139,9 +139,10 @@ object TestAvatars {
 
     /**
      * T ポーズの最小限の人型。身長はおよそ 1.6 m。+Z が前、+X がアバターの左。
-     * 0〜16 番が骨、17 番がメッシュを持つノード。
+     * 0〜16 番が骨、17 番がメッシュを持つノード。スキンの骨の番号はノードの番号と同じ。
+     * [primitive] を渡さなければ、左手の先・頭・腰に 1 頂点ずつの三角形 1 枚
      */
-    fun humanoid(): Avatar {
+    fun humanoid(primitive: Primitive? = null): Avatar {
         val specs = listOf(
             Triple("Hips", -1, Vec3(0f, 0.9f, 0f)),
             Triple("Spine", 0, Vec3(0f, 0.1f, 0f)),
@@ -170,7 +171,7 @@ object TestAvatars {
             "Upper_leg.R" to HumanBone.RIGHT_UPPER_LEG, "Lower_leg.R" to HumanBone.RIGHT_LOWER_LEG, "Foot.R" to HumanBone.RIGHT_FOOT,
         )
         // 左手の先に 1 頂点、頭に 1 頂点、腰に 1 頂点
-        val primitive = Primitive(
+        val triangle = primitive ?: Primitive(
             0,
             positions = floatArrayOf(0.85f, 1.3f, 0f, 0f, 1.55f, 0f, 0f, 0.9f, 0f),
             normals = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f),
@@ -185,7 +186,7 @@ object TestAvatars {
         val nodeSpecs = specs.map { (name, parent, t) -> NodeSpec(name, parent, Transform(t)) } + NodeSpec("Body", -1, Transform.IDENTITY)
         val humanoid = specs.withIndex().associate { (i, s) -> humans.getValue(s.first) to i }
         return build(
-            "humanoid", 1.6f, nodeSpecs, meshNode = 17, joints = IntArray(17) { it }, primitive = primitive,
+            "humanoid", 1.6f, nodeSpecs, meshNode = 17, joints = IntArray(17) { it }, primitive = triangle,
             humanoid = humanoid, materials = listOf(material("skin")),
         )
     }
