@@ -10,6 +10,7 @@ import net.reiga7953.keshin.anim.MotionPlayer
 import net.reiga7953.keshin.anim.MotionSlot
 import net.reiga7953.keshin.constraint.ConstraintSolver
 import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.scale.HeightScale
 import net.reiga7953.keshin.skin.Skinner
 import net.reiga7953.keshin.spring.Placement
 import net.reiga7953.keshin.spring.SpringSimulator
@@ -28,7 +29,8 @@ import kotlin.test.assertTrue
  * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
  * アバター自身のモーションがあれば、状態ごとに Mod と同じ流し方で 2 秒動かし、足首の高さ（いちばん低いところ）と腰の高さの幅を出す
  * （足首は初期姿勢での高さとの差。体の位置の単位が合っていれば、地面に着く状態で 0 に近い）。
- * 一人称の腕（[FirstPersonArm]）の三角形の数と、肩からの広がり（モデルの部品の座標。Y が下）も出す。
+ * 一人称の腕（[FirstPersonArm]）の三角形の数と、ふだんと殴ったときの肩・肘・手首の位置（カメラの空間）と画面の上の位置も出す。
+ * 目の高さは `-Dkeshin.eyeHeight=<m>` で変えられる（指定がなければ初期値の、身長の 0.9 倍）。
  * 結果はテストの結果（build/test-results）の標準出力に残る。
  */
 class CheckFileTest {
@@ -124,34 +126,30 @@ class CheckFileTest {
     }
 
     private fun checkFirstPersonArms(a: net.reiga7953.keshin.model.Avatar) {
+        val eye = System.getProperty("keshin.eyeHeight")?.toFloatOrNull() ?: HeightScale.defaultEyeHeight(a.meta.baseHeight)
+        println("一人称の腕（目の高さ ${"%.3f".format(eye)} m。位置はカメラの空間の m で +X が右・+Y が上・−Z が前。画面は縦の視野 70°・16:9 のときの −1〜1）")
         for (right in listOf(true, false)) {
+            val side = if (right) "右" else "左"
             val arm = FirstPersonArm.build(a, right)
             if (arm == null) {
-                println("一人称の${if (right) "右" else "左"}腕: 上腕か手の骨が無い")
+                println("  ${side}腕: 上腕・前腕・手の骨のどれかが無い")
                 continue
             }
-            val min = floatArrayOf(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE)
-            val max = floatArrayOf(-Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
-            var triangles = 0
-            for (part in arm.parts) {
-                triangles += part.vertexCount / 3
-                for (i in part.positions.indices) {
-                    min[i % 3] = minOf(min[i % 3], part.positions[i])
-                    max[i % 3] = maxOf(max[i % 3], part.positions[i])
-                }
+            println("  ${side}腕: プリミティブ ${arm.parts.size}、三角形 ${arm.parts.sumOf { it.triangleCount }}")
+            for ((label, swing) in listOf("ふだん" to 0f, "殴ったとき" to 0.25f)) {
+                arm.pose(eye, swing)
+                println("    $label: 肩 ${point(arm.shoulder)}、肘 ${point(arm.elbow)}（画面 ${screen(arm.elbow)}）、手首 ${point(arm.wrist)}（画面 ${screen(arm.wrist)}）")
             }
-            val range = (0 until 3).joinToString("、") { c -> "${"XYZ"[c]} ${"%.3f".format(min[c])}〜${"%.3f".format(max[c])}" }
-            println("一人称の${if (right) "右" else "左"}腕: プリミティブ ${arm.parts.size}、三角形 $triangles、肩からの広がり（m）$range")
-            for (part in arm.parts) {
-                var lo = Float.MAX_VALUE
-                var hi = -Float.MAX_VALUE
-                for (i in 1 until part.positions.size step 3) {
-                    lo = minOf(lo, part.positions[i])
-                    hi = maxOf(hi, part.positions[i])
-                }
-                println("  メッシュ「${a.nodes[a.meshes[part.mesh].node].name}」プリミティブ ${part.primitive}: 三角形 ${part.vertexCount / 3}、Y ${"%.3f".format(lo)}〜${"%.3f".format(hi)}")
-            }
+            for (part in arm.parts) println("    メッシュ「${a.nodes[a.meshes[part.mesh].node].name}」プリミティブ ${part.primitive}: 三角形 ${part.triangleCount}")
         }
+    }
+
+    private fun point(v: Vec3) = "(%.3f, %.3f, %.3f)".format(v.x, v.y, v.z)
+
+    /** カメラの空間の点が画面のどこに来るか（縦の視野 70°、16:9） */
+    private fun screen(v: Vec3): String {
+        val t = kotlin.math.tan(Math.toRadians(35.0)).toFloat()
+        return "%.2f, %.2f".format(v.x / -v.z / t / (16f / 9f), v.y / -v.z / t)
     }
 
     private fun checkMotions(a: net.reiga7953.keshin.model.Avatar) {
