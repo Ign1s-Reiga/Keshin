@@ -27,8 +27,9 @@ import kotlin.test.assertTrue
  * サーバー設定で上限を上げたときと同じように読むには `-Dkeshin.maxTriangles=<数>` などを足す
  * （maxTriangles・maxVertices・maxFileBytes・maxModelBytes・maxSpringChains・maxColliders・maxTextureMemoryMiB）。
  * ギミックがあれば、最初の状態で描くメッシュとポリゴンの数と、表情メニューの項目ごとに押したとき（つまみは初期値が 0.5 未満なら 1、以上なら 0 にしたとき）
- * 2 秒流して最初の状態から変わったもの（出る・消えるメッシュ、動いたシェイプキー、差し替えたマテリアル枠、姿勢が変わったノードの数）を出す。
- * `-Dkeshin.simulate=<フレーム数>` を足すと、歩いて回る動きで揺れものとコンストレイントを動かし（Mod と同じ順番）、
+ * 2 秒流して最初の状態から変わったもの（出る・消えるメッシュ、動いたシェイプキー、差し替えたマテリアル枠、姿勢が変わったノード、
+ * 動き出す・止まる揺れものの数）を出す。
+ * `-Dkeshin.simulate=<フレーム数>` を足すと、歩いて回る動きで揺れものとコンストレイントを動かし（Mod と同じ順番。揺れものはギミックの最初の状態で動くものだけ）、
  * 1 フレームの時間と骨の長さの狂い、コンストレイントで動くノードがいちばん大きく動いた距離を出す。
  * コンストレイントがあれば、初期姿勢のまま解いたときに、動かすノードが初期姿勢からどれだけずれるかを出す
  * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
@@ -68,6 +69,9 @@ class CheckFileTest {
         val skinner = Skinner(a)
         val sim = SpringSimulator(a, skinner)
         val solver = ConstraintSolver(a, skinner)
+        val gimmick = GimmickRuntime(a).also { it.update(0f) }
+        val active = { i: Int -> gimmick.springEnabled(i) && gimmick.nodeShown(a.springs.springs[i].owner) }
+        println("揺れもの: ギミックの最初の状態で動くもの ${a.springs.springs.indices.count(active)} / ${a.springs.springs.size}")
         skinner.update()
         val rest = Array(a.nodes.size) { skinner.globals[it].translation() }
         val constrained = a.constraints.list.map { it.node }.distinct()
@@ -81,7 +85,7 @@ class CheckFileTest {
             skinner.update()
             val start = System.nanoTime()
             solver.solveBeforeSprings()
-            sim.update(where, 1f / 60f)
+            sim.update(where, 1f / 60f, active)
             skinner.update()
             solver.solveAfterSprings()
             if (f >= frames / 2) nanos += System.nanoTime() - start
@@ -153,7 +157,7 @@ class CheckFileTest {
 
     private fun point(v: Vec3) = "(%.3f, %.3f, %.3f)".format(v.x, v.y, v.z)
 
-    private class Snapshot(val visible: BooleanArray, val morphs: FloatArray, val materials: IntArray, val poses: List<net.reiga7953.keshin.math.Transform>)
+    private class Snapshot(val visible: BooleanArray, val morphs: FloatArray, val materials: IntArray, val poses: List<net.reiga7953.keshin.math.Transform>, val springs: BooleanArray)
 
     /** 初期値で 1 秒流してから [set] のパラメーターを変え、さらに 2 秒流したときの結果 */
     private fun snapshot(a: Avatar, set: List<Pair<Int, Float>>): Snapshot {
@@ -165,7 +169,10 @@ class CheckFileTest {
         val skinner = Skinner(a)
         skinner.resetToRest()
         rt.applyBones(skinner)
-        return Snapshot(BooleanArray(a.meshes.size) { rt.meshVisible(it) }, morphs, IntArray(a.primitiveCount) { rt.primitiveMaterial(it) }, List(a.nodes.size) { skinner.pose[it] })
+        return Snapshot(
+            BooleanArray(a.meshes.size) { rt.meshVisible(it) }, morphs, IntArray(a.primitiveCount) { rt.primitiveMaterial(it) }, List(a.nodes.size) { skinner.pose[it] },
+            BooleanArray(a.springs.springs.size) { rt.springEnabled(it) && rt.nodeShown(a.springs.springs[it].owner) },
+        )
     }
 
     private fun checkGimmick(a: Avatar) {
@@ -175,6 +182,7 @@ class CheckFileTest {
         val base = snapshot(a, emptyList())
         fun triangles(visible: BooleanArray) = a.meshes.indices.filter { visible[it] }.sumOf { m -> a.meshes[m].primitives.sumOf { it.indices.size / 3 } }
         println("  最初に描くメッシュ ${base.visible.count { it }} / ${a.meshes.size}（ポリゴン ${triangles(base.visible)}）")
+        println("  最初に動く揺れもの ${base.springs.count { it }} / ${a.springs.springs.size}")
         fun names(list: List<Int>) = list.take(6).joinToString("、") { "「${a.nodes[a.meshes[it].node].name}」" } + if (list.size > 6) " など ${list.size} 個" else ""
         fun effect(set: List<Pair<Int, Float>>): String {
             val s = snapshot(a, set)
@@ -188,12 +196,16 @@ class CheckFileTest {
                 val dot = kotlin.math.abs(p.r.x * q.r.x + p.r.y * q.r.y + p.r.z * q.r.z + p.r.w * q.r.w)
                 (p.t - q.t).length() > 1e-4f || dot < 0.99999f || (p.s - q.s).length() > 1e-4f
             }
+            val springsOn = s.springs.indices.count { s.springs[it] && !base.springs[it] }
+            val springsOff = s.springs.indices.count { !s.springs[it] && base.springs[it] }
             val out = buildList {
                 if (shown.isNotEmpty()) add("出る ${names(shown)}")
                 if (hidden.isNotEmpty()) add("消える ${names(hidden)}")
                 if (morphs > 0) add("シェイプキー $morphs 個")
                 if (materials > 0) add("マテリアル枠 $materials 個")
                 if (poses > 0) add("姿勢 $poses ノード")
+                if (springsOn > 0) add("動き出す揺れもの $springsOn 個")
+                if (springsOff > 0) add("止まる揺れもの $springsOff 個")
             }
             return if (out.isEmpty()) "変化なし" else out.joinToString("、") + "（ポリゴン ${triangles(s.visible)}）"
         }
