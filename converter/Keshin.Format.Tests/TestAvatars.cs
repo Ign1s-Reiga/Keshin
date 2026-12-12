@@ -146,6 +146,10 @@ internal static class TestAvatars
         SampleSprings(a.Springs);
         SampleConstraints(a.Constraints);
         SampleMotions(a.Motions);
+        // 寝姿勢（ギミックの poses が指す）
+        var pose = new AvatarMotion("pose.1", 1);
+        pose.Rotations[HumanBone.Spine] = new[] { new Quaternion(0.6f, 0, 0, 0.8f) };
+        a.Motions.Motions.Add(pose);
         return a;
     }
 
@@ -166,6 +170,7 @@ internal static class TestAvatars
     private static void SampleGimmick(Gimmick g)
     {
         g.Hidden.Add(0);
+        g.Disabled.Add(0);
         g.Parameters.Add(new AvatarParameter("Hat", ParamType.Bool) { Saved = true, Synced = true });
         g.Parameters.Add(new AvatarParameter("Smile", ParamType.Float) { Default = 0.5f });
         g.Parameters.Add(new AvatarParameter("Outfit", ParamType.Int) { Default = 2 });
@@ -217,6 +222,8 @@ internal static class TestAvatars
         g.Menus.Add(faceMenu);
         g.Expressions.Add(new Expression("Happy") { Gesture = 3, Clip = 2 });
         g.Expressions.Add(new Expression("Default"));
+        g.Poses = new Poses(2);
+        g.Poses.Items.Add(new PoseItem(1, "pose.1") { TimeParameter = 1 });
     }
 
     private static void SampleSprings(SpringSet s)

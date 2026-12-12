@@ -165,6 +165,38 @@ class GimmickRuntimeTest {
     }
 
     @Test
+    fun disabledRendererStartsHiddenUntilACurveEnablesIt() {
+        val plate = TestAvatars.twoBone().meshes[0].node
+        val gimmick = Gimmick(
+            hidden = IntArray(0),
+            parameters = listOf(AvatarParameter("Show", ParamType.BOOL)),
+            clips = listOf(AnimClip("show", 0f, false, listOf(Track(TrackKind.RENDERER_ENABLED, plate, -1, constant(1f))))),
+            layers = listOf(
+                AnimLayer(
+                    "Show", 1f, 0,
+                    listOf(
+                        AnimState("Off", null, transitions = listOf(Transition(1, listOf(Condition(0, ConditionMode.IF, 0f))))),
+                        AnimState("On", Motion.Clip(0), transitions = listOf(Transition(0, listOf(Condition(0, ConditionMode.IF_NOT, 0f))))),
+                    ),
+                ),
+            ),
+            menus = emptyList(), expressions = emptyList(),
+            disabled = intArrayOf(plate),
+        )
+        val g = GimmickRuntime(TestAvatars.twoBone(gimmick = gimmick))
+        g.update(0.016f)
+        assertFalse(g.meshVisible(0), "最初は描かない")
+        g.setParam("Show", 1f); g.update(0.016f)
+        assertTrue(g.meshVisible(0))
+        g.setParam("Show", 0f); g.update(0.016f)
+        assertFalse(g.meshVisible(0), "Write Defaults で最初の値（描かない）に戻る")
+
+        val still = GimmickRuntime(TestAvatars.twoBone(gimmick = Gimmick(IntArray(0), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), disabled = intArrayOf(plate))))
+        still.update(0.016f)
+        assertFalse(still.meshVisible(0), "曲線が無くても最初は描かない")
+    }
+
+    @Test
     fun boneAnimationRotatesHat() {
         val a = gimmickAvatar()
         val g = GimmickRuntime(a)

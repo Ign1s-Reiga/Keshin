@@ -42,7 +42,7 @@ public class MotionsWriterTest
 
         Assert.Equal(new[] { "モーションの fps 5 が 10〜60 の外です" }, Problems(s => s.Fps = 5));
         Assert.Equal(
-            new[] { "モーション 0 番「swim」は状態の名前ではありません（idle・walk・run・crouchIdle・crouchWalk・jump・fall・sit・fly）" },
+            new[] { "モーション 0 番「swim」は状態の名前ではありません（idle・walk・run・crouchIdle・crouchWalk・jump・fall・sit・fly・hand.left.0～7・hand.right.0～7・pose.1～255）" },
             Problems(s => s.Motions[0].Name = "swim"));
         Assert.Equal(new[] { "モーション 1 番「walk」と同じ名前のモーションがほかにもあります" }, Problems(s => s.Motions[1].Name = "walk"));
         Assert.Equal(new[] { "モーション 1 番「idle」のフレームの数 0 が 1 より少ないです" }, Problems(s => s.Motions[1].Frames = 0));
@@ -54,5 +54,43 @@ public class MotionsWriterTest
         Assert.Equal(new[] { "モーション 0 番「walk」の hips の 0 番のフレームに実数でない値があります" }, Problems(s => s.Motions[0].Hips![0] = new Vector3(float.NaN, 0, 0)));
         Assert.Equal(new[] { "モーション 0 番「walk」の hips の 1 番のフレームが ±1000 m を超えています" }, Problems(s => s.Motions[0].Hips![1] = new Vector3(0, 2000, 0)));
         Assert.Equal(new[] { "モーション 1 番「idle」のフレームが多すぎます（601 個。600 個まで）" }, Problems(s => s.Motions[1].Frames = 601));
+    }
+
+    [Fact]
+    public void TheCheckTakesHandShapesAndPosesByName()
+    {
+        string[] Problems(string name, Action<AvatarMotion>? edit = null)
+        {
+            var a = TestAvatars.Full();
+            var m = new AvatarMotion(name, 1);
+            edit?.Invoke(m);
+            a.Motions.Motions.Add(m);
+            return KeshinValidator.Check(a).ToArray();
+        }
+
+        foreach (var ok in new[] { "hand.left.0", "hand.right.7", "pose.1", "pose.255" }) Assert.Empty(Problems(ok));
+        foreach (var bad in new[] { "hand.left.8", "hand.left.", "hand.left.01", "hand.up.1", "pose.0", "pose.256", "pose.01", "pose.x" })
+        {
+            Assert.Equal(new[] { $"モーション 2 番「{bad}」は状態の名前ではありません（idle・walk・run・crouchIdle・crouchWalk・jump・fall・sit・fly・hand.left.0～7・hand.right.0～7・pose.1～255）" }, Problems(bad));
+        }
+        Assert.Equal(
+            new[] { "モーション 2 番「hand.left.1」の bones.leftUpperLeg は左手の指の骨ではありません（手の形に書けるのはその手の指だけ）" },
+            Problems("hand.left.1", m => m.Rotations[HumanBone.LeftUpperLeg] = new[] { Quaternion.Identity }));
+        Assert.Equal(new[] { "モーション 2 番「hand.right.0」は手の形なので hips は書けません" }, Problems("hand.right.0", m => m.Hips = new[] { Vector3.Zero }));
+        Assert.Empty(Problems("pose.3", m =>
+        {
+            m.Rotations[HumanBone.LeftUpperLeg] = new[] { Quaternion.Identity };
+            m.Hips = new[] { Vector3.Zero };
+        }));
+        Assert.True(MotionSet.IsFingerOf(HumanBone.RightLittleDistal, false));
+        Assert.False(MotionSet.IsFingerOf(HumanBone.RightLittleDistal, true));
+        Assert.False(MotionSet.IsFingerOf(HumanBone.RightHand, false));
+    }
+
+    [Fact]
+    public void TheCheckCountsTheMotions()
+    {
+        var a = TestAvatars.Full();
+        Assert.Equal(new[] { "モーションが多すぎます（2 個。1 個まで）" }, KeshinValidator.Check(a, new KeshinLimits { MaxMotions = 1 }).ToArray());
     }
 }

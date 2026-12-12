@@ -28,18 +28,23 @@ namespace Keshin.Format.Writing
             public JsonObject Root()
             {
                 var o = new JsonObject();
-                if (g.Hidden.Count > 0)
-                {
-                    var hidden = new List<object?>();
-                    foreach (var node in g.Hidden) hidden.Add(Refs.Node(a, node));
-                    o.Add("hidden", hidden);
-                }
+                AddNodes(o, "hidden", g.Hidden);
+                AddNodes(o, "disabled", g.Disabled);
                 AddList(o, "parameters", g.Parameters, Parameter);
                 AddList(o, "clips", g.Clips, Clip);
                 AddList(o, "layers", g.Layers, Layer);
                 AddList(o, "menus", g.Menus, Menu);
                 AddList(o, "expressions", g.Expressions, Expression);
+                if (g.Poses != null) o.Add("poses", PoseList(g.Poses));
                 return o;
+            }
+
+            private void AddNodes(JsonObject o, string key, List<int> nodes)
+            {
+                if (nodes.Count == 0) return;
+                var list = new List<object?>(nodes.Count);
+                foreach (var node in nodes) list.Add(Refs.Node(a, node));
+                o.Add(key, list);
             }
 
             private static void AddList<T>(JsonObject o, string key, List<T> items, Func<T, JsonObject> write)
@@ -177,6 +182,18 @@ namespace Keshin.Format.Writing
                 if (e.Gesture != 0) o.Add("gesture", e.Gesture);
                 if (e.Clip >= 0) o.Add("clip", e.Clip);
                 return o;
+            }
+
+            private static JsonObject PoseList(Poses p)
+            {
+                var items = new List<object?>(p.Items.Count);
+                foreach (var item in p.Items)
+                {
+                    var o = new JsonObject { { "value", item.Value }, { "motion", item.Motion } };
+                    if (item.TimeParameter >= 0) o.Add("timeParameter", item.TimeParameter);
+                    items.Add(o);
+                }
+                return new JsonObject { { "parameter", p.Parameter }, { "items", items } };
             }
         }
 

@@ -7,7 +7,7 @@ import net.reiga7953.keshin.model.Humanoid
 
 /**
  * `motions.json` を読む（設計書「motions.json」）。書けるのは manifest.json の humanoid にある骨だけ。
- * 知らない欄・知らない状態の名前・重なった名前・数の合わない配列を拒む。
+ * 知らない欄・知らない状態の名前・重なった名前・数の合わない配列を拒む。手の形（`hand.*`）はその手の指の骨だけで、hips は書けない。
  */
 internal object MotionsReader {
     const val SOURCE = "motions.json"
@@ -22,11 +22,12 @@ internal object MotionsReader {
         val list = o.array("motions")
         if (list.size == 0) reject("${list.path} が空です")
         val seen = HashSet<String>()
-        val motions = list.limit(AvatarMotions.NAMES.size, "モーション").objects().map { m ->
+        val motions = list.limit(limits.maxMotions, "モーション").objects().map { m ->
             m.onlyKnown(MOTION_FIELDS)
             val name = m.string("name")
-            if (name !in AvatarMotions.NAMES) reject("${m.at("name")} の \"$name\" は状態の名前ではありません")
+            if (!AvatarMotions.isName(name)) reject("${m.at("name")} の \"$name\" は状態の名前ではありません")
             if (!seen.add(name)) reject("${m.at("name")} の \"$name\" がほかのモーションと重なっています")
+            val hand = AvatarMotions.handOf(name)
             val frames = m.intOrNull("frames", 1..Int.MAX_VALUE) ?: reject("${m.at("frames")} がありません")
             if (frames > limits.maxMotionFrames) reject("${m.at("frames")} のフレームが多すぎます（$frames 個。${limits.maxMotionFrames} 個まで）")
             if (name in AvatarMotions.CYCLES) m.forbid(listOf("loop"), "cycle のモーションは足の運びで繰り返します")
@@ -36,6 +37,7 @@ internal object MotionsReader {
             for (k in bones.keys) {
                 val bone = ManifestReader.BONE_NAMES[k] ?: reject("${bones.at(k)} は Humanoid の骨の名前ではありません")
                 if (humanoid[bone] < 0) reject("${bones.at(k)} は manifest.json の humanoid に無い骨です")
+                if (hand != null && !AvatarMotions.isFingerOf(bone, hand.first)) reject("${bones.at(k)} は${if (hand.first) "左" else "右"}手の指の骨ではありません（手の形に書けるのはその手の指だけ）")
                 val a = bones.array(k)
                 val n = count(a, frames)
                 val out = FloatArray(n * 4)
@@ -48,6 +50,7 @@ internal object MotionsReader {
                 }
                 rotations[bone.ordinal] = out
             }
+            if (hand != null) m.forbid(listOf("hips"), "手の形には書けません")
             val hips = m.arrayOrNull("hips")?.let { a ->
                 val n = count(a, frames)
                 val out = FloatArray(n * 3)

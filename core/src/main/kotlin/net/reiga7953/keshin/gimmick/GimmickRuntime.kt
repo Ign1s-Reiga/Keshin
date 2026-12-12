@@ -33,6 +33,9 @@ class GimmickRuntime(val avatar: Avatar) {
     /** 最初に表示しているノード（gimmick.json の hidden にないもの） */
     private val activeByDefault = BooleanArray(avatar.nodes.size) { true }.also { a -> for (n in gimmick.hidden) a[n] = false }
 
+    /** 最初にメッシュを描くノード（gimmick.json の disabled にないもの） */
+    private val rendererByDefault = BooleanArray(avatar.nodes.size) { true }.also { a -> for (n in gimmick.disabled) a[n] = false }
+
     /** シェイプキーの通し番号順の最初の重み */
     private val morphDefaults = FloatArray(avatar.morphCount).also { out ->
         for (m in avatar.meshes) m.morphWeights.copyInto(out, m.firstMorph)
@@ -103,7 +106,7 @@ class GimmickRuntime(val avatar: Avatar) {
 
     private fun defaultOf(p: Prop): Float = when (p.kind) {
         TrackKind.ACTIVE -> if (activeByDefault[p.target]) 1f else 0f
-        TrackKind.RENDERER_ENABLED -> 1f
+        TrackKind.RENDERER_ENABLED -> if (rendererByDefault[p.target]) 1f else 0f
         TrackKind.MORPH -> morphDefaults[p.target]
         TrackKind.MATERIAL -> primitiveDefaults[p.target].toFloat()
         TrackKind.POSITION -> avatar.nodes[p.target].rest.t.let { floatArrayOf(it.x, it.y, it.z)[p.component] }
@@ -268,7 +271,7 @@ class GimmickRuntime(val avatar: Avatar) {
     /** メッシュを描くか。持っているノードとその祖先がすべて表示中で、メッシュ自体が有効なとき */
     fun meshVisible(mesh: Int): Boolean {
         var n = avatar.meshes[mesh].node
-        val renderer = propIndex[key(TrackKind.RENDERER_ENABLED, n)]?.let { values[it] > 0.5f } ?: true
+        val renderer = propIndex[key(TrackKind.RENDERER_ENABLED, n)]?.let { values[it] > 0.5f } ?: rendererByDefault[n]
         if (!renderer) return false
         while (n >= 0) {
             if (!nodeActive(n)) return false

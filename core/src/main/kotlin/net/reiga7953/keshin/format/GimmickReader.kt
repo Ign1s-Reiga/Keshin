@@ -4,6 +4,7 @@ import net.reiga7953.keshin.model.AnimClip
 import net.reiga7953.keshin.model.AnimLayer
 import net.reiga7953.keshin.model.AnimState
 import net.reiga7953.keshin.model.AvatarParameter
+import net.reiga7953.keshin.model.AvatarMotions
 import net.reiga7953.keshin.model.Condition
 import net.reiga7953.keshin.model.ConditionMode
 import net.reiga7953.keshin.model.ControlType
@@ -14,6 +15,8 @@ import net.reiga7953.keshin.model.MenuControl
 import net.reiga7953.keshin.model.Mesh
 import net.reiga7953.keshin.model.Motion
 import net.reiga7953.keshin.model.ParamType
+import net.reiga7953.keshin.model.PoseItem
+import net.reiga7953.keshin.model.Poses
 import net.reiga7953.keshin.model.Track
 import net.reiga7953.keshin.model.TrackKind
 import net.reiga7953.keshin.model.Transition
@@ -23,6 +26,7 @@ import kotlin.math.round
  * `gimmick.json` を読む（設計書「gimmick.json」）。
  * 名前付きの参照は、ノードの番号・シェイプキーの通し番号・プリミティブの通し番号に直し、
  * マテリアルの差し替えのキーの値は materials の番号に直しておく。
+ * 寝姿勢が指すモーションが motions.json にあるかは、両方を読んだあと [KeshinReader] が確かめる。
  */
 internal object GimmickReader {
     const val SOURCE = "gimmick.json"
@@ -38,6 +42,12 @@ private class GimmickParser(private val glb: GlbModel, private val iconCount: In
     fun parse(o: JsonObject): Gimmick {
         val hidden = o.arrayOrNull("hidden")?.let { arr ->
             arr.namedRefs(glb.nodeNames, "ノード").also { it.requireDistinct(arr.path, "ノード") }
+        } ?: IntArray(0)
+        val disabled = o.arrayOrNull("disabled")?.let { arr ->
+            arr.namedRefs(glb.nodeNames, "ノード").also { nodes ->
+                nodes.requireDistinct(arr.path, "ノード")
+                nodes.forEachIndexed { i, n -> if (glb.nodes[n].mesh < 0) reject("${arr.at(i)} のノード $n 番にはメッシュがありません") }
+            }
         } ?: IntArray(0)
         val parameters = readParameters(o)
         paramCount = parameters.size
@@ -55,7 +65,24 @@ private class GimmickParser(private val glb: GlbModel, private val iconCount: In
                 e.indexOrNull("clip", clipCount, "アニメーション") ?: -1,
             )
         } ?: emptyList()
-        return Gimmick(hidden, parameters, clips, layers, menus, expressions)
+        val poses = o.objOrNull("poses")?.let { readPoses(it, parameters) }
+        return Gimmick(hidden, parameters, clips, layers, menus, expressions, disabled, poses)
+    }
+
+    private fun readPoses(p: JsonObject, parameters: List<AvatarParameter>): Poses {
+        val parameter = p.index("parameter", paramCount, "パラメーター")
+        if (parameters[parameter].type != ParamType.INT) reject("${p.at("parameter")} のパラメーター「${parameters[parameter].name}」は int ではありません")
+        val list = p.array("items")
+        if (list.size == 0) reject("${list.path} が空です")
+        val values = HashSet<Int>()
+        val items = list.limit(255, "寝姿勢").objects().map { item ->
+            val value = item.int("value", 1..255)
+            if (!values.add(value)) reject("${item.at("value")} の $value がほかの寝姿勢と同じです")
+            val motion = item.string("motion")
+            if (AvatarMotions.poseValue(motion) < 0) reject("${item.at("motion")} の \"$motion\" は寝姿勢の名前（pose.1〜pose.255）ではありません")
+            PoseItem(value, motion, item.indexOrNull("timeParameter", paramCount, "パラメーター") ?: -1)
+        }
+        return Poses(parameter, items)
     }
 
     private fun readParameters(o: JsonObject): List<AvatarParameter> {

@@ -15,6 +15,10 @@ class Gimmick(
     /** 0 番がいちばん上 */
     val menus: List<ExpressionMenu>,
     val expressions: List<Expression>,
+    /** 最初はメッシュを描かないノード（Unity で Renderer が無効なもの） */
+    val disabled: IntArray = IntArray(0),
+    /** 寝姿勢（ごろ寝など）。なければ null */
+    val poses: Poses? = null,
 ) {
     fun paramIndex(name: String): Int = parameters.indexOfFirst { it.name == name }
 
@@ -24,6 +28,24 @@ class Gimmick(
 }
 
 enum class ParamType { BOOL, INT, FLOAT }
+
+/**
+ * 寝姿勢。[parameter]（整数のパラメーター）がどれかの [PoseItem.value] のとき、その motions.json のモーションを体全体に当てる。
+ * Mod はしゃがんでいる間だけ当てる（VRChat の伏せの代わり）
+ */
+class Poses(val parameter: Int, val items: List<PoseItem>) {
+    /** その値の寝姿勢。なければ null */
+    fun at(value: Int): PoseItem? = items.firstOrNull { it.value == value }
+}
+
+class PoseItem(
+    /** 1〜255 */
+    val value: Int,
+    /** motions.json のモーションの名前（`pose.` で始まる） */
+    val motion: String,
+    /** この値（0..1）で再生位置を決めるパラメーター。-1 なら時間で進む */
+    val timeParam: Int = -1,
+)
 
 class AvatarParameter(
     val name: String,

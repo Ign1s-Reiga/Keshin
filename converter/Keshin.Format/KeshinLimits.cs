@@ -10,7 +10,9 @@ namespace Keshin.Format
 
         public int MaxFileBytes { get; set; } = 100 * 1024 * 1024;
         public int MaxTriangles { get; set; } = 70_000;
-        public int MaxVertices { get; set; } = 120_000;
+
+        /// <summary>ギミックで出す衣装も含む（設計書「ギミックの作り方」）</summary>
+        public int MaxVertices { get; set; } = 1_000_000;
 
         /// <summary>差し替え用のマテリアルも含む</summary>
         public int MaxMaterials { get; set; } = 512;
@@ -27,13 +29,13 @@ namespace Keshin.Format
         /// <summary>全テクスチャを RGBA で展開したときのメモリの合計</summary>
         public long MaxTextureMemoryBytes { get; set; } = 256L * 1024 * 1024;
 
-        public int MaxMorphs { get; set; } = 512;
-        public int MaxSpringChains { get; set; } = 64;
+        public int MaxMorphs { get; set; } = 2048;
+        public int MaxSpringChains { get; set; } = 512;
         public int MaxParameters { get; set; } = 256;
         public int MaxClips { get; set; } = 512;
         public int MaxTracksPerClip { get; set; } = 512;
         public int MaxKeysPerTrack { get; set; } = 4096;
-        public int MaxLayers { get; set; } = 64;
+        public int MaxLayers { get; set; } = 256;
         public int MaxStatesPerLayer { get; set; } = 256;
         public int MaxTransitions { get; set; } = 64;
         public int MaxMenus { get; set; } = 128;
@@ -43,12 +45,12 @@ namespace Keshin.Format
         public int MaxNodes { get; set; } = 4096;
 
         /// <summary>展開した tar 全体</summary>
-        public long MaxExtractedBytes { get; set; } = 256L * 1024 * 1024;
+        public long MaxExtractedBytes { get; set; } = 1024L * 1024 * 1024;
 
         public int MaxManifestBytes { get; set; } = 64 * 1024;
 
-        /// <summary>tar 全体と同じ。シェイプキーの多いアバターは model.glb だけで 200 MB を超える</summary>
-        public int MaxModelBytes { get; set; } = 256 * 1024 * 1024;
+        /// <summary>シェイプキーの多いアバターは model.glb だけで 200 MB を超える</summary>
+        public int MaxModelBytes { get; set; } = 512 * 1024 * 1024;
 
         public int MaxGimmickBytes { get; set; } = 16 * 1024 * 1024;
 
@@ -62,6 +64,9 @@ namespace Keshin.Format
         /// <summary>motions.json の 1 つのモーションのフレームの数</summary>
         public int MaxMotionFrames { get; set; } = 600;
 
+        /// <summary>motions.json のモーションの数（状態・手の形・寝姿勢を合わせて）</summary>
+        public int MaxMotions { get; set; } = 64;
+
         /// <summary>画像 1 枚のファイル（テクスチャ・透明度・アイコン）</summary>
         public int MaxImageFileBytes { get; set; } = 32 * 1024 * 1024;
 
@@ -70,7 +75,7 @@ namespace Keshin.Format
         public int MaxConditions { get; set; } = 16;
         public int MaxBlendChildren { get; set; } = 32;
         public int MaxSubParameters { get; set; } = 4;
-        public int MaxColliders { get; set; } = 64;
+        public int MaxColliders { get; set; } = 256;
         public int MaxGlobalColliders { get; set; } = 4;
         public int MaxConstraints { get; set; } = 256;
         public int MaxConstraintSources { get; set; } = 16;

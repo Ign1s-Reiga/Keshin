@@ -68,6 +68,23 @@ public class GimmickWriterTest
     }
 
     [Fact]
+    public void WritesDisabledAfterHiddenAndPosesLast()
+    {
+        var a = TestAvatars.TwoBone();
+        var g = a.Gimmick;
+        g.Hidden.Add(1);
+        g.Disabled.Add(2);
+        g.Parameters.Add(new AvatarParameter("Lie", ParamType.Int));
+        g.Parameters.Add(new AvatarParameter("Adjust", ParamType.Float));
+        g.Poses = new Poses(0);
+        g.Poses.Items.Add(new PoseItem(1, "pose.1"));
+        g.Poses.Items.Add(new PoseItem(5, "pose.5") { TimeParameter = 1 });
+        Assert.Equal(
+            """{"hidden":["1-tip"],"disabled":["2-plate"],"parameters":[{"name":"Lie","type":"int"},{"name":"Adjust","type":"float"}],"poses":{"parameter":0,"items":[{"value":1,"motion":"pose.1"},{"value":5,"motion":"pose.5","timeParameter":1}]}}""",
+            Encoding.UTF8.GetString(GimmickWriter.Write(a)));
+    }
+
+    [Fact]
     public void RejectsMorphsOutOfRange()
     {
         var a = TestAvatars.TwoBone();

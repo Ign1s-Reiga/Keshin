@@ -7,7 +7,8 @@ package net.reiga7953.keshin.format
 data class KeshinLimits(
     val maxFileBytes: Int = 100 * 1024 * 1024,
     val maxTriangles: Int = 70_000,
-    val maxVertices: Int = 120_000,
+    /** ギミックで出す衣装も含む（設計書「ギミックの作り方」） */
+    val maxVertices: Int = 1_000_000,
     /** 差し替え用のマテリアルも含む */
     val maxMaterials: Int = 512,
     /** プリミティブ（物体×マテリアル枠）の数 */
@@ -18,13 +19,13 @@ data class KeshinLimits(
     val maxTextureSize: Int = 2048,
     /** 全テクスチャを展開したときのメモリの合計（RGBA）。数ではなくこれで重さを縛る */
     val maxTextureMemoryBytes: Long = 256L * 1024 * 1024,
-    val maxMorphs: Int = 512,
-    val maxSpringChains: Int = 64,
+    val maxMorphs: Int = 2048,
+    val maxSpringChains: Int = 512,
     val maxParameters: Int = 256,
     val maxClips: Int = 512,
     val maxTracksPerClip: Int = 512,
     val maxKeysPerTrack: Int = 4096,
-    val maxLayers: Int = 64,
+    val maxLayers: Int = 256,
     val maxStatesPerLayer: Int = 256,
     val maxTransitions: Int = 64,
     val maxMenus: Int = 128,
@@ -35,10 +36,10 @@ data class KeshinLimits(
     /** ノード（骨と物体）の数 */
     val maxNodes: Int = 4096,
     /** 展開した tar 全体。展開しながら数え、超えた時点で止める */
-    val maxExtractedBytes: Long = 256L * 1024 * 1024,
+    val maxExtractedBytes: Long = 1024L * 1024 * 1024,
     val maxManifestBytes: Int = 64 * 1024,
-    /** tar 全体と同じ。シェイプキーの多いアバターは model.glb だけで 200 MB を超える */
-    val maxModelBytes: Int = 256 * 1024 * 1024,
+    /** シェイプキーの多いアバターは model.glb だけで 200 MB を超える */
+    val maxModelBytes: Int = 512 * 1024 * 1024,
     val maxGimmickBytes: Int = 16 * 1024 * 1024,
     /** 設計書に値がないので、gimmick.json と同じにした */
     val maxSpringsBytes: Int = 16 * 1024 * 1024,
@@ -49,7 +50,7 @@ data class KeshinLimits(
     val maxConditions: Int = 16,
     val maxBlendChildren: Int = 32,
     val maxSubParameters: Int = 4,
-    val maxColliders: Int = 64,
+    val maxColliders: Int = 256,
     val maxGlobalColliders: Int = 4,
     val maxConstraints: Int = 256,
     val maxConstraintSources: Int = 16,
@@ -58,6 +59,8 @@ data class KeshinLimits(
     val maxMotionsBytes: Int = 16 * 1024 * 1024,
     /** motions.json の 1 つのモーションのフレームの数 */
     val maxMotionFrames: Int = 600,
+    /** motions.json のモーションの数（状態・手の形・寝姿勢を合わせて） */
+    val maxMotions: Int = 64,
 ) {
     companion object {
         val DEFAULT = KeshinLimits()

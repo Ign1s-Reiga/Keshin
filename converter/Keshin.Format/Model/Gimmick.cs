@@ -11,6 +11,9 @@ namespace Keshin.Format.Model
         /// <summary>最初は非表示にするノード（子孫も隠れる）</summary>
         public List<int> Hidden { get; } = new List<int>();
 
+        /// <summary>最初はメッシュを描かないノード（Unity で Renderer が無効なもの）。メッシュのあるノードだけ</summary>
+        public List<int> Disabled { get; } = new List<int>();
+
         public List<AvatarParameter> Parameters { get; } = new List<AvatarParameter>();
         public List<AnimClip> Clips { get; } = new List<AnimClip>();
 
@@ -22,9 +25,47 @@ namespace Keshin.Format.Model
 
         public List<Expression> Expressions { get; } = new List<Expression>();
 
+        /// <summary>寝姿勢（ごろ寝など）。なければ null</summary>
+        public Poses? Poses { get; set; }
+
         /// <summary>何もなければ gimmick.json を書かない</summary>
         public bool IsEmpty =>
-            Hidden.Count == 0 && Parameters.Count == 0 && Clips.Count == 0 && Layers.Count == 0 && Menus.Count == 0 && Expressions.Count == 0;
+            Hidden.Count == 0 && Disabled.Count == 0 && Parameters.Count == 0 && Clips.Count == 0 && Layers.Count == 0 && Menus.Count == 0 && Expressions.Count == 0 && Poses == null;
+    }
+
+    /// <summary>
+    /// 寝姿勢。<see cref="Parameter"/>（整数のパラメーター）がどれかの <see cref="PoseItem.Value"/> のとき、
+    /// その motions.json のモーションを体全体に当てる（Mod はしゃがんでいる間だけ当てる）
+    /// </summary>
+    public sealed class Poses
+    {
+        public Poses(int parameter)
+        {
+            Parameter = parameter;
+        }
+
+        public int Parameter { get; set; }
+
+        /// <summary>1～255 個。値は重ならない</summary>
+        public List<PoseItem> Items { get; } = new List<PoseItem>();
+    }
+
+    public sealed class PoseItem
+    {
+        public PoseItem(int value, string motion)
+        {
+            Value = value;
+            Motion = motion;
+        }
+
+        /// <summary>1～255</summary>
+        public int Value { get; set; }
+
+        /// <summary>motions.json のモーションの名前（<c>pose.</c> で始まる）</summary>
+        public string Motion { get; set; }
+
+        /// <summary>この値（0～1）で再生位置を決めるパラメーター。-1 なら時間で進む</summary>
+        public int TimeParameter { get; set; } = -1;
     }
 
     public enum ParamType

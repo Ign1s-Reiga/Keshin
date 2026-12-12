@@ -103,6 +103,33 @@ public class KeshinValidatorTest
     }
 
     [Fact]
+    public void ChecksDisabledAndPoses()
+    {
+        Rejects("ギミックの disabled の 0 番目のノード 5 番にはメッシュがありません", a => a.Gimmick.Disabled.Add(5));
+        Rejects("ギミックの disabled に同じノード（21 番）が 2 回あります", a => a.Gimmick.Disabled.AddRange(new[] { 21, 21 }));
+        Rejects("ギミックの disabled の 0 番目の番号 99 が範囲外です（ノードは 22 個）", a => a.Gimmick.Disabled.Add(99));
+
+        void Pose(Avatar a, int parameter, params PoseItem[] items)
+        {
+            a.Motions.Motions.Add(new AvatarMotion("pose.1", 1));
+            a.Gimmick.Poses = new Poses(parameter);
+            a.Gimmick.Poses.Items.AddRange(items);
+        }
+        var full = TestAvatars.Full();
+        Pose(full, 1, new PoseItem(1, "pose.1") { TimeParameter = 2 });
+        Assert.Empty(KeshinValidator.Check(full));
+
+        Rejects("寝姿勢のパラメーター 0 番「Hat」が int ではありません", a => Pose(a, 0, new PoseItem(1, "pose.1")));
+        Rejects("寝姿勢のパラメーターの番号 9 が範囲外です（パラメーターは 3 個）", a => Pose(a, 9, new PoseItem(1, "pose.1")));
+        Rejects("寝姿勢の items が空です", a => Pose(a, 1));
+        Rejects("寝姿勢の items の 0 番目の値 0 が範囲外です（1～255）", a => Pose(a, 1, new PoseItem(0, "pose.1")));
+        Rejects("寝姿勢の items の 1 番目の値 1 がほかの寝姿勢と同じです", a => Pose(a, 1, new PoseItem(1, "pose.1"), new PoseItem(1, "pose.1")));
+        Rejects("寝姿勢の items の 0 番目のモーション「walk」は寝姿勢の名前（pose.1～pose.255）ではありません", a => Pose(a, 1, new PoseItem(1, "walk")));
+        Rejects("寝姿勢の items の 0 番目のモーション「pose.2」が motions.json にありません", a => Pose(a, 1, new PoseItem(2, "pose.2")));
+        Rejects("寝姿勢の items の 0 番目の timeParameter の番号 7 が範囲外です（パラメーターは 3 個）", a => Pose(a, 1, new PoseItem(1, "pose.1") { TimeParameter = 7 }));
+    }
+
+    [Fact]
     public void ChecksTracks()
     {
         Rejects("アニメーション 0 番「HatOn」の長さ（秒） -1 が範囲外です（0～3600）", a => a.Gimmick.Clips[0].Length = -1f);

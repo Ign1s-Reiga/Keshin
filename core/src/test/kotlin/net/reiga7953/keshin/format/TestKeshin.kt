@@ -145,6 +145,7 @@ class TestKeshin {
 
         gimmick = obj(
             "hidden" to arr("0-Hat"),
+            "disabled" to arr("0-Hat"),
             "parameters" to arr(
                 obj("name" to "Hat", "type" to "bool", "saved" to true, "synced" to true),
                 obj("name" to "Smile", "type" to "float", "default" to 0.5f),
@@ -210,6 +211,7 @@ class TestKeshin {
                 obj("name" to "Face", "controls" to arr(obj("name" to "Smile", "type" to "radial", "subParameters" to arr(1)))),
             ),
             "expressions" to arr(obj("name" to "Happy", "gesture" to 3, "clip" to 2), obj("name" to "Default")),
+            "poses" to obj("parameter" to 2, "items" to arr(obj("value" to 1, "motion" to "pose.1", "timeParameter" to 1))),
         )
 
         springs = obj(
@@ -243,7 +245,7 @@ class TestKeshin {
             ),
         )
 
-        // C# の TestAvatars.SampleMotions と同じ中身
+        // C# の TestAvatars.SampleMotions と、Sample の寝姿勢 pose.1 と同じ中身
         motions = obj(
             "fps" to 30,
             "motions" to arr(
@@ -253,6 +255,7 @@ class TestKeshin {
                     "hips" to arr(arr(0, 0.9f, 0), arr(0, 0.875f, 0.03125f)),
                 ),
                 obj("name" to "idle", "frames" to 3, "loop" to true, "bones" to obj()),
+                obj("name" to "pose.1", "frames" to 1, "bones" to obj("spine" to arr(arr(0.6f, 0, 0, 0.8f)))),
             ),
         )
     }

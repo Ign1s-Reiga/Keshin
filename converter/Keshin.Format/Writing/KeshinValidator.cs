@@ -386,6 +386,12 @@ namespace Keshin.Format.Writing
                 var g = a.Gimmick;
                 for (var i = 0; i < g.Hidden.Count; i++) Index($"ギミックの hidden の {i} 番目", g.Hidden[i], a.Nodes.Count, "ノード");
                 Distinct("ギミックの hidden", g.Hidden, "ノード");
+                for (var i = 0; i < g.Disabled.Count; i++)
+                {
+                    var node = g.Disabled[i];
+                    if (Index($"ギミックの disabled の {i} 番目", node, a.Nodes.Count, "ノード") && a.Nodes[node].Mesh < 0) Problem($"ギミックの disabled の {i} 番目のノード {node} 番にはメッシュがありません");
+                }
+                Distinct("ギミックの disabled", g.Disabled, "ノード");
 
                 Count("パラメーター", g.Parameters.Count, l.MaxParameters, "個");
                 var names = new HashSet<string>(StringComparer.Ordinal);
@@ -421,6 +427,31 @@ namespace Keshin.Format.Writing
                     Text($"表情 {i} 番の名前", e.Name, false);
                     if (e.Gesture < 0 || e.Gesture > 7) Problem($"{what}のハンドジェスチャーの番号 {e.Gesture} が範囲外です（0～7）");
                     Index($"{what}のアニメーション", e.Clip, g.Clips.Count, "アニメーション", optional: true);
+                }
+
+                if (g.Poses != null) CheckPoses(g.Poses);
+            }
+
+            private void CheckPoses(Poses p)
+            {
+                var g = a.Gimmick;
+                if (Index("寝姿勢のパラメーター", p.Parameter, g.Parameters.Count, "パラメーター") && g.Parameters[p.Parameter].Type != ParamType.Int)
+                {
+                    Problem($"寝姿勢のパラメーター {Label(p.Parameter, g.Parameters[p.Parameter].Name ?? "")}が int ではありません");
+                }
+                if (p.Items.Count == 0) Problem("寝姿勢の items が空です");
+                if (p.Items.Count > 255) Problem($"寝姿勢の items が多すぎます（{N(p.Items.Count)} 個。255 個まで）");
+                var values = new HashSet<int>();
+                for (var i = 0; i < p.Items.Count; i++)
+                {
+                    var item = p.Items[i];
+                    var what = $"寝姿勢の items の {i} 番目";
+                    if (item.Value < 1 || item.Value > 255) Problem($"{what}の値 {item.Value} が範囲外です（1～255）");
+                    else if (!values.Add(item.Value)) Problem($"{what}の値 {item.Value} がほかの寝姿勢と同じです");
+                    var motion = item.Motion ?? "";
+                    if (MotionSet.PoseValue(motion) < 0) Problem($"{what}のモーション「{motion}」は寝姿勢の名前（pose.1～pose.255）ではありません");
+                    else if (!a.Motions.Motions.Exists(m => m.Name == motion)) Problem($"{what}のモーション「{motion}」が motions.json にありません");
+                    Index($"{what}の timeParameter", item.TimeParameter, g.Parameters.Count, "パラメーター", optional: true);
                 }
             }
 
@@ -719,25 +750,29 @@ namespace Keshin.Format.Writing
                 var set = a.Motions;
                 if (set.IsEmpty) return;
                 if (set.Fps < MotionSet.MinFps || set.Fps > MotionSet.MaxFps) Problem($"モーションの fps {set.Fps} が {MotionSet.MinFps}〜{MotionSet.MaxFps} の外です");
+                Count("モーション", set.Motions.Count, l.MaxMotions, "個");
                 var seen = new HashSet<string>();
                 for (var i = 0; i < set.Motions.Count; i++)
                 {
                     var m = set.Motions[i];
                     var name = m.Name ?? "";
                     var what = $"モーション {Label(i, name)}";
-                    if (!MotionSet.IsName(name)) Problem($"{what}は状態の名前ではありません（{string.Join("・", MotionSet.Names)}）");
+                    if (!MotionSet.IsName(name)) Problem($"{what}は状態の名前ではありません（{string.Join("・", MotionSet.Names)}・hand.left.0～7・hand.right.0～7・pose.1～255）");
                     else if (!seen.Add(name)) Problem($"{what}と同じ名前のモーションがほかにもあります");
+                    var hand = MotionSet.HandOf(name);
                     if (m.Frames < 1) Problem($"{what}のフレームの数 {m.Frames} が 1 より少ないです");
                     Count($"{what}のフレーム", m.Frames, l.MaxMotionFrames, "個");
                     foreach (var kv in m.Rotations)
                     {
                         var bw = $"{what}の bones.{kv.Key.JsonName()}";
                         if (!a.Humanoid.ContainsKey(kv.Key)) Problem($"{bw} は Humanoid の対応に無い骨です");
+                        if (hand is (bool left, _) && !MotionSet.IsFingerOf(kv.Key, left)) Problem($"{bw} は{(left ? "左" : "右")}手の指の骨ではありません（手の形に書けるのはその手の指だけ）");
                         var rotations = kv.Value ?? Array.Empty<Quaternion>();
                         Frames(bw, rotations.Length, m.Frames);
                         for (var k = 0; k < rotations.Length; k++) Quat($"{Sp(bw)}の {k} 番のフレーム", rotations[k]);
                     }
                     if (m.Hips == null) continue;
+                    if (hand != null) Problem($"{what}は手の形なので hips は書けません");
                     Frames($"{what}の hips", m.Hips.Length, m.Frames);
                     for (var k = 0; k < m.Hips.Length; k++)
                     {

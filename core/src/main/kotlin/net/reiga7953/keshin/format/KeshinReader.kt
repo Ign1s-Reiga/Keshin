@@ -87,6 +87,7 @@ object KeshinReader {
             val springs = springs?.let { SpringsReader.read(it, glb.nodeNames, limits) } ?: Springs.EMPTY
             val constraints = constraints?.let { ConstraintsReader.read(it, glb.nodeNames, limits) } ?: Constraints.EMPTY
             val motions = motions?.let { MotionsReader.read(it, humanoid, limits) } ?: AvatarMotions.EMPTY
+            gimmick.poses?.items?.forEach { if (motions[it.motion] == null) reject("gimmick.json の寝姿勢の値 ${it.value} が指すモーション \"${it.motion}\" が motions.json にありません") }
             return Avatar(
                 manifest.meta, glb.nodes, glb.nodeOrder, glb.skins, glb.meshes, glb.materials,
                 images, icons, humanoid, gimmick, springs, constraints, motions,

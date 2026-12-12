@@ -37,6 +37,7 @@ class GimmickReaderTest {
     /** [TestKeshin] の gimmick.json を読んだ値。C# が書いた見本（[SampleFilesTest]）にも使う */
     fun checkGimmick(g: Gimmick) {
         assertContentEquals(intArrayOf(0), g.hidden)
+        assertContentEquals(intArrayOf(0), g.disabled)
         assertEquals(listOf("Hat", "Smile", "Outfit"), g.parameters.map { it.name })
         assertEquals(listOf(ParamType.BOOL, ParamType.FLOAT, ParamType.INT), g.parameters.map { it.type })
         assertEquals(listOf(0f, 0.5f, 2f), g.parameters.map { it.default })
@@ -110,6 +111,15 @@ class GimmickReaderTest {
         assertEquals(2, g.expressions[0].clip)
         assertEquals(0, g.expressions[1].gesture)
         assertEquals(-1, g.expressions[1].clip)
+
+        val poses = g.poses!!
+        assertEquals(2, poses.parameter)
+        val pose = poses.items.single()
+        assertEquals(1, pose.value)
+        assertEquals("pose.1", pose.motion)
+        assertEquals(1, pose.timeParam)
+        assertEquals(pose, poses.at(1))
+        assertNull(poses.at(2))
     }
 
     @Test
@@ -167,6 +177,22 @@ class GimmickReaderTest {
         assertRejects("のパラメーターが多すぎます", KeshinLimits.DEFAULT.copy(maxParameters = 2)) { }
         // 同じキーが 2 回ある JSON
         assertRejectsEntries("gimmick.json") { it.replace("gimmick.json", "{\"hidden\":[],\"hidden\":[]}".toByteArray()) }
+    }
+
+    @Test
+    fun rejectsBrokenDisabledAndPoses() {
+        assertRejects("disabled[0] のノード 4 番にはメッシュがありません") { gimmick!!["disabled"] = arr("4-Head") }
+        assertRejects("disabled に同じノード（17 番）が 2 回あります") { gimmick!!["disabled"] = arr("17-Body", "17-Body") }
+        val poses = { k: TestKeshin -> k.gimmick.o("poses") }
+        assertRejects("poses.parameter のパラメーター「Hat」は int ではありません") { poses(this)["parameter"] = 0 }
+        assertRejects("poses.parameter の番号 9 が範囲外です") { poses(this)["parameter"] = 9 }
+        assertRejects("poses.items が空です") { poses(this)["items"] = arr() }
+        assertRejects("poses.items[0].value が範囲外です") { poses(this).a("items").at(0)["value"] = 0 }
+        assertRejects("poses.items[1].value の 1 がほかの寝姿勢と同じです") { poses(this).a("items") += obj("value" to 1, "motion" to "pose.1") }
+        assertRejects("poses.items[0].motion の \"walk\" は寝姿勢の名前（pose.1〜pose.255）ではありません") { poses(this).a("items").at(0)["motion"] = "walk" }
+        assertRejects("poses.items[0].timeParameter の番号 3 が範囲外です") { poses(this).a("items").at(0)["timeParameter"] = 3 }
+        assertRejects("gimmick.json の寝姿勢の値 2 が指すモーション \"pose.2\" が motions.json にありません") { poses(this).a("items") += obj("value" to 2, "motion" to "pose.2") }
+        assertRejects("gimmick.json の寝姿勢の値 1 が指すモーション \"pose.1\" が motions.json にありません") { motions = null }
     }
 
     @Test
