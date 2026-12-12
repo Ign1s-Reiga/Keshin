@@ -28,8 +28,27 @@ class P2pBasicsTest {
         assertTrue(back.verifyPiece(1, data.copyOfRange(262_144, 524_288)))
         assertFalse(back.verifyPiece(1, data.copyOfRange(0, 262_144)))
         assertTrue(back.verifyFile(data))
-        // 100 MB でも目録は小さい
-        assertTrue(32 * 400 + 64 < 14_000)
+        // 指定しなければ 256 KiB に分ける
+        assertEquals(AvatarManifest.DEFAULT_PIECE, AvatarManifest.build(data).pieceSize)
+    }
+
+    @Test
+    fun largeFilesUseLargerPiecesSoTheManifestFitsAPacket() {
+        val mib = 1024L * 1024
+        // 256 KiB の断片で目録が 30 KiB に収まるのは 958 個（約 239 MiB）まで
+        assertEquals(256 * 1024, AvatarManifest.pieceSizeFor(100 * mib))
+        assertEquals(256 * 1024, AvatarManifest.pieceSizeFor(958 * 256 * 1024L))
+        assertEquals(512 * 1024, AvatarManifest.pieceSizeFor(958 * 256 * 1024L + 1))
+        assertEquals(2 * 1024 * 1024, AvatarManifest.pieceSizeFor(AvatarManifest.MAX_FILE))
+        for (size in listOf(1L, 230 * mib, 500 * mib, 959 * mib, AvatarManifest.MAX_FILE)) {
+            assertTrue(AvatarManifest.encodedSize(size, AvatarManifest.pieceSizeFor(size)) <= AvatarManifest.MAX_ENCODED_BYTES, "$size")
+        }
+        assertFailsWith<IllegalArgumentException> { AvatarManifest.pieceSizeFor(AvatarManifest.MAX_FILE + 1) }
+        // 断片 2 MiB の目録も読める。符号化した大きさは encodedSize と同じ
+        val m = AvatarManifest.build(ByteArray(3 * 1024 * 1024), 2 * 1024 * 1024)
+        assertEquals(AvatarManifest.encodedSize(m.fileSize, m.pieceSize), m.encode().size.toLong())
+        assertEquals(m.id, AvatarManifest.decode(m.encode()).id)
+        assertEquals(2048, m.blockCount(0))
     }
 
     @Test

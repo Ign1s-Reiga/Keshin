@@ -3,6 +3,7 @@ package net.reiga7953.keshin.mod.network
 import net.reiga7953.keshin.format.KeshinLimits
 import net.reiga7953.keshin.mod.KeshinMod
 import net.reiga7953.keshin.net.ChunkSplitter
+import net.reiga7953.keshin.p2p.AvatarManifest
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.network.codec.StreamCodec
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
@@ -40,8 +41,8 @@ private inline fun <T : CustomPacketPayload> codec(
     crossinline read: (FriendlyByteBuf) -> T,
 ): StreamCodec<FriendlyByteBuf, T> = StreamCodec.of({ buf, value -> write(buf, value) }, { buf -> read(buf) })
 
-/** 目録の大きさの上限。クライアント → サーバーのパケットは 32 KiB 未満なので、それに収める */
-const val MAX_MANIFEST_BYTES = 30 * 1024
+/** 目録の大きさの上限。クライアント → サーバーのパケットは 32 KiB 未満なので、目録はそれに収まるよう断片の大きさを選ぶ */
+const val MAX_MANIFEST_BYTES = AvatarManifest.MAX_ENCODED_BYTES
 
 /**
  * 自分のアバターを選んだ（または外した）。本体は送らず、目録だけを送る。

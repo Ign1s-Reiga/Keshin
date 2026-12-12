@@ -10,7 +10,9 @@ import java.security.MessageDigest
 /**
  * アバター1つぶんの目録。ファイルを決まった大きさの断片に分け、断片ごとの SHA-256 と全体の SHA-256 を持つ。
  *
- * 目録はサーバー経由で配る（100 MB でも 13 KB 程度）。本体は P2P で断片ごとに受け取り、ここで照合する。
+ * 目録はサーバー経由で配るので、サーバーとの通信の 1 パケットに収まる [MAX_ENCODED_BYTES] までにする。
+ * 断片は 256 KiB から始め、ファイルが大きくて目録が収まらなければ 2 倍ずつ大きくする（[pieceSizeFor]。
+ * 256 KiB で約 239 MiB まで、1 GiB なら 2 MiB）。本体は P2P で断片ごとに受け取り、ここで照合する。
  * [id]（目録そのものの SHA-256）をアバターの識別子にするので、目録の改ざんも見つかる。
  */
 class AvatarManifest(
@@ -74,13 +76,32 @@ class AvatarManifest(
         const val VERSION = 1
         const val DEFAULT_PIECE = 256 * 1024
         const val MIN_PIECE = 16 * 1024
-        const val MAX_PIECE = 1024 * 1024
+        const val MAX_PIECE = 2 * 1024 * 1024
         /** 1 回の通信で送る単位。UDP で分割されない大きさにする */
         const val BLOCK_SIZE = 1024
-        const val MAX_FILE = 512L * 1024 * 1024
+        /** 展開した tar 全体の上限（KeshinLimits.maxExtractedBytes）と同じ。画像は圧縮済みなので、ファイルもこれを超えない */
+        const val MAX_FILE = 1024L * 1024 * 1024
+
+        /** 符号化した目録の大きさの上限。サーバーとの通信の 1 パケット（32 KiB 未満）に収める */
+        const val MAX_ENCODED_BYTES = 30 * 1024
+
+        /** 符号化した目録の、断片のハッシュより前の部分（印・版・大きさ・断片の大きさ・全体のハッシュ・断片の数） */
+        private const val HEADER_BYTES = 4 + 2 + 8 + 4 + 32 + 4
         private val MAGIC = byteArrayOf('K'.code.toByte(), 'S'.code.toByte(), 'M'.code.toByte(), 'F'.code.toByte())
 
-        fun build(data: ByteArray, pieceSize: Int = DEFAULT_PIECE): AvatarManifest {
+        /** 大きさ [fileSize] のファイルを断片 [pieceSize] で分けたときの、符号化した目録の大きさ */
+        fun encodedSize(fileSize: Long, pieceSize: Int): Long = HEADER_BYTES + (fileSize + pieceSize - 1) / pieceSize * 32
+
+        /** 目録が [MAX_ENCODED_BYTES] に収まる断片の大きさのうち、[DEFAULT_PIECE] 以上でいちばん小さいもの */
+        fun pieceSizeFor(fileSize: Long): Int {
+            require(fileSize in 1..MAX_FILE) { "ファイルの大きさが不正です ($fileSize)" }
+            var piece = DEFAULT_PIECE
+            while (encodedSize(fileSize, piece) > MAX_ENCODED_BYTES) piece *= 2
+            check(piece <= MAX_PIECE) { "断片が大きくなりすぎました ($piece)" }
+            return piece
+        }
+
+        fun build(data: ByteArray, pieceSize: Int = pieceSizeFor(data.size.toLong())): AvatarManifest {
             val count = (data.size + pieceSize - 1) / pieceSize
             val hashes = List(count) { i ->
                 val from = i * pieceSize
