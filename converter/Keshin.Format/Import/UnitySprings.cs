@@ -12,6 +12,7 @@ namespace Keshin.Format.Import
     /// <list type="bullet">
     /// <item>読むときに、向きと位置を「共通の決まり」の規則で右手系に直す（位置は x、回転は y と z、オイラー角は y と z の符号を反転）</item>
     /// <item>入れるのは、有効でアバターの中で表示されている PhysBone とコライダーだけ（無効なものは VRChat でも動かない）</item>
+    /// <item>無効な PhysBone も、FX のクリップで有効にできるもの（canEnable）は入れ、最初は無効として gimmick.json の disabledSprings に書く</item>
     /// <item>骨は根からの道筋で探す（Humanoid の対応表と同じ。道筋の末尾が合えばよい）</item>
     /// </list>
     /// </summary>
@@ -32,6 +33,10 @@ namespace Keshin.Format.Import
             public K.Spring Spring { get; }
 
             public string Root { get; }
+
+            /// <summary>部品を持つ物体の道筋。無ければ根元と同じ</summary>
+            public string? Owner { get; set; }
+
             public List<string> Ignore { get; } = new List<string>();
 
             /// <summary>コライダーの並びの中の番号</summary>
@@ -39,6 +44,9 @@ namespace Keshin.Format.Import
 
             public bool Enabled { get; set; }
             public bool Active { get; set; }
+
+            /// <summary>無効でも、FX のクリップで有効にできる</summary>
+            public bool CanEnable { get; set; }
 
             /// <summary>範囲の向きの曲線があった（Keshin の形には無いので使わない）</summary>
             public bool RotationCurves { get; set; }
@@ -154,8 +162,10 @@ namespace Keshin.Format.Import
 
             var entry = new SpringEntry(s, Str(o, "root", what))
             {
+                Owner = OptStr(o, "owner"),
                 Enabled = Bool(o, "enabled", what),
                 Active = Bool(o, "active", what),
+                CanEnable = o.TryGetValue("canEnable", out var canEnable) && canEnable is true,
                 RotationCurves = o.ContainsKey("limitRotationXCurve") || o.ContainsKey("limitRotationYCurve") || o.ContainsKey("limitRotationZCurve"),
             };
             foreach (var p in Arr(o, "ignore", what))
@@ -204,8 +214,9 @@ namespace Keshin.Format.Import
         /// <summary>
         /// 骨をノードに当て、入れるものを選んで <paramref name="avatar"/> の揺れものにする。
         /// <paramref name="find"/> は骨の道筋からノードの番号（見つからないか、いくつも当てはまれば -1）
+        /// 読んだ並びの番号から入れた揺れものの番号（入れなかったものは -1）を返す
         /// </summary>
-        public static void Apply(Source source, K.Avatar avatar, Func<string, int> find, List<string> warnings)
+        public static int[] Apply(Source source, K.Avatar avatar, Func<string, int> find, List<string> warnings)
         {
             var set = avatar.Springs;
             // コライダーは、入れる揺れものが使うものと global のものだけ。読んだ並びの番号 → 書く番号
@@ -228,11 +239,16 @@ namespace Keshin.Format.Import
 
             var disabled = new List<string>();
             var missing = new List<string>();
+            var startOff = new List<string>();
+            var lostOwners = new List<string>();
             var droppedColliderRefs = 0;
-            foreach (var e in source.Springs)
+            var map = new int[source.Springs.Count];
+            for (var i = 0; i < source.Springs.Count; i++)
             {
+                var e = source.Springs[i];
                 var s = e.Spring;
-                if (!e.Enabled || !e.Active)
+                map[i] = -1;
+                if (!(e.Enabled || e.CanEnable) || !e.Active)
                 {
                     disabled.Add(s.Name);
                     continue;
@@ -244,6 +260,12 @@ namespace Keshin.Format.Import
                     continue;
                 }
                 s.Root = root;
+                if (e.Owner != null && e.Owner != e.Root)
+                {
+                    var owner = find(e.Owner);
+                    if (owner < 0) lostOwners.Add($"{s.Name}（{e.Owner}）");
+                    else s.Owner = owner;
+                }
                 var lostIgnore = 0;
                 foreach (var path in e.Ignore)
                 {
@@ -258,6 +280,12 @@ namespace Keshin.Format.Import
                     else s.Colliders.Add(UseCollider(index));
                 }
                 if (e.RotationCurves) warnings.Add($"PhysBone「{s.Name}」の範囲の向きの曲線（limitRotation の Curve）は使いません");
+                map[i] = set.Springs.Count;
+                if (!e.Enabled)
+                {
+                    avatar.Gimmick.DisabledSprings.Add(map[i]);
+                    startOff.Add(s.Name);
+                }
                 set.Springs.Add(s);
             }
             for (var i = 0; i < source.Colliders.Count; i++)
@@ -266,8 +294,11 @@ namespace Keshin.Format.Import
             }
 
             if (disabled.Count > 0) warnings.Add($"無効か、表示されていない PhysBone {disabled.Count} 個は入れませんでした（{Names(disabled)}）");
+            if (startOff.Count > 0) warnings.Add($"FX のクリップで有効にする PhysBone {startOff.Count} 個は、最初は無効として入れました（{Names(startOff)}）");
             if (missing.Count > 0) warnings.Add($"根元の骨が glb に見つからない PhysBone {missing.Count} 個は入れませんでした（{Names(missing)}）");
+            if (lostOwners.Count > 0) warnings.Add($"部品を持つ物体が glb に見つからない PhysBone {lostOwners.Count} 個は、根元が部品を持つものとしました（{Names(lostOwners)}）");
             if (droppedColliderRefs > 0) warnings.Add($"無効か、glb に骨が見つからないコライダーへの参照 {droppedColliderRefs} 個を外しました");
+            return map;
         }
 
         /// <summary>

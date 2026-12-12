@@ -16,7 +16,8 @@ namespace Keshin.Unity
     /// PhysBone とそのコライダー、Unity のコンストレイントを、Keshin.Format の <see cref="UnitySprings"/>・<see cref="UnityConstraints"/> が読む値の木にする。
     /// 木の形は tools/unity-export の書き出しスクリプトが書く JSON と同じ（値は Unity の座標系のまま。右手系への直しは Keshin.Format がする）。
     /// VRChat SDK の型は参照せず、シリアライズされた欄を名前で読む。
-    /// canShow を渡すと、隠れている物体でもそれが真なら（FX のクリップで出せるなら）表示中として書く
+    /// canShow を渡すと、隠れている物体でもそれが真なら（FX のクリップで出せるなら）表示中として書く。
+    /// canEnable を渡すと、無効な PhysBone でもそれが真なら（FX のクリップで有効にできるなら）canEnable を書く
     /// </summary>
     internal static class ComponentTrees
     {
@@ -31,7 +32,8 @@ namespace Keshin.Unity
             "maxAngleX", "maxAngleZ", "maxStretch", "maxSquish", "stretchMotion",
         };
 
-        public static Tree Springs(GameObject avatar, Func<GameObject, bool>? canShow = null)
+        /// <summary><paramref name="components"/> を渡すと、木の springs と同じ順に PhysBone の部品を入れる</summary>
+        public static Tree Springs(GameObject avatar, Func<GameObject, bool>? canShow = null, Func<Behaviour, bool>? canEnable = null, List<MonoBehaviour>? components = null)
         {
             var springs = new List<MonoBehaviour>();
             var colliders = new List<MonoBehaviour>();
@@ -45,7 +47,8 @@ namespace Keshin.Unity
             var colliderIndex = new Dictionary<UnityEngine.Object, int>();
             for (var i = 0; i < colliders.Count; i++) colliderIndex[colliders[i]] = i;
             var springList = new List<object?>();
-            foreach (var c in springs) springList.Add(Spring(avatar.transform, c, colliderIndex, canShow));
+            foreach (var c in springs) springList.Add(Spring(avatar.transform, c, colliderIndex, canShow, canEnable));
+            components?.AddRange(springs);
             var colliderList = new List<object?>();
             foreach (var c in colliders) colliderList.Add(Collider(avatar.transform, c, canShow));
             return new Tree { ["format"] = UnitySprings.Format, ["version"] = 1, ["springs"] = springList, ["colliders"] = colliderList };
@@ -53,7 +56,7 @@ namespace Keshin.Unity
 
         private static bool Active(GameObject go, Func<GameObject, bool>? canShow) => go.activeInHierarchy || (canShow != null && canShow(go));
 
-        private static Tree Spring(Transform avatar, MonoBehaviour c, Dictionary<UnityEngine.Object, int> colliderIndex, Func<GameObject, bool>? canShow)
+        private static Tree Spring(Transform avatar, MonoBehaviour c, Dictionary<UnityEngine.Object, int> colliderIndex, Func<GameObject, bool>? canShow, Func<Behaviour, bool>? canEnable)
         {
             var so = new SerializedObject(c);
             SerializedProperty P(string name) => Prop(so, name, "PhysBone");
@@ -76,9 +79,11 @@ namespace Keshin.Unity
                 ["name"] = c.gameObject.name,
                 ["enabled"] = c.enabled,
                 ["active"] = Active(c.gameObject, canShow),
+                ["canEnable"] = !c.enabled && canEnable != null && canEnable(c),
                 ["version"] = Int(P("version")),
                 ["integrationType"] = Int(P("integrationType")),
                 ["root"] = TransformPaths.OrOutside(root != null ? root : c.transform, avatar),
+                ["owner"] = TransformPaths.OrOutside(c.transform, avatar),
                 ["ignore"] = ignore,
                 ["ignoreOtherPhysBones"] = P("ignoreOtherPhysBones").boolValue,
                 ["endpointPosition"] = Vec(P("endpointPosition").vector3Value),

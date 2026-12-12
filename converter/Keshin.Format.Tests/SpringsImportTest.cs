@@ -165,6 +165,35 @@ public class SpringsImportTest
         Assert.Contains("pull がありません", Assert.Throws<ConvertException>(() => Parse(new JsonArray(broken))).Message);
     }
 
+    /// <summary>FX で有効にできる無効な PhysBone は、最初は無効として入れる。部品を持つ物体は根元と違うときだけ覚える</summary>
+    [Fact]
+    public void KeepsPhysBonesThatFxCanEnableAndTheirOwners()
+    {
+        var later = PhysBone("Later", "Spine/Head", enabled: false);
+        later["canEnable"] = true;
+        later["owner"] = "Spine";
+        var hiddenLater = PhysBone("HiddenLater", "Spine", enabled: false, active: false);
+        hiddenLater["canEnable"] = true;
+        var onRoot = PhysBone("OnRoot", "Spine");
+        onRoot["owner"] = "Spine";
+        var lostOwner = PhysBone("LostOwner", "Spine");
+        lostOwner["owner"] = "Wing";
+        var source = Parse(new JsonArray(PhysBone("Off", "Spine", enabled: false), later, hiddenLater, onRoot, lostOwner));
+        var avatar = new Avatar();
+        var nodes = new[] { "Hips", "Spine", "Head" };
+        foreach (var n in nodes) avatar.Nodes.Add(new Node(n));
+        var warnings = new List<string>();
+        var map = UnitySprings.Apply(source, avatar, path => Array.IndexOf(nodes, path.Split('/').Last()), warnings);
+
+        Assert.Equal(new[] { -1, 0, -1, 1, 2 }, map);
+        Assert.Equal(new[] { "Later", "OnRoot", "LostOwner" }, avatar.Springs.Springs.Select(s => s.Name));
+        Assert.Equal(new[] { 1, -1, -1 }, avatar.Springs.Springs.Select(s => s.Owner));
+        Assert.Equal(new[] { 0 }, avatar.Gimmick.DisabledSprings);
+        Assert.Contains(warnings, w => w.Contains("無効か、表示されていない PhysBone 2 個は入れませんでした（「Off」、「HiddenLater」）"));
+        Assert.Contains(warnings, w => w.Contains("FX のクリップで有効にする PhysBone 1 個は、最初は無効として入れました（「Later」）"));
+        Assert.Contains(warnings, w => w.Contains("部品を持つ物体が glb に見つからない PhysBone 1 個は、根元が部品を持つものとしました（「LostOwner（Wing）」）"));
+    }
+
     [Fact]
     public void CliWritesSpringsJson()
     {

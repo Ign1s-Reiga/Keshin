@@ -14,9 +14,9 @@ namespace Keshin.Unity
 {
     /// <summary>
     /// FX レイヤー・表情メニュー・パラメーターを gimmick.json の形（<see cref="K.Gimmick"/>）にする（設計書「ギミックの作り方」）。
-    /// メッシュを読んだ後に呼ぶ（曲線をノード・シェイプキー・マテリアル枠の番号に直すため）。
+    /// メッシュと揺れものを読んだ後に呼ぶ（曲線をノード・シェイプキー・マテリアル枠・揺れものの番号に直すため）。
     /// <list type="bullet">
-    /// <item>写す曲線: 物体の表示、描画の有効、シェイプキー、マテリアルの差し替え、位置・回転・オイラー角・拡縮。ほかは捨てて種類ごとの数を注意に出す</item>
+    /// <item>写す曲線: 物体の表示、描画の有効、シェイプキー、マテリアルの差し替え、位置・回転・オイラー角・拡縮、PhysBone の有効。ほかは捨てて種類ごとの数を注意に出す</item>
     /// <item>状態と遷移は Unity の値をそのまま写す。正規化した切り替え時間は元の状態の長さを掛けて秒にする</item>
     /// <item>何も動かさないレイヤー、どのレイヤーにも使われないパラメーターを動かすメニュー項目、空になったサブメニューは消す</item>
     /// </list>
@@ -27,6 +27,7 @@ namespace Keshin.Unity
 
         private readonly FxScan fx;
         private readonly AvatarReader reader;
+        private readonly IReadOnlyDictionary<Behaviour, int> springOf;
         private readonly List<string> warnings;
         private readonly K.Gimmick g = new K.Gimmick();
         private readonly Dictionary<string, int> paramIndex = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -41,16 +42,22 @@ namespace Keshin.Unity
         private readonly Dictionary<int, Dictionary<uint, int>> morphByCrc = new Dictionary<int, Dictionary<uint, int>>();
         private int missingPaths;
         private int morphsByCrc;
+        private int springTracks;
 
-        private GimmickBuilder(FxScan fx, AvatarReader reader, List<string> warnings)
+        private GimmickBuilder(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, List<string> warnings)
         {
             this.fx = fx;
             this.reader = reader;
+            this.springOf = springOf;
             this.warnings = warnings;
         }
 
-        /// <summary>ギミックを作って <see cref="AvatarReader.Avatar"/> に入れる。アイコンも足す</summary>
-        public static void Build(FxScan fx, AvatarReader reader, List<string> warnings) => new GimmickBuilder(fx, reader, warnings).Run();
+        /// <summary>
+        /// ギミックを作って <see cref="AvatarReader.Avatar"/> に入れる。アイコンも足す。
+        /// <paramref name="springOf"/> は PhysBone の部品から、入れた揺れものの番号
+        /// </summary>
+        public static void Build(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, List<string> warnings) =>
+            new GimmickBuilder(fx, reader, springOf, warnings).Run();
 
         private void Run()
         {
@@ -278,7 +285,7 @@ namespace Keshin.Unity
             var k = new K.AnimClip(Truncate(clip.name), Mathf.Clamp(clip.length, 0f, 3600f)) { Loop = clip.isLooping };
             if (!MotionSlots.IsSdk(clip))
             {
-                foreach (var b in AnimationUtility.GetCurveBindings(clip)) Curve(k, b, AnimationUtility.GetEditorCurve(clip, b));
+                foreach (var b in AnimationUtility.GetCurveBindings(clip)) Curve(k, clip, b, AnimationUtility.GetEditorCurve(clip, b));
                 foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip)) Swap(k, b, AnimationUtility.GetObjectReferenceCurve(clip, b));
             }
             i = g.Clips.Count;
@@ -317,7 +324,8 @@ namespace Keshin.Unity
             return reader.NodeOf.TryGetValue(t, out var node) ? node : -1;
         }
 
-        private void Curve(K.AnimClip clip, EditorCurveBinding b, AnimationCurve? curve)
+        /// <summary><paramref name="source"/> は曲線を持つ Unity のクリップ（差し替えた後のもの）</summary>
+        private void Curve(K.AnimClip clip, AnimationClip source, EditorCurveBinding b, AnimationCurve? curve)
         {
             if (curve == null || curve.length == 0) return;
             var prop = b.propertyName;
@@ -356,6 +364,22 @@ namespace Keshin.Unity
                     return;
                 }
                 clip.Tracks.Add(new K.Track(map.Value.Kind, node, Keys(curve, map.Value.Flip ? -1f : 1f)) { Component = c });
+                return;
+            }
+            if (prop == "m_Enabled" && !typeof(Renderer).IsAssignableFrom(b.type))
+            {
+                // 部品の有効。入れた PhysBone なら揺れものの有効にし、ほかの部品は種類ごとに数えて捨てる
+                var target = fx.EnabledTarget(source, b);
+                if (target != null && springOf.TryGetValue(target, out var spring))
+                {
+                    var s = reader.Avatar.Springs.Springs[spring];
+                    clip.Tracks.Add(new K.Track(K.TrackKind.SpringEnabled, s.Owner >= 0 ? s.Owner : s.Root, Steps(curve)) { Spring = spring });
+                    springTracks++;
+                    return;
+                }
+                var kind = target != null ? $"{target.GetType().Name}.m_Enabled" : $"{b.type.Name}.m_Enabled（部品が決まらない）";
+                droppedCurves.TryGetValue(kind, out var n);
+                droppedCurves[kind] = n + 1;
                 return;
             }
             var renderer = typeof(Renderer).IsAssignableFrom(b.type) ? t!.GetComponent(b.type) as Renderer : null;
@@ -695,6 +719,7 @@ namespace Keshin.Unity
             warnings.Add($"ギミック: パラメーター {g.Parameters.Count} 個・アニメーション {g.Clips.Count} 個・レイヤー {g.Layers.Count} 個・メニュー {g.Menus.Count} 枚・アイコン {reader.Avatar.Icons.Count} 枚、FX で出すメッシュ {reader.GimmickRenderers.Count} 個");
             if (fx.ResolvedByCrc > 0) warnings.Add($"名前が戻っていない道筋（path_0x…）{fx.ResolvedByCrc} 個を、階層の道筋の CRC32 で戻しました");
             if (morphsByCrc > 0) warnings.Add($"名前が戻っていないシェイプキー（blendShape.path_0x…）の曲線 {morphsByCrc} 本を、シェイプキーの名前の CRC32 で戻しました");
+            if (springTracks > 0) warnings.Add($"PhysBone の有効・無効の曲線 {springTracks} 本を、揺れものの有効・無効にしました");
             if (missingPaths > 0) warnings.Add($"FX のクリップの曲線 {missingPaths} 本は、指す物体がアバターに無いので捨てました（VRChat でも何も起きません）");
             if (droppedCurves.Count > 0)
             {

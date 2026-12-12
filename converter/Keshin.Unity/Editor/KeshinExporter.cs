@@ -91,13 +91,21 @@ namespace Keshin.Unity
                 a.Meta.Source = "unity";
                 a.Meta.LicenseConfirmed = settings.LicenseConfirmed;
 
-                if (fx != null && (fx.Fx != null || fx.Menu != null)) GimmickBuilder.Build(fx, reader, warnings);
-
                 Func<GameObject, bool>? canShow = fx != null ? fx.CanShow : null;
-                Run(() => UnitySprings.Apply(UnitySprings.Parse(ComponentTrees.Springs(clone, canShow), "PhysBone"), a, reader.Find, warnings));
+                Func<Behaviour, bool>? canEnable = fx != null ? fx.CanEnable : null;
+                var physBones = new List<MonoBehaviour>();
+                var springOf = new Dictionary<Behaviour, int>();
+                Run(() =>
+                {
+                    var map = UnitySprings.Apply(UnitySprings.Parse(ComponentTrees.Springs(clone, canShow, canEnable, physBones), "PhysBone"), a, reader.Find, warnings);
+                    for (var i = 0; i < map.Length; i++) if (map[i] >= 0) springOf[physBones[i]] = map[i];
+                });
                 var (constraints, vrc) = ComponentTrees.Constraints(clone, canShow);
                 Run(() => UnityConstraints.Apply(UnityConstraints.Parse(constraints, "コンストレイント"), a, reader.Find, warnings));
                 if (vrc > 0) warnings.Add($"VRChat Constraints {vrc} 個は、まだ写しません（次の版で扱います）");
+
+                // FX のクリップが揺れものの有効を切り替えるので、揺れものを読んでから作る
+                if (fx != null && (fx.Fx != null || fx.Menu != null)) GimmickBuilder.Build(fx, reader, springOf, warnings);
 
                 if (settings.Motions.Any(m => m != null)) MotionBaker.Bake(clone, reader, settings.Motions, warnings);
 

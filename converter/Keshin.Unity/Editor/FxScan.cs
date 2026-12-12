@@ -16,6 +16,8 @@ namespace Keshin.Unity
     /// <item>VRChat SDK の型は参照しない。記述子は型の名前で探し、欄は名前で読む</item>
     /// <item>曲線の道筋はそのまま探し、無ければ <c>path_0x&lt;16 進&gt;_…</c> の形のもの（取り出したアバターで名前が戻らなかったもの）を、今の階層の道筋の CRC32 と照らし合わせて 1 つだけ合えば使う。
     /// シェイプキーの名前（<c>blendShape.path_0x…</c>）も同じ形で、16 進はシェイプキーの名前の CRC32</item>
+    /// <item>部品の有効（<c>m_Enabled</c>）の曲線は、曲線の型が部品の型ならその型の最初の部品を指す。型が MonoBehaviour としか分からない
+    /// （取り出したクリップ）ときは、クリップの中の曲線ごとのスクリプトの参照の型の名前と同じ型の部品が 1 つだけあればそれを指す</item>
     /// </list>
     /// </summary>
     internal sealed class FxScan
@@ -28,7 +30,9 @@ namespace Keshin.Unity
         private readonly Dictionary<uint, Transform?> byCrc = new Dictionary<uint, Transform?>();
         private readonly HashSet<Transform> turnedOn = new HashSet<Transform>();
         private readonly HashSet<GameObject> rendererOn = new HashSet<GameObject>();
+        private readonly HashSet<Behaviour> componentOn = new HashSet<Behaviour>();
         private readonly Dictionary<AnimationClip, AnimationClip> overrides = new Dictionary<AnimationClip, AnimationClip>();
+        private readonly Dictionary<AnimationClip, Dictionary<string, List<MonoScript>>> scripts = new Dictionary<AnimationClip, Dictionary<string, List<MonoScript>>>();
 
         public FxScan(GameObject avatar)
         {
@@ -94,18 +98,65 @@ namespace Keshin.Unity
         /// <summary>描画が有効か FX のクリップで有効にでき、物体も <see cref="CanShow"/></summary>
         public bool CanDraw(Renderer r) => (r.enabled || rendererOn.Contains(r.gameObject)) && CanShow(r.gameObject);
 
+        /// <summary>部品（描画以外）が有効か、FX のクリップで有効にできる</summary>
+        public bool CanEnable(Behaviour c) => c.enabled || componentOn.Contains(c);
+
+        /// <summary>
+        /// 描画以外の部品の有効（<c>m_Enabled</c>）の曲線が指す部品。道筋が見つからないか、部品が 1 つに決まらなければ null。
+        /// <paramref name="clip"/> はその曲線を持つクリップ（差し替えた後のもの）
+        /// </summary>
+        public Behaviour? EnabledTarget(AnimationClip clip, EditorCurveBinding b)
+        {
+            var t = Resolve(b.path);
+            if (t == null) return null;
+            if (b.type != typeof(MonoBehaviour) && typeof(Behaviour).IsAssignableFrom(b.type)) return t.GetComponent(b.type) as Behaviour;
+            if (!ScriptsOf(clip).TryGetValue(b.path, out var list) || list.Distinct().Count() != 1) return null;
+            var script = list[0];
+            var type = script.GetClass();
+            var hits = t.GetComponents<MonoBehaviour>().Where(c => c != null && (type != null ? c.GetType().FullName == type.FullName : c.GetType().Name == script.name)).ToList();
+            return hits.Count == 1 ? hits[0] : null;
+        }
+
+        /// <summary>クリップの中の、部品の有効の曲線の道筋ごとのスクリプト（シリアライズされた欄から読む）</summary>
+        private Dictionary<string, List<MonoScript>> ScriptsOf(AnimationClip clip)
+        {
+            if (scripts.TryGetValue(clip, out var map)) return map;
+            map = new Dictionary<string, List<MonoScript>>(StringComparer.Ordinal);
+            var so = new SerializedObject(clip);
+            foreach (var name in new[] { "m_EditorCurves", "m_FloatCurves" })
+            {
+                var list = so.FindProperty(name);
+                if (list == null || list.arraySize == 0) continue;
+                for (var i = 0; i < list.arraySize; i++)
+                {
+                    var e = list.GetArrayElementAtIndex(i);
+                    if (e.FindPropertyRelative("attribute")?.stringValue != "m_Enabled") continue;
+                    if (!(e.FindPropertyRelative("script")?.objectReferenceValue is MonoScript script)) continue;
+                    var path = e.FindPropertyRelative("path")?.stringValue ?? "";
+                    if (!map.TryGetValue(path, out var scriptsOnPath)) map[path] = scriptsOnPath = new List<MonoScript>();
+                    scriptsOnPath.Add(script);
+                }
+                // エディター用の曲線があればそれだけを使う（同じ曲線が両方に入っている）
+                break;
+            }
+            scripts[clip] = map;
+            return map;
+        }
+
         private void Scan(AnimationClip clip)
         {
             foreach (var b in AnimationUtility.GetCurveBindings(clip))
             {
                 var isActive = b.type == typeof(GameObject) && b.propertyName == "m_IsActive";
                 var isRenderer = typeof(Renderer).IsAssignableFrom(b.type) && b.propertyName == "m_Enabled";
-                if (!isActive && !isRenderer) continue;
+                var isComponent = !isRenderer && b.propertyName == "m_Enabled" && typeof(Behaviour).IsAssignableFrom(b.type);
+                if (!isActive && !isRenderer && !isComponent) continue;
                 var t = Resolve(b.path);
                 var curve = AnimationUtility.GetEditorCurve(clip, b);
                 if (t == null || curve == null || !curve.keys.Any(k => k.value >= 0.5f)) continue;
                 if (isActive) turnedOn.Add(t);
-                else rendererOn.Add(t.gameObject);
+                else if (isRenderer) rendererOn.Add(t.gameObject);
+                else if (EnabledTarget(clip, b) is Behaviour c) componentOn.Add(c);
             }
         }
 
