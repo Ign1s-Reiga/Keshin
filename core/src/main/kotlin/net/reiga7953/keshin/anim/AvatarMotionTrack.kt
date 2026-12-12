@@ -67,10 +67,12 @@ class AvatarMotionTrack private constructor(
 
     companion object {
         /**
-         * [motion] を状態 [slot] のモーションにする。cycle のものの cadence は、1 周期の長さ（frames ÷ fps 秒）と
-         * その状態のふつうの速さでのバニラの脚の振りの速さ（[MotionSlot.cyclesPerSecond]）から決め、書き出したときの速さで流れるようにする
+         * [motion] を状態 [slot] のモーションにする。cycle のものの cadence は [cadence]（同梱のモーションと同じ歩調。1 周期を左右 1 歩ずつとみなす）。
+         * 書き出したときの速さで流すと、Minecraft の歩く速さ（4.3 m/s）に対して足の運びが遅く、画面の揺れの歩調ともずれるため。
+         * [cadence] が無ければ、1 周期の長さ（frames ÷ fps 秒）とその状態のふつうの速さでのバニラの脚の振りの速さ（[MotionSlot.cyclesPerSecond]）から、
+         * 書き出したときの速さで流れるように決める
          */
-        fun of(motion: AvatarMotion, fps: Int, slot: MotionSlot, rig: HumanoidRig): AvatarMotionTrack {
+        fun of(motion: AvatarMotion, fps: Int, slot: MotionSlot, rig: HumanoidRig, cadence: Float? = null): AvatarMotionTrack {
             val n = motion.frames
             val bones = HumanBone.entries
             val local = arrayOfNulls<Quat>(bones.size)
@@ -109,7 +111,7 @@ class AvatarMotionTrack private constructor(
             val period = n.toFloat() / fps
             return AvatarMotionTrack(
                 cycle = cycle,
-                cadence = if (cycle) 1f / (period * slot.cyclesPerSecond) else 0f,
+                cadence = if (cycle) cadence ?: (1f / (period * slot.cyclesPerSecond)) else 0f,
                 length = if (cycle) 0f else if (loop) period else (n - 1).toFloat() / fps,
                 loop = loop,
                 frames = n,

@@ -105,4 +105,22 @@ class AvatarMotionTrackTest {
         assertNull(lib[MotionSlot.FLY])
         assertSame(MotionLibrary.builtIn, MotionLibrary.builtIn.withAvatar(AvatarMotions.EMPTY, rig))
     }
+
+    /** アバターの歩き・走り・しゃがみ歩きは、書き出したときの長さによらず、同梱のモーションと同じ歩調で進む */
+    @Test
+    fun avatarCyclesStepAtTheBundledPace() {
+        val avatar = TestAvatars.humanoid()
+        val rig = HumanoidRig(avatar, Skinner(avatar))
+        val none = arrayOfNulls<FloatArray>(HumanBone.entries.size)
+        // 42 フレーム（30 fps で 1.4 秒）と 20 フレームと 45 フレームの周期
+        val motions = AvatarMotions(30, listOf(AvatarMotion("walk", 42, false, none, null), AvatarMotion("run", 20, false, none, null), AvatarMotion("crouchWalk", 45, false, none, null)))
+        val lib = MotionLibrary.builtIn.withAvatar(motions, rig)
+        for (s in listOf(MotionSlot.WALK, MotionSlot.RUN, MotionSlot.CROUCH_WALK)) {
+            assertTrue(lib[s] is AvatarMotionTrack)
+            assertEquals(MotionLibrary.builtIn[s]!!.cadence, lib[s]!!.cadence, 1e-6f, "$s")
+        }
+        assertEquals(0.7f, lib[MotionSlot.WALK]!!.cadence, 1e-6f)
+        assertEquals(0.7f, lib[MotionSlot.RUN]!!.cadence, 1e-6f)
+        assertEquals(1.8f, lib[MotionSlot.CROUCH_WALK]!!.cadence, 1e-6f)
+    }
 }

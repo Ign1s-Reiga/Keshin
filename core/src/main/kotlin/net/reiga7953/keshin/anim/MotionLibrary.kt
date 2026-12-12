@@ -45,10 +45,13 @@ class MotionLibrary(private val tracks: List<MotionTrack?>) {
     /** 無ければ null（同梱しない状態で、アバターも持っていないもの） */
     operator fun get(slot: MotionSlot): MotionTrack? = tracks[slot.ordinal]
 
-    /** アバター自身のモーション [motions] がある状態はそれを、無い状態はこのライブラリのものを使う */
+    /**
+     * アバター自身のモーション [motions] がある状態はそれを、無い状態はこのライブラリのものを使う。
+     * アバターの cycle のモーションは、このライブラリの同じ状態のモーションと同じ歩調（cadence）で流す
+     */
     fun withAvatar(motions: AvatarMotions, rig: HumanoidRig): MotionLibrary {
         if (motions.motions.isEmpty()) return this
-        return MotionLibrary(MotionSlot.entries.map { s -> motions[s.key]?.let { AvatarMotionTrack.of(it, motions.fps, s, rig) } ?: tracks[s.ordinal] })
+        return MotionLibrary(MotionSlot.entries.map { s -> motions[s.key]?.let { AvatarMotionTrack.of(it, motions.fps, s, rig, tracks[s.ordinal]?.cadence) } ?: tracks[s.ordinal] })
     }
 
     companion object {
