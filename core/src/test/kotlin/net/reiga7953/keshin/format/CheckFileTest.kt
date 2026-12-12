@@ -2,6 +2,7 @@ package net.reiga7953.keshin.format
 
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.anim.FirstPersonArm
 import net.reiga7953.keshin.anim.HumanoidRig
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.anim.MotionLibrary
@@ -27,6 +28,7 @@ import kotlin.test.assertTrue
  * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
  * アバター自身のモーションがあれば、状態ごとに Mod と同じ流し方で 2 秒動かし、足首の高さ（いちばん低いところ）と腰の高さの幅を出す
  * （足首は初期姿勢での高さとの差。体の位置の単位が合っていれば、地面に着く状態で 0 に近い）。
+ * 一人称の腕（[FirstPersonArm]）の三角形の数と、肩からの広がり（モデルの部品の座標。Y が下）も出す。
  * 結果はテストの結果（build/test-results）の標準出力に残る。
  */
 class CheckFileTest {
@@ -50,6 +52,7 @@ class CheckFileTest {
         println("ギミックのパラメーター ${a.gimmick.parameters.size}、揺れもの ${a.springs.springs.size}、コライダー ${a.springs.colliders.size}")
         if (a.constraints.list.isNotEmpty()) checkConstraintsAtRest(a)
         if (a.motions.motions.isNotEmpty()) checkMotions(a)
+        checkFirstPersonArms(a)
 
         val frames = int("simulate", 0)
         if (frames <= 0) return
@@ -117,6 +120,37 @@ class CheckFileTest {
             if (d < 1e-4f && deg < 0.1) break
             val types = a.constraints.list.filter { it.node == n }.joinToString("・") { it.type.name.lowercase() }
             println("  ${a.nodes[n].name}（$types）: 位置 ${"%.5f".format(d)} m、回転 ${"%.3f".format(deg)}°")
+        }
+    }
+
+    private fun checkFirstPersonArms(a: net.reiga7953.keshin.model.Avatar) {
+        for (right in listOf(true, false)) {
+            val arm = FirstPersonArm.build(a, right)
+            if (arm == null) {
+                println("一人称の${if (right) "右" else "左"}腕: 上腕か手の骨が無い")
+                continue
+            }
+            val min = floatArrayOf(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE)
+            val max = floatArrayOf(-Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
+            var triangles = 0
+            for (part in arm.parts) {
+                triangles += part.vertexCount / 3
+                for (i in part.positions.indices) {
+                    min[i % 3] = minOf(min[i % 3], part.positions[i])
+                    max[i % 3] = maxOf(max[i % 3], part.positions[i])
+                }
+            }
+            val range = (0 until 3).joinToString("、") { c -> "${"XYZ"[c]} ${"%.3f".format(min[c])}〜${"%.3f".format(max[c])}" }
+            println("一人称の${if (right) "右" else "左"}腕: プリミティブ ${arm.parts.size}、三角形 $triangles、肩からの広がり（m）$range")
+            for (part in arm.parts) {
+                var lo = Float.MAX_VALUE
+                var hi = -Float.MAX_VALUE
+                for (i in 1 until part.positions.size step 3) {
+                    lo = minOf(lo, part.positions[i])
+                    hi = maxOf(hi, part.positions[i])
+                }
+                println("  メッシュ「${a.nodes[a.meshes[part.mesh].node].name}」プリミティブ ${part.primitive}: 三角形 ${part.vertexCount / 3}、Y ${"%.3f".format(lo)}〜${"%.3f".format(hi)}")
+            }
         }
     }
 
