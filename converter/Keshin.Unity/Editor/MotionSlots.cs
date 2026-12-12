@@ -29,8 +29,7 @@ namespace Keshin.Unity
         {
             why = "";
             if (clip == null) return false;
-            var path = AssetDatabase.GetAssetPath(clip) ?? "";
-            if (clip.name.StartsWith("proxy_", StringComparison.Ordinal) || path.StartsWith("Packages/com.vrchat.", StringComparison.Ordinal))
+            if (IsSdk(clip))
             {
                 why = "VRChat SDK のモーションは VRChat の外では使えません";
                 return false;
@@ -49,6 +48,10 @@ namespace Keshin.Unity
         }
 
         public static bool Usable(AnimationClip? clip) => Usable(clip, out _);
+
+        /// <summary>VRChat SDK の中のモーション（Packages/com.vrchat. の下にあるものと、名前が proxy_ で始まるもの）</summary>
+        public static bool IsSdk(AnimationClip clip) =>
+            clip.name.StartsWith("proxy_", StringComparison.Ordinal) || (AssetDatabase.GetAssetPath(clip) ?? "").StartsWith("Packages/com.vrchat.", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -56,24 +59,30 @@ namespace Keshin.Unity
     /// 選んだものは画面で差し替えられる。
     /// <list type="bullet">
     /// <item>立っている状態（名前に Stand を含み、Crouch・Prone を含まないもの）の下にある 2 次元のブレンドツリー（名前に Crouch・Prone を含まないもの）から、
-    /// 真ん中（速さ 0）に近いものを待機、前へいちばん近いものを歩き、いちばん遠いものを走りにする</item>
-    /// <item>しゃがみ（名前に Crouch を含む状態の下の、名前に Crouch を含む 2 次元のブレンドツリー）も同じように、待機をしゃがみ、前をしゃがみ歩きにする</item>
+    /// 真ん中（速さ 0）のものを待機、前へいちばん近いものを歩き、いちばん遠いものを走りにする。前へ進むものが VRChat SDK のものだけでも、真ん中が使えれば待機にする</item>
+    /// <item>しゃがみ（名前に Crouch を含む状態の下の、名前に Stand・Prone を含まない 2 次元のブレンドツリー）も同じように、待機をしゃがみ、前をしゃがみ歩きにする。
+    /// VRChat の標準の形を写したアニメーターでは、ブレンドツリーの名前が「Blend Tree」のままのことがある</item>
     /// <item>跳ぶ（Hop・Jump）・落ちる（LongFall、なければ Fall）・座る（Sit）は、状態の名前で探し、ブレンドツリーなら最初に使えるモーション</item>
     /// <item>飛行は、名前に Hover か Fly を含み Stand を含む状態、なければ Hover か Fly を含む状態。飛行のほかの枠では、名前に Hover・Fly を含む状態とモーションは使わない</item>
-    /// <item>2 次元のブレンドツリーがいくつもあるときは、前へ進むものがあるものの中で、名前に DT・Desktop を含むものを先に、VR を含むものを後にする</item>
+    /// <item>2 次元のブレンドツリーがいくつもあるときは、前へ進むものがあるものを先にし、その中で名前に DT・Desktop を含むものを先に、VR を含むものを後にする</item>
     /// <item>1 次元のブレンドツリーは、高さの値（名前に Upright か Height を含むもの）で混ぜるなら値が 1 にいちばん近い子（立っている高さ）、ほかは最初の子を使う。2 次元なら真ん中にいちばん近い子</item>
+    /// <item>合う状態はあったのに VRChat SDK のモーションしか無くて空になった枠には、そのことを <see cref="Found.From"/> に書く（同梱のモーションを使う）</item>
     /// </list>
     /// </summary>
     internal static class BaseLayerMotions
     {
         private const string DescriptorType = "VRC.SDK3.Avatars.Components.VRCAvatarDescriptor";
         private const string MergeAnimatorType = "nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator";
+        private const string SdkNote = "VRChat 標準のモーション（proxy_）なので、同梱のものを使います";
+
+        /// <summary>2 次元のブレンドツリーで、待機と見なす子の位置の広さ（真ん中からの距離）</summary>
+        private const float CenterRadius = 0.1f;
 
         public sealed class Found
         {
             public AnimationClip?[] Clips { get; } = new AnimationClip?[MotionSlots.Count];
 
-            /// <summary>枠ごとに、どこから取ったか</summary>
+            /// <summary>枠ごとに、どこから取ったか（空の枠なら、空になった理由。無ければ空の文字列か null）</summary>
             public string[] From { get; } = new string[MotionSlots.Count];
 
             public List<string> Notes { get; } = new List<string>();
@@ -115,7 +124,7 @@ namespace Keshin.Unity
 
             bool Standing(string s) => Ground(s) && !Has(s, "crouch") && !Has(s, "prone");
             Locomotion(found, states, s => Standing(s) && Has(s, "stand"), Standing, MotionSlots.Idle, MotionSlots.Walk, MotionSlots.Run);
-            Locomotion(found, states, s => Ground(s) && Has(s, "crouch"), t => Ground(t) && Has(t, "crouch"), MotionSlots.CrouchIdle, MotionSlots.CrouchWalk, -1);
+            Locomotion(found, states, s => Ground(s) && Has(s, "crouch"), t => Ground(t) && !Has(t, "stand") && !Has(t, "prone"), MotionSlots.CrouchIdle, MotionSlots.CrouchWalk, -1);
             Single(found, states, MotionSlots.Jump, true, s => Ground(s) && (Has(s, "hop") || Has(s, "jump")));
             Single(found, states, MotionSlots.Fall, true, s => Ground(s) && Has(s, "longfall"), s => Ground(s) && Has(s, "fall"));
             Single(found, states, MotionSlots.Sit, true, s => Ground(s) && Has(s, "sit"));
@@ -180,6 +189,25 @@ namespace Keshin.Unity
             return replaced != null ? replaced : clip;
         }
 
+        /// <summary>下に VRChat SDK のモーションがあるか</summary>
+        private static bool HasSdk(Motion? m, AnimatorOverrideController? overrides)
+        {
+            if (m is AnimationClip clip) return MotionSlots.IsSdk(Resolve(clip, overrides)!);
+            return m is BlendTree tree && tree.children.Any(c => HasSdk(c.motion, overrides));
+        }
+
+        private static void Set(Found found, int slot, AnimationClip clip, string from)
+        {
+            found.Clips[slot] = clip;
+            found.From[slot] = from;
+        }
+
+        /// <summary>空のままの枠に、VRChat SDK のモーションしか無かったことを書く</summary>
+        private static void NoteSdk(Found found, int slot)
+        {
+            if (found.Clips[slot] == null && string.IsNullOrEmpty(found.From[slot])) found.From[slot] = SdkNote;
+        }
+
         /// <summary>ブレンドツリーなら、<see cref="Ordered"/> の順に子を見て最初に使えるモーション。<paramref name="ground"/> なら名前に Hover・Fly を含むモーションは使わない</summary>
         private static AnimationClip? FirstClip(Motion? m, AnimatorOverrideController? overrides, bool ground = false)
         {
@@ -223,19 +251,31 @@ namespace Keshin.Unity
 
         private static int Preference(BlendTree t) => Has(t.name, "DT") || Has(t.name, "Desktop") ? 0 : Has(t.name, "VR") ? 2 : 1;
 
+        /// <summary>前（+Y の向き）へ進む子。横へずれる向きは除く</summary>
+        private static IEnumerable<ChildMotion> Ahead(BlendTree tree) => tree.children.Where(c => c.position.y > 0.05f && Mathf.Abs(c.position.x) <= 0.5f * c.position.y);
+
+        /// <summary>真ん中（速さ 0）の子</summary>
+        private static IEnumerable<ChildMotion> Center(BlendTree tree) => tree.children.Where(c => c.position.sqrMagnitude <= CenterRadius * CenterRadius);
+
         /// <summary>前（+Y の向き）へ進む子のモーションを、近い順に。横へずれる向きは除く</summary>
-        private static List<AnimationClip> Forward(BlendTree tree, AnimatorOverrideController? overrides) => tree.children
-            .Where(c => c.position.y > 0.05f && Mathf.Abs(c.position.x) <= 0.5f * c.position.y)
+        private static List<AnimationClip> Forward(BlendTree tree, AnimatorOverrideController? overrides) => Ahead(tree)
             .OrderBy(c => c.position.y)
             .Select(c => FirstClip(c.motion, overrides))
             .Where(c => c != null)
             .Select(c => c!)
             .ToList();
 
+        /// <summary>真ん中の子のうち、最初に使えるモーション（前へ進むものと同じなら使わない）</summary>
+        private static AnimationClip? Still(BlendTree tree, AnimatorOverrideController? overrides, List<AnimationClip> forward) => Center(tree)
+            .OrderBy(c => c.position.sqrMagnitude)
+            .Select(c => FirstClip(c.motion, overrides))
+            .FirstOrDefault(c => c != null && !forward.Contains(c!));
+
         private static void Locomotion(Found found, List<(string Name, Motion? Motion, AnimatorOverrideController? Overrides)> states, Func<string, bool> match, Func<string, bool> treeOk, int idle, int walk, int run)
         {
-            var candidates = new List<(string State, BlendTree Tree, AnimatorOverrideController? Overrides, List<AnimationClip> Forward)>();
+            var candidates = new List<(string State, BlendTree Tree, AnimationClip? Still, List<AnimationClip> Forward)>();
             var plain = new List<(string State, Motion? Motion, AnimatorOverrideController? Overrides)>();
+            bool sdkStill = false, sdkForward = false;
             foreach (var (name, motion, overrides) in states.Where(s => match(s.Name)))
             {
                 var trees = new List<BlendTree>();
@@ -245,52 +285,60 @@ namespace Keshin.Unity
                 {
                     if (!treeOk(t.name)) continue;
                     var forward = Forward(t, overrides);
-                    if (forward.Count > 0) candidates.Add((name, t, overrides, forward));
+                    var still = Still(t, overrides, forward);
+                    if (forward.Count > 0 || still != null) candidates.Add((name, t, still, forward));
+                    sdkStill |= Center(t).Any(c => HasSdk(c.motion, overrides));
+                    sdkForward |= Ahead(t).Any(c => HasSdk(c.motion, overrides));
                 }
             }
-            if (candidates.Count == 0)
+            if (candidates.Count > 0)
+            {
+                var best = candidates.OrderBy(c => c.Forward.Count > 0 ? 0 : 1).ThenBy(c => Preference(c.Tree)).First();
+                var from = $"状態「{best.State}」のブレンドツリー「{best.Tree.name}」";
+                if (best.Still != null) Set(found, idle, best.Still, from);
+                if (best.Forward.Count > 0)
+                {
+                    Set(found, walk, best.Forward[0], from);
+                    if (run >= 0) Set(found, run, best.Forward[best.Forward.Count - 1], from);
+                }
+            }
+            else
             {
                 // ブレンドツリーの無い状態なら、その状態のモーションを待機にする
                 foreach (var (name, motion, overrides) in plain)
                 {
                     var only = FirstClip(motion, overrides);
                     if (only == null) continue;
-                    found.Clips[idle] = only;
-                    found.From[idle] = $"状態「{name}」";
-                    return;
+                    Set(found, idle, only, $"状態「{name}」");
+                    break;
                 }
-                return;
             }
-            var best = candidates.OrderBy(c => Preference(c.Tree)).First();
-            var from = $"状態「{best.State}」のブレンドツリー「{best.Tree.name}」";
-            var still = FirstClip(best.Tree, best.Overrides);
-            if (still != null && !best.Forward.Contains(still))
+            if (sdkStill) NoteSdk(found, idle);
+            if (sdkForward)
             {
-                found.Clips[idle] = still;
-                found.From[idle] = from;
-            }
-            found.Clips[walk] = best.Forward[0];
-            found.From[walk] = from;
-            if (run >= 0)
-            {
-                found.Clips[run] = best.Forward[best.Forward.Count - 1];
-                found.From[run] = from;
+                NoteSdk(found, walk);
+                if (run >= 0) NoteSdk(found, run);
             }
         }
 
         private static void Single(Found found, List<(string Name, Motion? Motion, AnimatorOverrideController? Overrides)> states, int slot, bool ground, params Func<string, bool>[] matches)
         {
+            var sdk = false;
             foreach (var match in matches)
             {
                 foreach (var (name, motion, overrides) in states.Where(s => match(s.Name)))
                 {
                     var clip = FirstClip(motion, overrides, ground);
-                    if (clip == null) continue;
-                    found.Clips[slot] = clip;
-                    found.From[slot] = $"状態「{name}」";
+                    if (clip == null)
+                    {
+                        sdk |= HasSdk(motion, overrides);
+                        continue;
+                    }
+                    Set(found, slot, clip, $"状態「{name}」");
                     return;
                 }
             }
+            if (sdk) NoteSdk(found, slot);
         }
     }
 }

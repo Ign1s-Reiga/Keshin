@@ -69,6 +69,7 @@ namespace Keshin.Unity
                 {
                     settings.Motions[i] = found.Clips[i];
                     if (found.Clips[i] != null) Debug.Log($"KESHIN: モーション {MotionSlots.Key(i)} = {found.Clips[i]!.name}（{found.From[i]}）");
+                    else if (!string.IsNullOrEmpty(found.From[i])) Debug.Log($"KESHIN: モーション {MotionSlots.Key(i)} は空（{found.From[i]}）");
                 }
             }
             for (var i = 0; i < args.Length - 1; i++)

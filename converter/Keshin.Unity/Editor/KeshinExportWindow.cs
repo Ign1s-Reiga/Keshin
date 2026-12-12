@@ -127,9 +127,11 @@ namespace Keshin.Unity
             foreach (var note in baseNotes) EditorGUILayout.LabelField(note, EditorStyles.miniLabel);
             for (var i = 0; i < MotionSlots.Count; i++)
             {
+                EditorGUI.BeginChangeCheck();
                 motions[i] = (AnimationClip?)EditorGUILayout.ObjectField(MotionSlots.Labels[i], motions[i], typeof(AnimationClip), false);
+                if (EditorGUI.EndChangeCheck()) motionFrom[i] = "";
                 if (motions[i] != null && !MotionSlots.Usable(motions[i], out var why)) EditorGUILayout.HelpBox(why, MessageType.Error);
-                else if (!string.IsNullOrEmpty(motionFrom[i]) && motions[i] != null) EditorGUILayout.LabelField(" ", motionFrom[i], EditorStyles.miniLabel);
+                else if (!string.IsNullOrEmpty(motionFrom[i])) EditorGUILayout.LabelField(" ", motionFrom[i], EditorStyles.miniLabel);
             }
         }
 
