@@ -26,7 +26,8 @@ import kotlin.test.assertTrue
  * `./gradlew :core:test --tests "*CheckFileTest*" -Dkeshin.check=<ファイル>` で走らせ、指定がなければ何もしない。
  * サーバー設定で上限を上げたときと同じように読むには `-Dkeshin.maxTriangles=<数>` などを足す
  * （maxTriangles・maxVertices・maxFileBytes・maxModelBytes・maxSpringChains・maxColliders・maxTextureMemoryMiB）。
- * ギミックがあれば、最初の状態で描くメッシュとポリゴンの数と、表情メニューの項目ごとに押したとき（つまみは初期値が 0.5 未満なら 1、以上なら 0 にしたとき）
+ * ギミックがあれば、再生の 1 フレームの時間（Mod と同じく、パラメーターを進めて表示・シェイプキー・マテリアル・骨の結果を取り出すまで）と、
+ * 最初の状態で描くメッシュとポリゴンの数と、表情メニューの項目ごとに押したとき（つまみは初期値が 0.5 未満なら 1、以上なら 0 にしたとき）
  * 2 秒流して最初の状態から変わったもの（出る・消えるメッシュ、動いたシェイプキー、差し替えたマテリアル枠、姿勢が変わったノード、
  * 動き出す・止まる揺れものの数）を出す。
  * `-Dkeshin.simulate=<フレーム数>` を足すと、歩いて回る動きで揺れものとコンストレイントを動かし（Mod と同じ順番。揺れものはギミックの最初の状態で動くものだけ）、
@@ -179,6 +180,7 @@ class CheckFileTest {
         val g = a.gimmick
         if (g.layers.isEmpty() && g.menus.isEmpty()) return
         println("ギミック: 隠すノード ${g.hidden.size}、描かないメッシュ ${g.disabled.size}、パラメーター ${g.parameters.size}、アニメーション ${g.clips.size}、レイヤー ${g.layers.size}、メニュー ${g.menus.size}、アイコン ${a.icons.size}")
+        checkGimmickTime(a)
         val base = snapshot(a, emptyList())
         fun triangles(visible: BooleanArray) = a.meshes.indices.filter { visible[it] }.sumOf { m -> a.meshes[m].primitives.sumOf { it.indices.size / 3 } }
         println("  最初に描くメッシュ ${base.visible.count { it }} / ${a.meshes.size}（ポリゴン ${triangles(base.visible)}）")
@@ -232,6 +234,36 @@ class CheckFileTest {
             }
         }
         if (g.menus.isNotEmpty()) walk(0, 1, setOf(0))
+    }
+
+    /**
+     * ギミックの再生の 1 フレームの時間。最初の 300 フレームは JIT の温まりとして捨て、次の 600 フレームを平均する。
+     * 途中で表情（GestureLeft）と速さのパラメーターを動かし、遷移も起こす
+     */
+    private fun checkGimmickTime(a: Avatar) {
+        val rt = GimmickRuntime(a)
+        val skinner = Skinner(a)
+        val morphs = FloatArray(a.morphCount)
+        val gesture = rt.paramIndexOf("GestureLeft")
+        val velocity = rt.paramIndexOf("VelocityZ")
+        var sink = 0
+        fun frame(f: Int) {
+            if (gesture >= 0) rt.setParam(gesture, ((f / 60) % 8).toFloat())
+            if (velocity >= 0) rt.setParam(velocity, kotlin.math.sin(f * 0.05).toFloat())
+            rt.update(1f / 60f)
+            rt.morphWeights(morphs)
+            for (m in a.meshes.indices) if (rt.meshVisible(m)) sink++
+            for (p in 0 until a.primitiveCount) sink += rt.primitiveMaterial(p)
+            skinner.resetToRest()
+            rt.applyBones(skinner)
+        }
+        repeat(300) { frame(it) }
+        val start = System.nanoTime()
+        repeat(600) { frame(300 + it) }
+        val ms = (System.nanoTime() - start) / 1e6 / 600
+        // 結果を使わないと JIT に計算を消されるので、使ったことにする
+        if (sink == Int.MIN_VALUE) println(sink)
+        println("  再生: 1 フレーム平均 ${"%.3f".format(ms)} ms（レイヤー ${a.gimmick.layers.size}、600 フレーム）")
     }
 
     /** カメラの空間の点が画面のどこに来るか（縦の視野 70°、16:9） */
