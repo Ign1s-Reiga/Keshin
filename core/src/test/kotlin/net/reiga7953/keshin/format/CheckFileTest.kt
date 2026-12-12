@@ -40,6 +40,8 @@ import kotlin.test.assertTrue
  * アバター自身のモーションがあれば、状態ごとに Mod と同じ流し方で 2 秒動かし、足首の高さ（いちばん低いところ）と腰の高さの幅を出す
  * （足首は初期姿勢での高さとの差。体の位置の単位が合っていれば、地面に着く状態で 0 に近い）。
  * 一人称の腕（[FirstPersonArm]）の三角形の数と、ふだんと殴ったときの肩・肘・手首の位置（カメラの空間）と画面の上の位置も出す。
+ * 手の形（motions.json の hand.left.*・hand.right.*）があれば、ジェスチャーごとに、書いた指の骨の数と、初期姿勢・ジェスチャー 0 からいちばん曲がった骨の角度、
+ * [net.reiga7953.keshin.anim.HandShapes] で当てた結果が手の形と合うかを出す。
  * 目の高さは `-Dkeshin.eyeHeight=<m>` で変えられる（指定がなければ初期値の、身長の 0.9 倍）。
  * 結果はテストの結果（build/test-results）の標準出力に残る。
  */
@@ -65,6 +67,7 @@ class CheckFileTest {
         println("ギミックのパラメーター ${a.gimmick.parameters.size}、揺れもの ${a.springs.springs.size}、コライダー ${a.springs.colliders.size}")
         if (a.constraints.list.isNotEmpty()) checkConstraintsAtRest(a)
         if (a.motions.motions.isNotEmpty()) checkMotions(a)
+        checkHandShapes(a)
         checkGimmick(a)
         checkFirstPersonArms(a)
 
@@ -166,6 +169,41 @@ class CheckFileTest {
     }
 
     private fun point(v: Vec3) = "(%.3f, %.3f, %.3f)".format(v.x, v.y, v.z)
+
+    /** 2 つの回転の間の角度（度） */
+    private fun angle(p: Quat, q: Quat): Double {
+        val dot = kotlin.math.abs(p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w).coerceAtMost(1f)
+        return Math.toDegrees(2.0 * kotlin.math.acos(dot.toDouble()))
+    }
+
+    private fun checkHandShapes(a: Avatar) {
+        val shapes = a.motions.motions.mapNotNull { m -> net.reiga7953.keshin.model.AvatarMotions.handOf(m.name)?.let { it to m } }.toMap()
+        if (shapes.isEmpty()) return
+        println("手の形 ${shapes.size} 個")
+        val skinner = Skinner(a)
+        var now = 0L
+        val hands = net.reiga7953.keshin.anim.HandShapes(a, HumanoidRig(a, skinner), null) { now }
+        for (left in listOf(true, false)) {
+            for (g in 0 until net.reiga7953.keshin.anim.HandShapes.GESTURES) {
+                val m = shapes[left to g] ?: continue
+                fun rot(motion: net.reiga7953.keshin.model.AvatarMotion, b: HumanBone) = motion.rotations[b.ordinal]?.let { Quat(it[0], it[1], it[2], it[3]).normalized() }
+                val bones = HumanBone.entries.filter { m.rotations[it.ordinal] != null }
+                val fromRest = bones.maxByOrNull { angle(rot(m, it)!!, a.nodes[a.humanoid[it]].rest.r) }
+                val zero = shapes[left to 0]
+                val fromZero = if (zero == null || g == 0) null else bones.maxOfOrNull { b -> rot(zero, b)?.let { angle(rot(m, b)!!, it) } ?: 0.0 }
+                // HandShapes で当てて、手の形と同じ回転になるか
+                hands.set(if (left) g else 0, if (left) 0 else g)
+                now += 1_000_000_000L
+                skinner.resetToRest()
+                hands.apply(skinner)
+                val off = bones.maxOf { angle(skinner.pose[a.humanoid[it]].r, rot(m, it)!!) }
+                val label = "${if (left) "左" else "右"} $g"
+                val rest = fromRest?.let { "初期姿勢からいちばん曲がった骨 $it ${"%.1f".format(angle(rot(m, it)!!, a.nodes[a.humanoid[it]].rest.r))}°" } ?: ""
+                val vsZero = fromZero?.let { "、ジェスチャー 0 からの違いの最大 ${"%.1f".format(it)}°" } ?: ""
+                println("  $label: 指の骨 ${bones.size} 本、$rest$vsZero、当てた結果とのずれ ${"%.4f".format(off)}°")
+            }
+        }
+    }
 
     private class Snapshot(val visible: BooleanArray, val morphs: FloatArray, val materials: IntArray, val poses: List<net.reiga7953.keshin.math.Transform>, val springs: BooleanArray)
 
