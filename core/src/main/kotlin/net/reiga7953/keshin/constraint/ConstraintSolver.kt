@@ -18,6 +18,8 @@ import net.reiga7953.keshin.skin.Skinner
  * - 1 フレームに 2 回解く。アニメーションのあと・揺れものの前に [solveBeforeSprings]、揺れもののあとに [solveAfterSprings]
  * - 解いたノードの [Skinner.pose] を書き換え、そのノードから先の [Skinner.globals] を計算し直す（次のコンストレイントが使う）
  * - 解く順番は作るときに 1 度だけ決める（[order]）
+ * - 解くかどうかは、呼ぶたびに渡す active（コンストレイントの番号 → 解くなら真）で決める。
+ *   解かないコンストレイントのノードは、アニメーションの姿勢のまま（Unity でも隠れた物体の部品は動かない）
  */
 class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner) {
     private val list: List<Constraint> = avatar.constraints.list
@@ -57,10 +59,10 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     val isEmpty: Boolean get() = list.isEmpty()
 
     /** 1 回目。[Skinner.pose] はアニメーションを当てたあと、[Skinner.globals] はその姿勢で計算したあとに呼ぶ */
-    fun solveBeforeSprings() {
+    fun solveBeforeSprings(active: (Int) -> Boolean = ALL_ACTIVE) {
         if (list.isEmpty()) return
         for (n in targets) before[n] = skinner.pose[n]
-        solve()
+        solve(active)
         for (n in targets) after[n] = skinner.pose[n]
     }
 
@@ -68,7 +70,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
      * 2 回目。揺れもののあと、[Skinner.globals] を計算し直してから呼ぶ。
      * 揺れものが動かさなかったノードは 1 回目の前の姿勢に戻してから解く（weight や止めた成分が 2 回効かないように）
      */
-    fun solveAfterSprings() {
+    fun solveAfterSprings(active: (Int) -> Boolean = ALL_ACTIVE) {
         if (list.isEmpty()) return
         for (n in targets) {
             val b = before[n] ?: continue
@@ -77,11 +79,12 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
                 refresh(n)
             }
         }
-        solve()
+        solve(active)
     }
 
-    private fun solve() {
+    private fun solve(active: (Int) -> Boolean) {
         for (i in order) {
+            if (!active(i)) continue
             val c = list[i]
             val pose = skinner.pose[c.node]
             val solved = when (c.type) {
@@ -280,6 +283,9 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
         private const val EPS = 1e-6f
         private val Z = Vec3(0f, 0f, 1f)
         private val ALL = booleanArrayOf(true, true, true)
+
+        /** すべてのコンストレイントを解く */
+        val ALL_ACTIVE: (Int) -> Boolean = { true }
 
         /** 止めた成分は今の値のまま */
         private fun pick(current: Vec3, target: Vec3, axes: BooleanArray): Vec3 =

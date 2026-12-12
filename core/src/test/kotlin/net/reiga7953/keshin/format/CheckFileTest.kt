@@ -30,8 +30,11 @@ import kotlin.test.assertTrue
  * 最初の状態で描くメッシュとポリゴンの数と、表情メニューの項目ごとに押したとき（つまみは初期値が 0.5 未満なら 1、以上なら 0 にしたとき）
  * 2 秒流して最初の状態から変わったもの（出る・消えるメッシュ、動いたシェイプキー、差し替えたマテリアル枠、姿勢が変わったノード、
  * 動き出す・止まる揺れものの数）を出す。
- * `-Dkeshin.simulate=<フレーム数>` を足すと、歩いて回る動きで揺れものとコンストレイントを動かし（Mod と同じ順番。揺れものはギミックの最初の状態で動くものだけ）、
+ * `-Dkeshin.simulate=<フレーム数>` を足すと、歩いて回る動きで揺れものとコンストレイントを動かし
+ * （Mod と同じ順番。揺れものとコンストレイントは、ギミックの最初の状態で動くものだけ）、
  * 1 フレームの時間と骨の長さの狂い、コンストレイントで動くノードがいちばん大きく動いた距離を出す。
+ * 動く揺れものが当たるコライダーのうち、最初の状態で隠れているノードに付いたものの数も出す
+ * （コライダーの部品を持つ物体はファイルに無いので、Keshin ではそのまま当たる）。
  * コンストレイントがあれば、初期姿勢のまま解いたときに、動かすノードが初期姿勢からどれだけずれるかを出す
  * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
  * アバター自身のモーションがあれば、状態ごとに Mod と同じ流し方で 2 秒動かし、足首の高さ（いちばん低いところ）と腰の高さの幅を出す
@@ -72,10 +75,16 @@ class CheckFileTest {
         val solver = ConstraintSolver(a, skinner)
         val gimmick = GimmickRuntime(a).also { it.update(0f) }
         val active = { i: Int -> gimmick.springEnabled(i) && gimmick.nodeShown(a.springs.springs[i].owner) }
+        val constraintActive = { i: Int -> gimmick.nodeShown(a.constraints.list[i].node) }
         println("揺れもの: ギミックの最初の状態で動くもの ${a.springs.springs.indices.count(active)} / ${a.springs.springs.size}")
+        val hiddenColliders = a.springs.springs.indices.filter(active).flatMap { a.springs.springs[it].colliders.asIterable() }.distinct().filter { !gimmick.nodeShown(a.springs.colliders[it].node) }
+        if (hiddenColliders.isNotEmpty()) {
+            println("  動く揺れものが当たる、隠れたノードのコライダー ${hiddenColliders.size} 個: " + hiddenColliders.take(6).joinToString("、") { "「${a.springs.colliders[it].name}」" })
+        }
+        if (a.constraints.list.isNotEmpty()) println("コンストレイント: ギミックの最初の状態で解くもの ${a.constraints.list.indices.count(constraintActive)} / ${a.constraints.list.size}")
         skinner.update()
         val rest = Array(a.nodes.size) { skinner.globals[it].translation() }
-        val constrained = a.constraints.list.map { it.node }.distinct()
+        val constrained = a.constraints.list.indices.filter(constraintActive).map { a.constraints.list[it].node }.distinct()
         val moved = FloatArray(a.nodes.size)
         var nanos = 0L
         for (f in 0 until frames) {
@@ -85,10 +94,10 @@ class CheckFileTest {
             skinner.resetToRest()
             skinner.update()
             val start = System.nanoTime()
-            solver.solveBeforeSprings()
+            solver.solveBeforeSprings(constraintActive)
             sim.update(where, 1f / 60f, active)
             skinner.update()
-            solver.solveAfterSprings()
+            solver.solveAfterSprings(constraintActive)
             if (f >= frames / 2) nanos += System.nanoTime() - start
             skinner.update()
             for (n in constrained) moved[n] = maxOf(moved[n], (skinner.globals[n].translation() - rest[n]).length())

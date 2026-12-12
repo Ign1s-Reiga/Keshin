@@ -33,7 +33,7 @@ data class BuiltinInput(
  * 1. 体のモーション（状態に合わせて同梱のモーションを混ぜ、頭の向きと腕振りを重ねる）
  * 2. 体のエモート（手を振るなど）で一部のボーンを上書き
  * 3. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
- * 4. コンストレイント（1 回目）
+ * 4. コンストレイント（1 回目。ノードかその祖先が隠れているものは解かない）
  * 5. 揺れもの（ここまでの姿勢を元の姿勢として動かす。部品が無効か、部品を持つ物体が隠れているものは止める）
  * 6. コンストレイント（2 回目。揺れものの結果を追う）
  * 7. 頂点の変形
@@ -49,6 +49,9 @@ class AvatarDriver(val avatar: Avatar) {
 
     /** 揺れもの（springs.json の番号）を動かすか。部品が有効で、部品を持つノードとその祖先が表示中のとき */
     private val springActive: (Int) -> Boolean = { i -> gimmicks.springEnabled(i) && gimmicks.nodeShown(avatar.springs.springs[i].owner) }
+
+    /** コンストレイント（constraints.json の番号）を解くか。動かすノード（部品を持つ物体）とその祖先が表示中のとき */
+    private val constraintActive: (Int) -> Boolean = { i -> gimmicks.nodeShown(avatar.constraints.list[i].node) }
 
     /** 今の表情（gimmick.expressions の番号）。-1 は通常 */
     var expression = -1
@@ -104,11 +107,11 @@ class AvatarDriver(val avatar: Avatar) {
         val physics = !springs.isEmpty
         val constrained = !constraints.isEmpty
         if (physics || constrained) skinned.skinner.update()
-        if (constrained) constraints.solveBeforeSprings()
+        if (constrained) constraints.solveBeforeSprings(constraintActive)
         if (physics) springs.update(placement, dt, springActive)
         if (physics && constrained) {
             skinned.skinner.update()
-            constraints.solveAfterSprings()
+            constraints.solveAfterSprings(constraintActive)
         }
 
         g.morphWeights(skinned.morphWeights)

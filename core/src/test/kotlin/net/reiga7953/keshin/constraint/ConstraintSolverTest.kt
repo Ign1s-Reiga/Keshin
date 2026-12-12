@@ -192,4 +192,23 @@ class ConstraintSolverTest {
         solver.solveAfterSprings()
         close(Vec3(0.5f, 0f, 0f), s.at(4))
     }
+
+    @Test
+    fun inactiveConstraintsLeaveTheirNodeWhereTheAnimationPutIt() {
+        // 0 番は driven を a へ、1 番は child を target へ動かす。0 番だけ止める
+        val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, 1f)))
+        val q = Constraint("q", ConstraintType.POSITION, 5, 1f, listOf(ConstraintSource(3, 1f)))
+        val a = avatar(listOf(p, q), mapOf(4 to Transform(Vec3(0f, 3f, 0f))))
+        val s = Skinner(a)
+        s.update()
+        val solver = ConstraintSolver(a, s)
+        val active = { i: Int -> i != 0 }
+        solver.solveBeforeSprings(active)
+        close(Vec3(0f, 3f, 0f), s.at(4))
+        close(Vec3(0f, 0f, 2f), s.at(5))
+        s.update()
+        solver.solveAfterSprings(active)
+        close(Vec3(0f, 3f, 0f), s.at(4))
+        close(Vec3(0f, 0f, 2f), s.at(5))
+    }
 }
