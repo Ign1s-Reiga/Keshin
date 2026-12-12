@@ -27,6 +27,10 @@ import kotlin.math.floor
  *
  * 対応しないもの: サブステートマシンの入口遷移、2 次元のブレンドツリー、トリガー型（真偽値として扱う）、
  * 遷移の割り込み、レイヤーのマスクと加算合成。
+ *
+ * 何人分も毎フレーム回すので、再生の途中では表を作らない。動かす値（[props]）に通し番号を振り、
+ * レイヤーごとに「書く値の並び」と、状態ごとに「曲線 → 並びの中の位置」の表を最初に作っておく。
+ * 結果の問い合わせも、ノード・シェイプキー・プリミティブ・揺れものの番号から値の番号を引く配列で答える。
  */
 class GimmickRuntime(val avatar: Avatar) {
     private val gimmick = avatar.gimmick
@@ -87,15 +91,14 @@ class GimmickRuntime(val avatar: Avatar) {
     private class Prop(val kind: TrackKind, val target: Int, val component: Int)
 
     private val props = ArrayList<Prop>()
-    private val propIndex = HashMap<Long, Int>()
-
-    /** 成分を持たない種類の component は -1 なので、1 足して詰める */
-    private fun key(kind: TrackKind, target: Int, comp: Int = -1) = (kind.ordinal.toLong() shl 40) or (target.toLong() shl 8) or (comp + 1).toLong()
 
     /** clip → (曲線番号 → 値の番号) */
     private val clipProps: Array<IntArray>
 
     init {
+        val propIndex = HashMap<Long, Int>()
+        // 成分を持たない種類の component は -1 なので、1 足して詰める
+        fun key(kind: TrackKind, target: Int, comp: Int) = (kind.ordinal.toLong() shl 40) or (target.toLong() shl 8) or (comp + 1).toLong()
         clipProps = Array(gimmick.clips.size) { ci ->
             val clip = gimmick.clips[ci]
             IntArray(clip.tracks.size) { ti ->
@@ -107,6 +110,14 @@ class GimmickRuntime(val avatar: Avatar) {
 
     private val defaults = FloatArray(props.size) { defaultOf(props[it]) }
     private val values = defaults.copyOf()
+
+    /** 表示や差し替えのような離散値（混ぜずに、半分を超えた側を採る） */
+    private val discrete = BooleanArray(props.size) {
+        when (props[it].kind) {
+            TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.MATERIAL, TrackKind.SPRING_ENABLED -> true
+            else -> false
+        }
+    }
 
     private fun defaultOf(p: Prop): Float = when (p.kind) {
         TrackKind.ACTIVE -> if (activeByDefault[p.target]) 1f else 0f
@@ -120,8 +131,27 @@ class GimmickRuntime(val avatar: Avatar) {
         TrackKind.SPRING_ENABLED -> if (springByDefault[p.target]) 1f else 0f
     }
 
+    /** 対象（ノード・シェイプキー・プリミティブ・揺れもの）の番号から値の番号。曲線が無ければ -1 */
+    private fun lookup(kind: TrackKind, size: Int): IntArray =
+        IntArray(size) { -1 }.also { out -> props.forEachIndexed { i, p -> if (p.kind == kind) out[p.target] = i } }
+
+    private val activeProp = lookup(TrackKind.ACTIVE, avatar.nodes.size)
+    private val rendererProp = lookup(TrackKind.RENDERER_ENABLED, avatar.nodes.size)
+    private val morphProp = lookup(TrackKind.MORPH, avatar.morphCount)
+    private val materialProp = lookup(TrackKind.MATERIAL, avatar.primitiveCount)
+    private val springProp = lookup(TrackKind.SPRING_ENABLED, avatar.springs.springs.size)
+
     // ------------------------------------------------------------------ レイヤー
 
+    private fun clipLength(ci: Int): Float = gimmick.clips[ci].length
+
+    private fun stateLength(s: AnimState): Float = when (val m = s.motion) {
+        null -> 0f
+        is Motion.Clip -> clipLength(m.clip)
+        is Motion.Blend1D -> m.clips.maxOfOrNull { clipLength(it) } ?: 0f
+    }
+
+    /** レイヤー 1 つの再生の状態と、そのレイヤーが書く値の入れ物 */
     private inner class LayerState(val layer: AnimLayer) {
         var state = layer.defaultState.coerceIn(0, maxOf(0, layer.states.size - 1))
         var time = 0f
@@ -129,11 +159,51 @@ class GimmickRuntime(val avatar: Avatar) {
         var prevTime = 0f
         var fade = 0f
         var fadeDuration = 0f
+
+        /** このレイヤーのどれかの状態が書く値の番号 */
+        val pids: IntArray
+
+        /** 状態 → 流すアニメーション（ブレンドツリーなら子の順）→ 曲線 → [pids] の中の位置 */
+        val slots: Array<Array<IntArray>>
+
+        /** 状態の長さ（秒） */
+        val lengths = FloatArray(layer.states.size) { stateLength(layer.states[it]) }
+
+        /** ブレンドツリーの状態の、しきい値の小さい順の子の番号 */
+        val order: Array<IntArray?> = Array(layer.states.size) { s ->
+            (layer.states[s].motion as? Motion.Blend1D)?.let { m -> m.thresholds.indices.sortedBy { m.thresholds[it] }.toIntArray() }
+        }
+
+        init {
+            fun clipsOf(s: AnimState): IntArray = when (val m = s.motion) {
+                null -> IntArray(0)
+                is Motion.Clip -> intArrayOf(m.clip)
+                is Motion.Blend1D -> m.clips
+            }
+            val local = LinkedHashMap<Int, Int>()
+            for (s in layer.states) for (c in clipsOf(s)) for (pid in clipProps[c]) local.getOrPut(pid) { local.size }
+            pids = local.keys.toIntArray()
+            slots = Array(layer.states.size) { s -> clipsOf(layer.states[s]).map { c -> IntArray(clipProps[c].size) { local.getValue(clipProps[c][it]) } }.toTypedArray() }
+        }
+
+        val cur = FloatArray(pids.size)
+        val curSet = BooleanArray(pids.size)
+        val prev = FloatArray(pids.size)
+        val prevSet = BooleanArray(pids.size)
+
         /** Write Defaults OFF のために、このレイヤーが最後に書いた値を覚える */
-        val written = HashMap<Int, Float>()
+        val written = FloatArray(pids.size)
+        val hasWritten = BooleanArray(pids.size)
     }
 
     private val layerStates = gimmick.layers.filter { it.states.isNotEmpty() }.map { LayerState(it) }
+
+    /** ブレンドツリーの 2 つの子を取り出す置き場（どのレイヤーにも足りる大きさ） */
+    private val scratchSize = layerStates.maxOfOrNull { it.pids.size } ?: 0
+    private val scratchA = FloatArray(scratchSize)
+    private val scratchASet = BooleanArray(scratchSize)
+    private val scratchB = FloatArray(scratchSize)
+    private val scratchBSet = BooleanArray(scratchSize)
 
     /** 表情の上書き用（設定ファイルで作った表情）。-1 ならなし */
     var expressionClip = -1
@@ -141,35 +211,37 @@ class GimmickRuntime(val avatar: Avatar) {
     fun update(dt: Float) {
         val step = dt.coerceIn(0f, 0.25f)
         for (ls in layerStates) advance(ls, step)
-        values.indices.forEach { values[it] = defaults[it] }
+        defaults.copyInto(values)
         for (ls in layerStates) apply(ls)
         if (expressionClip in gimmick.clips.indices) {
-            val sample = HashMap<Int, Float>()
-            sampleClip(expressionClip, 0f, sample)
-            for ((pid, v) in sample) values[pid] = v
+            val clip = gimmick.clips[expressionClip]
+            val pids = clipProps[expressionClip]
+            for (ti in clip.tracks.indices) values[pids[ti]] = Curves.evaluate(clip.tracks[ti].keys, 0f)
         }
+        updateShown()
     }
 
-    private fun stateLength(s: AnimState): Float = when (val m = s.motion) {
-        null -> 0f
-        is Motion.Clip -> gimmick.clips[m.clip].length
-        is Motion.Blend1D -> m.clips.maxOfOrNull { gimmick.clips[it].length } ?: 0f
-    }
-
-    private fun conditionsMet(t: Transition): Boolean = t.conditions.all { c ->
-        val v = params[c.param]
-        when (c.mode) {
-            ConditionMode.IF -> v != 0f
-            ConditionMode.IF_NOT -> v == 0f
-            ConditionMode.GREATER -> v > c.threshold
-            ConditionMode.LESS -> v < c.threshold
-            ConditionMode.EQUALS -> abs(v - c.threshold) < 1e-4f
-            ConditionMode.NOT_EQUAL -> abs(v - c.threshold) >= 1e-4f
+    private fun conditionsMet(t: Transition): Boolean {
+        val list = t.conditions
+        for (i in list.indices) {
+            val c = list[i]
+            val v = params[c.param]
+            val ok = when (c.mode) {
+                ConditionMode.IF -> v != 0f
+                ConditionMode.IF_NOT -> v == 0f
+                ConditionMode.GREATER -> v > c.threshold
+                ConditionMode.LESS -> v < c.threshold
+                ConditionMode.EQUALS -> abs(v - c.threshold) < 1e-4f
+                ConditionMode.NOT_EQUAL -> abs(v - c.threshold) >= 1e-4f
+            }
+            if (!ok) return false
         }
+        return true
     }
 
     private fun advance(ls: LayerState, dt: Float) {
-        val states = ls.layer.states
+        val layer = ls.layer
+        val states = layer.states
         val cur = states[ls.state]
         ls.time += dt * cur.speed
         if (ls.prevState >= 0) {
@@ -178,46 +250,36 @@ class GimmickRuntime(val avatar: Avatar) {
             if (ls.fade >= ls.fadeDuration) ls.prevState = -1
             return // 切り替え中は次の遷移を見ない
         }
-        val len = stateLength(cur)
+        val len = ls.lengths[ls.state]
         val normalized = if (len > 0f) ls.time / len else 1f
-        val any = ls.layer.anyStateTransitions.firstOrNull { t ->
-            val dest = if (t.destination < 0) ls.layer.defaultState else t.destination
-            dest != ls.state && t.conditions.isNotEmpty() && conditionsMet(t)
+        var next: Transition? = null
+        val any = layer.anyStateTransitions
+        for (i in any.indices) {
+            val t = any[i]
+            val dest = if (t.destination < 0) layer.defaultState else t.destination
+            if (dest != ls.state && t.conditions.isNotEmpty() && conditionsMet(t)) {
+                next = t
+                break
+            }
         }
-        val next = any ?: cur.transitions.firstOrNull { t ->
-            (!t.hasExitTime || normalized >= t.exitTime) && (t.conditions.isNotEmpty() || t.hasExitTime) && conditionsMet(t)
-        } ?: return
-        val dest = if (next.destination < 0) ls.layer.defaultState else next.destination
+        if (next == null) {
+            val own = cur.transitions
+            for (i in own.indices) {
+                val t = own[i]
+                if ((!t.hasExitTime || normalized >= t.exitTime) && (t.conditions.isNotEmpty() || t.hasExitTime) && conditionsMet(t)) {
+                    next = t
+                    break
+                }
+            }
+        }
+        if (next == null) return
+        val dest = if (next.destination < 0) layer.defaultState else next.destination
         if (dest !in states.indices) return
         if (next.duration > 0f) {
             ls.prevState = ls.state; ls.prevTime = ls.time; ls.fade = 0f; ls.fadeDuration = next.duration
         }
         ls.state = dest
         ls.time = 0f
-    }
-
-    /** 状態 1 つ分の値を sample に書く */
-    private fun sampleState(s: AnimState, time: Float, sample: HashMap<Int, Float>) {
-        when (val m = s.motion) {
-            null -> Unit
-            is Motion.Clip -> sampleClip(m.clip, clipTime(gimmick.clips[m.clip], s, time, stateLength(s)), sample)
-            is Motion.Blend1D -> {
-                if (m.clips.isEmpty()) return
-                val v = params[m.param]
-                val order = m.thresholds.indices.sortedBy { m.thresholds[it] }
-                val lo = order.lastOrNull { m.thresholds[it] <= v } ?: order.first()
-                val hi = order.firstOrNull { m.thresholds[it] >= v } ?: order.last()
-                val w = if (lo == hi) 0f else ((v - m.thresholds[lo]) / (m.thresholds[hi] - m.thresholds[lo])).coerceIn(0f, 1f)
-                val len = stateLength(s)
-                val a = HashMap<Int, Float>(); val b = HashMap<Int, Float>()
-                sampleClip(m.clips[lo], clipTime(gimmick.clips[m.clips[lo]], s, time, len), a)
-                sampleClip(m.clips[hi], clipTime(gimmick.clips[m.clips[hi]], s, time, len), b)
-                for (pid in a.keys + b.keys) {
-                    val va = a[pid] ?: defaults[pid]; val vb = b[pid] ?: defaults[pid]
-                    sample[pid] = va + (vb - va) * w
-                }
-            }
-        }
     }
 
     private fun clipTime(clip: AnimClip, s: AnimState, time: Float, stateLen: Float): Float {
@@ -229,107 +291,187 @@ class GimmickRuntime(val avatar: Avatar) {
         return if (clip.loop) t - floor(t / clip.length) * clip.length else t.coerceAtMost(clip.length)
     }
 
-    private fun sampleClip(ci: Int, time: Float, sample: HashMap<Int, Float>) {
-        val clip = gimmick.clips[ci]
-        val pids = clipProps[ci]
-        clip.tracks.forEachIndexed { ti, t -> sample[pids[ti]] = Curves.evaluate(t.keys, time) }
+    /** アニメーション 1 本を、レイヤーの並びの位置 [slot] へ取り出す */
+    private fun sampleClip(ci: Int, time: Float, slot: IntArray, out: FloatArray, set: BooleanArray) {
+        val tracks = gimmick.clips[ci].tracks
+        for (ti in tracks.indices) {
+            val i = slot[ti]
+            out[i] = Curves.evaluate(tracks[ti].keys, time)
+            set[i] = true
+        }
+    }
+
+    /** 状態 [s] の値を、レイヤーの並びで [out] に書く（書いたところの [set] を真にする。[set] は呼ぶ側で消しておく） */
+    private fun sampleState(ls: LayerState, s: Int, time: Float, out: FloatArray, set: BooleanArray) {
+        val state = ls.layer.states[s]
+        val slots = ls.slots[s]
+        val len = ls.lengths[s]
+        when (val m = state.motion) {
+            null -> Unit
+            is Motion.Clip -> sampleClip(m.clip, clipTime(gimmick.clips[m.clip], state, time, len), slots[0], out, set)
+            is Motion.Blend1D -> {
+                if (m.clips.isEmpty()) return
+                val v = params[m.param]
+                val order = ls.order[s]!!
+                var lo = order[0]
+                for (k in order) if (m.thresholds[k] <= v) lo = k
+                var hi = order[order.size - 1]
+                var k = order.size - 1
+                while (k >= 0) {
+                    if (m.thresholds[order[k]] >= v) hi = order[k]
+                    k--
+                }
+                val w = if (lo == hi) 0f else ((v - m.thresholds[lo]) / (m.thresholds[hi] - m.thresholds[lo])).coerceIn(0f, 1f)
+                val n = ls.pids.size
+                scratchASet.fill(false, 0, n)
+                scratchBSet.fill(false, 0, n)
+                sampleClip(m.clips[lo], clipTime(gimmick.clips[m.clips[lo]], state, time, len), slots[lo], scratchA, scratchASet)
+                sampleClip(m.clips[hi], clipTime(gimmick.clips[m.clips[hi]], state, time, len), slots[hi], scratchB, scratchBSet)
+                for (i in 0 until n) {
+                    if (!scratchASet[i] && !scratchBSet[i]) continue
+                    val pid = ls.pids[i]
+                    val va = if (scratchASet[i]) scratchA[i] else defaults[pid]
+                    val vb = if (scratchBSet[i]) scratchB[i] else defaults[pid]
+                    out[i] = va + (vb - va) * w
+                    set[i] = true
+                }
+            }
+        }
+    }
+
+    /** Write Defaults OFF の状態は、書かなかった値にこのレイヤーが最後に書いた値を入れる */
+    private fun keepWritten(ls: LayerState, out: FloatArray, set: BooleanArray) {
+        for (i in ls.pids.indices) {
+            if (!set[i] && ls.hasWritten[i]) {
+                out[i] = ls.written[i]
+                set[i] = true
+            }
+        }
     }
 
     private fun apply(ls: LayerState) {
         val states = ls.layer.states
-        val cur = states[ls.state]
-        val now = HashMap<Int, Float>()
-        sampleState(cur, ls.time, now)
-        // Write Defaults OFF: 前に書いた値を保つ
-        if (!cur.writeDefaults) for ((pid, v) in ls.written) now.putIfAbsent(pid, v)
+        val n = ls.pids.size
+        if (n == 0) return
+        ls.curSet.fill(false)
+        sampleState(ls, ls.state, ls.time, ls.cur, ls.curSet)
+        if (!states[ls.state].writeDefaults) keepWritten(ls, ls.cur, ls.curSet)
         if (ls.prevState >= 0) {
-            val prev = HashMap<Int, Float>()
-            val ps = states[ls.prevState]
-            sampleState(ps, ls.prevTime, prev)
-            if (!ps.writeDefaults) for ((pid, v) in ls.written) prev.putIfAbsent(pid, v)
+            ls.prevSet.fill(false)
+            sampleState(ls, ls.prevState, ls.prevTime, ls.prev, ls.prevSet)
+            if (!states[ls.prevState].writeDefaults) keepWritten(ls, ls.prev, ls.prevSet)
             val w = if (ls.fadeDuration > 0f) (ls.fade / ls.fadeDuration).coerceIn(0f, 1f) else 1f
-            for (pid in prev.keys + now.keys) {
-                val a = prev[pid] ?: values[pid]
-                val b = now[pid] ?: values[pid]
-                now[pid] = blend(pid, a, b, w)
+            for (i in 0 until n) {
+                if (!ls.prevSet[i] && !ls.curSet[i]) continue
+                val pid = ls.pids[i]
+                val a = if (ls.prevSet[i]) ls.prev[i] else values[pid]
+                val b = if (ls.curSet[i]) ls.cur[i] else values[pid]
+                ls.cur[i] = blend(pid, a, b, w)
+                ls.curSet[i] = true
             }
         }
         val lw = ls.layer.weight.coerceIn(0f, 1f)
-        for ((pid, v) in now) {
-            values[pid] = blend(pid, values[pid], v, lw)
-            ls.written[pid] = v
+        for (i in 0 until n) {
+            if (!ls.curSet[i]) continue
+            val pid = ls.pids[i]
+            values[pid] = blend(pid, values[pid], ls.cur[i], lw)
+            ls.written[i] = ls.cur[i]
+            ls.hasWritten[i] = true
         }
     }
 
     /** 表示や差し替えのような離散値は混ぜずに、半分を超えた側を採る */
-    private fun blend(pid: Int, a: Float, b: Float, w: Float): Float = when (props[pid].kind) {
-        TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.MATERIAL, TrackKind.SPRING_ENABLED -> if (w >= 0.5f) b else a
-        else -> a + (b - a) * w
-    }
+    private fun blend(pid: Int, a: Float, b: Float, w: Float): Float = if (discrete[pid]) (if (w >= 0.5f) b else a) else a + (b - a) * w
 
     // ------------------------------------------------------------------ 結果
 
-    /** ノードごとの表示（自分だけ。祖先は見ない） */
-    fun nodeActive(node: Int): Boolean =
-        propIndex[key(TrackKind.ACTIVE, node)]?.let { values[it] > 0.5f } ?: activeByDefault[node]
+    /** ノードとその祖先がすべて表示中か。[update] のたびに親から順に作り直す */
+    private val shown = BooleanArray(avatar.nodes.size)
 
-    /** ノードとその祖先がすべて表示中か（Unity の activeInHierarchy） */
-    fun nodeShown(node: Int): Boolean {
-        var n = node
-        while (n >= 0) {
-            if (!nodeActive(n)) return false
-            n = avatar.nodes[n].parent
+    private fun updateShown() {
+        for (n in avatar.nodeOrder) {
+            val p = avatar.nodes[n].parent
+            shown[n] = nodeActive(n) && (p < 0 || shown[p])
         }
-        return true
     }
+
+    init {
+        updateShown()
+    }
+
+    /** ノードごとの表示（自分だけ。祖先は見ない） */
+    fun nodeActive(node: Int): Boolean {
+        val p = activeProp[node]
+        return if (p >= 0) values[p] > 0.5f else activeByDefault[node]
+    }
+
+    /** ノードとその祖先がすべて表示中か（Unity の activeInHierarchy）。最後の [update] の結果 */
+    fun nodeShown(node: Int): Boolean = shown[node]
 
     /** メッシュを描くか。持っているノードとその祖先がすべて表示中で、メッシュ自体が有効なとき */
     fun meshVisible(mesh: Int): Boolean {
         val n = avatar.meshes[mesh].node
-        val renderer = propIndex[key(TrackKind.RENDERER_ENABLED, n)]?.let { values[it] > 0.5f } ?: rendererByDefault[n]
-        return renderer && nodeShown(n)
+        val p = rendererProp[n]
+        val renderer = if (p >= 0) values[p] > 0.5f else rendererByDefault[n]
+        return renderer && shown[n]
     }
 
     /** プリミティブ（通し番号）を描くマテリアル。差し替えられていればそちら。マテリアルがなければ -1 */
     fun primitiveMaterial(primitive: Int): Int {
-        val v = propIndex[key(TrackKind.MATERIAL, primitive)]?.let { values[it].toInt() } ?: primitiveDefaults[primitive]
+        val p = materialProp[primitive]
+        val v = if (p >= 0) values[p].toInt() else primitiveDefaults[primitive]
         return if (v in avatar.materials.indices) v else primitiveDefaults[primitive]
     }
 
     /** 揺れもの（springs.json の番号）の部品が有効か。部品を持つノードが隠れているかは見ない */
-    fun springEnabled(spring: Int): Boolean =
-        propIndex[key(TrackKind.SPRING_ENABLED, spring)]?.let { values[it] > 0.5f } ?: springByDefault[spring]
+    fun springEnabled(spring: Int): Boolean {
+        val p = springProp[spring]
+        return if (p >= 0) values[p] > 0.5f else springByDefault[spring]
+    }
 
     /** シェイプキーの重み（通し番号順）を out に書く */
     fun morphWeights(out: FloatArray) {
         for (i in out.indices) {
-            out[i] = propIndex[key(TrackKind.MORPH, i)]?.let { values[it] } ?: morphDefaults[i]
+            val p = morphProp[i]
+            out[i] = if (p >= 0) values[p] else morphDefaults[i]
+        }
+    }
+
+    /** アニメーションで姿勢を動かすノード 1 つ。成分ごとの値の番号（曲線が無ければ -1） */
+    private class Bone(val node: Int, val position: IntArray, val rotation: IntArray, val euler: IntArray, val scale: IntArray, val restEuler: FloatArray) {
+        val hasPosition = position.any { it >= 0 }
+        val hasRotation = rotation.any { it >= 0 }
+        val hasEuler = euler.any { it >= 0 }
+        val hasScale = scale.any { it >= 0 }
+    }
+
+    private val bones: Array<Bone> = run {
+        val kinds = setOf(TrackKind.POSITION, TrackKind.ROTATION, TrackKind.EULER, TrackKind.SCALE)
+        val nodes = props.filter { it.kind in kinds }.map { it.target }.distinct()
+        Array(nodes.size) { k ->
+            val node = nodes[k]
+            fun of(kind: TrackKind, n: Int) = IntArray(n) { c -> props.indexOfFirst { it.kind == kind && it.target == node && it.component == c } }
+            Bone(node, of(TrackKind.POSITION, 3), of(TrackKind.ROTATION, 4), of(TrackKind.EULER, 3), of(TrackKind.SCALE, 3), UnitySpace.quatToEuler(avatar.nodes[node].rest.r))
         }
     }
 
     /** アニメーションで動かしているノードの姿勢を、手続きアニメーションの後に上書きする */
     fun applyBones(skinner: Skinner) {
-        for ((node, kinds) in animatedNodes) {
+        for (b in bones) {
+            val node = b.node
             val rest = avatar.nodes[node].rest
             val cur = skinner.pose[node]
-            fun v(kind: TrackKind, c: Int, fallback: Float) = propIndex[key(kind, node, c)]?.let { values[it] } ?: fallback
-            val t = if (TrackKind.POSITION in kinds) Vec3(v(TrackKind.POSITION, 0, rest.t.x), v(TrackKind.POSITION, 1, rest.t.y), v(TrackKind.POSITION, 2, rest.t.z)) else cur.t
+            fun v(pid: Int, fallback: Float) = if (pid >= 0) values[pid] else fallback
+            val t = if (b.hasPosition) Vec3(v(b.position[0], rest.t.x), v(b.position[1], rest.t.y), v(b.position[2], rest.t.z)) else cur.t
             val r = when {
-                TrackKind.ROTATION in kinds -> Quat(v(TrackKind.ROTATION, 0, rest.r.x), v(TrackKind.ROTATION, 1, rest.r.y), v(TrackKind.ROTATION, 2, rest.r.z), v(TrackKind.ROTATION, 3, rest.r.w)).normalized()
-                TrackKind.EULER in kinds -> {
-                    val e = UnitySpace.quatToEuler(rest.r)
-                    UnitySpace.eulerToQuat(v(TrackKind.EULER, 0, e[0]), v(TrackKind.EULER, 1, e[1]), v(TrackKind.EULER, 2, e[2]))
-                }
+                b.hasRotation -> Quat(v(b.rotation[0], rest.r.x), v(b.rotation[1], rest.r.y), v(b.rotation[2], rest.r.z), v(b.rotation[3], rest.r.w)).normalized()
+                b.hasEuler -> UnitySpace.eulerToQuat(v(b.euler[0], b.restEuler[0]), v(b.euler[1], b.restEuler[1]), v(b.euler[2], b.restEuler[2]))
                 else -> cur.r
             }
-            val s = if (TrackKind.SCALE in kinds) Vec3(v(TrackKind.SCALE, 0, rest.s.x), v(TrackKind.SCALE, 1, rest.s.y), v(TrackKind.SCALE, 2, rest.s.z)) else cur.s
+            val s = if (b.hasScale) Vec3(v(b.scale[0], rest.s.x), v(b.scale[1], rest.s.y), v(b.scale[2], rest.s.z)) else cur.s
             skinner.pose[node] = Transform(t, r, s)
         }
     }
-
-    private val animatedNodes: Map<Int, Set<TrackKind>> = props
-        .filter { it.kind in setOf(TrackKind.POSITION, TrackKind.ROTATION, TrackKind.EULER, TrackKind.SCALE) }
-        .groupBy({ it.target }, { it.kind }).mapValues { it.value.toSet() }
 
     /** 状態名（デバッグ表示用） */
     fun currentStates(): List<String> = layerStates.map { "${it.layer.name}: ${it.layer.states[it.state].name}" }
