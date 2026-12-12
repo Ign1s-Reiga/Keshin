@@ -20,6 +20,7 @@ import kotlin.math.sqrt
  * 描くたびに [pose] で腕を曲げて変形する。スキンの無いメッシュは、付いているノードが上腕の下にあれば使う。
  * 肩は、目（カメラ）から見たアバターの本当の肩の位置に置く。手首は、ふだんは画面の右下（バニラの腕の先と同じ向き）に、殴るときは照準の少し右下へ出し、
  * 肘は 2 本の骨の IK で下へ曲げる。手首と指は、待機のモーションの最初の姿勢にする。
+ * 手の形（[HandShapes]）があれば、指はそれにする。
  * 出す座標はカメラの空間（目が原点、+X が右、+Y が上、−Z が前。1 単位がアバターの 1 m）。大きさは描く側で決める。
  * 形はシェイプキーの初期値で作る（ギミックで変わるシェイプキーは反映しない）。
  */
@@ -93,9 +94,10 @@ class FirstPersonArm private constructor(
 
     /**
      * 腕を曲げて [Part.positions] と [Part.normals] を作る。[eyeHeight] はアバターのモデルの中での目（カメラ）の高さ（m）で、目は足元の真上にある。
-     * [swing] は殴る動きの進み具合（0〜1。Minecraft の attackAnim）で、手首は初めの 4 分の 1 で照準の側へ出て、残りで戻る
+     * [swing] は殴る動きの進み具合（0〜1。Minecraft の attackAnim）で、手首は初めの 4 分の 1 で照準の側へ出て、残りで戻る。
+     * [fingers] は手の形の指（[HandShapes.firstPersonFingers]）。入っている骨は、待機のモーションの代わりにそれを使う
      */
-    fun pose(eyeHeight: Float, swing: Float) {
+    fun pose(eyeHeight: Float, swing: Float, fingers: Array<Quat?>? = null) {
         val tuning = tuning
         val s = toView(shoulderAt, eyeHeight)
         val reach = upperLength + lowerLength
@@ -127,7 +129,7 @@ class FirstPersonArm private constructor(
             val local = when (bone) {
                 upperBone -> upper
                 lowerBone -> lower
-                else -> handLocal[bone.ordinal] ?: Quat.IDENTITY
+                else -> fingers?.get(bone.ordinal) ?: handLocal[bone.ordinal] ?: Quat.IDENTITY
             }
             val parent = HumanBone.PARENT[bone]
             world[bone.ordinal] = (if (parent == null) local else world[parent.ordinal] * local).normalized()

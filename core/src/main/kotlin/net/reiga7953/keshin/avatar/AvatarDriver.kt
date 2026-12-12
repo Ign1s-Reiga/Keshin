@@ -2,10 +2,12 @@ package net.reiga7953.keshin.avatar
 
 import net.reiga7953.keshin.anim.BodyEmote
 import net.reiga7953.keshin.anim.EmotePlayer
+import net.reiga7953.keshin.anim.HandShapes
 import net.reiga7953.keshin.anim.HumanoidRig
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.anim.MotionLibrary
 import net.reiga7953.keshin.anim.MotionPlayer
+import net.reiga7953.keshin.anim.MotionSlot
 import net.reiga7953.keshin.constraint.ConstraintSolver
 import net.reiga7953.keshin.gimmick.GimmickRuntime
 import net.reiga7953.keshin.model.Avatar
@@ -32,17 +34,20 @@ data class BuiltinInput(
  *
  * 1. 体のモーション（状態に合わせて同梱のモーションを混ぜ、頭の向きと腕振りを重ねる）
  * 2. 体のエモート（手を振るなど）で一部のボーンを上書き
- * 3. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
- * 4. コンストレイント（1 回目。ノードかその祖先が隠れているものは解かない）
- * 5. 揺れもの（ここまでの姿勢を元の姿勢として動かす。部品が無効か、部品を持つ物体が隠れているものは止める）
- * 6. コンストレイント（2 回目。揺れものの結果を追う）
- * 7. 頂点の変形
+ * 3. 手の形（ジェスチャーに合わせて指の骨を上書き。手の形を持つアバターだけ）
+ * 4. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
+ * 5. コンストレイント（1 回目。ノードかその祖先が隠れているものは解かない）
+ * 6. 揺れもの（ここまでの姿勢を元の姿勢として動かす。部品が無効か、部品を持つ物体が隠れているものは止める）
+ * 7. コンストレイント（2 回目。揺れものの結果を追う）
+ * 8. 頂点の変形
  */
 class AvatarDriver(val avatar: Avatar) {
     val skinned = SkinnedAvatar(avatar)
     val rig = HumanoidRig(avatar, skinned.skinner)
-    val motions = MotionPlayer(skinned.skinner, rig, MotionLibrary.builtIn.withAvatar(avatar.motions, rig))
+    private val library = MotionLibrary.builtIn.withAvatar(avatar.motions, rig)
+    val motions = MotionPlayer(skinned.skinner, rig, library)
     val emotes = EmotePlayer(rig)
+    val hands = HandShapes(avatar, rig, library[MotionSlot.IDLE])
     val gimmicks = GimmickRuntime(avatar)
     val springs = SpringSimulator(avatar, skinned.skinner)
     val constraints = ConstraintSolver(avatar, skinned.skinner)
@@ -61,26 +66,29 @@ class AvatarDriver(val avatar: Avatar) {
         val e = avatar.gimmick.expressions.getOrNull(index)
         expression = if (e == null) -1 else index
         val gesture = e?.gesture ?: 0
-        gimmicks.setParam(GESTURE_LEFT, gesture.toFloat())
-        gimmicks.setParam(GESTURE_RIGHT, gesture.toFloat())
-        gimmicks.setParam(GESTURE_LEFT_WEIGHT, if (gesture != 0) 1f else 0f)
-        gimmicks.setParam(GESTURE_RIGHT_WEIGHT, if (gesture != 0) 1f else 0f)
+        setHands(gesture)
         gimmicks.expressionClip = e?.clip ?: -1
     }
 
     /** 表情の一覧がないアバター向け: ハンドジェスチャー（0..7）を直接出す */
     fun setGesture(gesture: Int) {
-        val g = gesture.coerceIn(0, 7)
         expression = -1
         gimmicks.expressionClip = -1
+        setHands(gesture)
+    }
+
+    /** 両手を同じジェスチャーにする。ギミックのパラメーターと手の形の両方に入れる（重みは出していれば 1） */
+    private fun setHands(gesture: Int) {
+        val g = gesture.coerceIn(0, 7)
         gimmicks.setParam(GESTURE_LEFT, g.toFloat())
         gimmicks.setParam(GESTURE_RIGHT, g.toFloat())
         gimmicks.setParam(GESTURE_LEFT_WEIGHT, if (g != 0) 1f else 0f)
         gimmicks.setParam(GESTURE_RIGHT_WEIGHT, if (g != 0) 1f else 0f)
+        hands.set(g, g)
     }
 
-    /** 今出しているジェスチャー（0..7） */
-    val gesture: Int get() = gimmicks.param(GESTURE_LEFT).toInt()
+    /** 今出しているジェスチャー（0..7）。アバターが GestureLeft のパラメーターを持っていなくても分かるよう、手の形の側で覚えている */
+    val gesture: Int get() = hands.leftGesture
 
     fun playEmote(id: Int) {
         BodyEmote.byId(id)?.let { emotes.play(it) }
@@ -102,6 +110,7 @@ class AvatarDriver(val avatar: Avatar) {
         motions.update(motion, dt)
         emotes.update(dt)
         emotes.apply()
+        hands.apply(skinned.skinner)
         g.applyBones(skinned.skinner)
 
         val physics = !springs.isEmpty

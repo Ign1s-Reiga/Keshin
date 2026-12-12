@@ -85,9 +85,10 @@ object AvatarRenderHook {
         val player = Minecraft.getInstance().player ?: return
         if (player.isScoping || player.isInvisible) return
         val avatar = ClientAvatarManager.loaded[player.uuid] ?: return
-        val arm = avatar.firstPersonArm(player.mainArm == HumanoidArm.RIGHT) ?: return
+        val right = player.mainArm == HumanoidArm.RIGHT
+        val arm = avatar.firstPersonArm(right) ?: return
         e.isCanceled = true
-        arm.pose(avatar.eyeHeight, e.swingProgress)
+        arm.pose(avatar.eyeHeight, e.swingProgress, avatar.driver.hands.firstPersonFingers(right))
         val poseStack = e.poseStack
         poseStack.pushPose()
         poseStack.mulPose(Axis.XP.rotationDegrees(-EQUIP_DROP_DEG * e.equipProgress))
