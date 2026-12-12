@@ -9,7 +9,10 @@ import net.reiga7953.keshin.anim.MotionLibrary
 import net.reiga7953.keshin.anim.MotionPlayer
 import net.reiga7953.keshin.anim.MotionSlot
 import net.reiga7953.keshin.constraint.ConstraintSolver
+import net.reiga7953.keshin.gimmick.GimmickRuntime
 import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.model.Avatar
+import net.reiga7953.keshin.model.ControlType
 import net.reiga7953.keshin.scale.HeightScale
 import net.reiga7953.keshin.skin.Skinner
 import net.reiga7953.keshin.spring.Placement
@@ -22,7 +25,9 @@ import kotlin.test.assertTrue
  * 手元の `.keshin` を読み、読めるかどうかと中身の数を出す（CLI で変換したファイルの確かめに使う）。
  * `./gradlew :core:test --tests "*CheckFileTest*" -Dkeshin.check=<ファイル>` で走らせ、指定がなければ何もしない。
  * サーバー設定で上限を上げたときと同じように読むには `-Dkeshin.maxTriangles=<数>` などを足す
- * （maxTriangles・maxVertices・maxFileBytes・maxModelBytes・maxSpringChains・maxColliders）。
+ * （maxTriangles・maxVertices・maxFileBytes・maxModelBytes・maxSpringChains・maxColliders・maxTextureMemoryMiB）。
+ * ギミックがあれば、最初の状態で描くメッシュとポリゴンの数と、表情メニューの項目ごとに押したとき（つまみは初期値が 0.5 未満なら 1、以上なら 0 にしたとき）
+ * 2 秒流して最初の状態から変わったもの（出る・消えるメッシュ、動いたシェイプキー、差し替えたマテリアル枠、姿勢が変わったノードの数）を出す。
  * `-Dkeshin.simulate=<フレーム数>` を足すと、歩いて回る動きで揺れものとコンストレイントを動かし（Mod と同じ順番）、
  * 1 フレームの時間と骨の長さの狂い、コンストレイントで動くノードがいちばん大きく動いた距離を出す。
  * コンストレイントがあれば、初期姿勢のまま解いたときに、動かすノードが初期姿勢からどれだけずれるかを出す
@@ -46,6 +51,7 @@ class CheckFileTest {
             maxModelBytes = int("maxModelBytes", d.maxModelBytes),
             maxSpringChains = int("maxSpringChains", d.maxSpringChains),
             maxColliders = int("maxColliders", d.maxColliders),
+            maxTextureMemoryBytes = System.getProperty("keshin.maxTextureMemoryMiB")?.toLong()?.let { it * 1024 * 1024 } ?: d.maxTextureMemoryBytes,
         )
         val a = KeshinReader.read(File(path).readBytes(), limits)
         println("読めました: ${a.meta.name}（${a.meta.source}、基準身長 ${a.meta.baseHeight} m）")
@@ -54,6 +60,7 @@ class CheckFileTest {
         println("ギミックのパラメーター ${a.gimmick.parameters.size}、揺れもの ${a.springs.springs.size}、コライダー ${a.springs.colliders.size}")
         if (a.constraints.list.isNotEmpty()) checkConstraintsAtRest(a)
         if (a.motions.motions.isNotEmpty()) checkMotions(a)
+        checkGimmick(a)
         checkFirstPersonArms(a)
 
         val frames = int("simulate", 0)
@@ -145,6 +152,75 @@ class CheckFileTest {
     }
 
     private fun point(v: Vec3) = "(%.3f, %.3f, %.3f)".format(v.x, v.y, v.z)
+
+    private class Snapshot(val visible: BooleanArray, val morphs: FloatArray, val materials: IntArray, val poses: List<net.reiga7953.keshin.math.Transform>)
+
+    /** 初期値で 1 秒流してから [set] のパラメーターを変え、さらに 2 秒流したときの結果 */
+    private fun snapshot(a: Avatar, set: List<Pair<Int, Float>>): Snapshot {
+        val rt = GimmickRuntime(a)
+        repeat(60) { rt.update(1f / 60f) }
+        for ((p, v) in set) rt.setParam(p, v)
+        repeat(120) { rt.update(1f / 60f) }
+        val morphs = FloatArray(a.morphCount).also { rt.morphWeights(it) }
+        val skinner = Skinner(a)
+        skinner.resetToRest()
+        rt.applyBones(skinner)
+        return Snapshot(BooleanArray(a.meshes.size) { rt.meshVisible(it) }, morphs, IntArray(a.primitiveCount) { rt.primitiveMaterial(it) }, List(a.nodes.size) { skinner.pose[it] })
+    }
+
+    private fun checkGimmick(a: Avatar) {
+        val g = a.gimmick
+        if (g.layers.isEmpty() && g.menus.isEmpty()) return
+        println("ギミック: 隠すノード ${g.hidden.size}、描かないメッシュ ${g.disabled.size}、パラメーター ${g.parameters.size}、アニメーション ${g.clips.size}、レイヤー ${g.layers.size}、メニュー ${g.menus.size}、アイコン ${a.icons.size}")
+        val base = snapshot(a, emptyList())
+        fun triangles(visible: BooleanArray) = a.meshes.indices.filter { visible[it] }.sumOf { m -> a.meshes[m].primitives.sumOf { it.indices.size / 3 } }
+        println("  最初に描くメッシュ ${base.visible.count { it }} / ${a.meshes.size}（ポリゴン ${triangles(base.visible)}）")
+        fun names(list: List<Int>) = list.take(6).joinToString("、") { "「${a.nodes[a.meshes[it].node].name}」" } + if (list.size > 6) " など ${list.size} 個" else ""
+        fun effect(set: List<Pair<Int, Float>>): String {
+            val s = snapshot(a, set)
+            val shown = a.meshes.indices.filter { s.visible[it] && !base.visible[it] }
+            val hidden = a.meshes.indices.filter { !s.visible[it] && base.visible[it] }
+            val morphs = s.morphs.indices.count { kotlin.math.abs(s.morphs[it] - base.morphs[it]) > 1e-3f }
+            val materials = s.materials.indices.count { s.materials[it] != base.materials[it] }
+            val poses = a.nodes.indices.count { n ->
+                val p = s.poses[n]
+                val q = base.poses[n]
+                val dot = kotlin.math.abs(p.r.x * q.r.x + p.r.y * q.r.y + p.r.z * q.r.z + p.r.w * q.r.w)
+                (p.t - q.t).length() > 1e-4f || dot < 0.99999f || (p.s - q.s).length() > 1e-4f
+            }
+            val out = buildList {
+                if (shown.isNotEmpty()) add("出る ${names(shown)}")
+                if (hidden.isNotEmpty()) add("消える ${names(hidden)}")
+                if (morphs > 0) add("シェイプキー $morphs 個")
+                if (materials > 0) add("マテリアル枠 $materials 個")
+                if (poses > 0) add("姿勢 $poses ノード")
+            }
+            return if (out.isEmpty()) "変化なし" else out.joinToString("、") + "（ポリゴン ${triangles(s.visible)}）"
+        }
+        fun walk(menu: Int, depth: Int, seen: Set<Int>) {
+            val indent = "  ".repeat(depth)
+            for (c in g.menus[menu].controls) {
+                when (c.type) {
+                    ControlType.SUBMENU -> {
+                        println("$indent${c.name}（サブメニュー）")
+                        if (c.subMenu >= 0 && c.subMenu !in seen) walk(c.subMenu, depth + 1, seen + c.subMenu)
+                    }
+                    ControlType.BUTTON, ControlType.TOGGLE -> {
+                        if (c.param < 0) continue
+                        val target = if (g.parameters[c.param].default == c.value) 0f else c.value
+                        println("$indent${c.name}（${g.parameters[c.param].name} = ${"%.2f".format(target)}）: ${effect(listOf(c.param to target))}")
+                    }
+                    else -> {
+                        val p = c.subParams.firstOrNull() ?: continue
+                        val target = if (g.parameters[p].default >= 0.5f) 0f else 1f
+                        val set = buildList { if (c.param >= 0) add(c.param to c.value); add(p to target) }
+                        println("$indent${c.name}（つまみ ${g.parameters[p].name} = ${"%.0f".format(target)}）: ${effect(set)}")
+                    }
+                }
+            }
+        }
+        if (g.menus.isNotEmpty()) walk(0, 1, setOf(0))
+    }
 
     /** カメラの空間の点が画面のどこに来るか（縦の視野 70°、16:9） */
     private fun screen(v: Vec3): String {
