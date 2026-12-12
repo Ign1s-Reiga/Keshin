@@ -13,8 +13,8 @@ data class KeshinLimits(
     val maxMaterials: Int = 512,
     /** プリミティブ（物体×マテリアル枠）の数 */
     val maxMeshes: Int = 512,
-    /** 骨にするノードの数。衣装を足した改変アバターを考えた値 */
-    val maxBones: Int = 1024,
+    /** 骨にするノードの数。骨はノードなので、ギミックで出す衣装の骨も入るようノードの上限と同じにした */
+    val maxBones: Int = 4096,
     val maxTextures: Int = 512,
     val maxTextureSize: Int = 2048,
     /** 全テクスチャを展開したときのメモリの合計（RGBA）。数ではなくこれで重さを縛る */

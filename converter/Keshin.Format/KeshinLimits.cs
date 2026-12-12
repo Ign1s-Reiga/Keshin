@@ -20,8 +20,8 @@ namespace Keshin.Format
         /// <summary>プリミティブ（物体×マテリアル枠）の数</summary>
         public int MaxMeshes { get; set; } = 512;
 
-        /// <summary>骨にするノードの数（どれかのスキンの骨になっているノード）</summary>
-        public int MaxBones { get; set; } = 1024;
+        /// <summary>骨にするノードの数（どれかのスキンの骨になっているノード）。骨はノードなので、ギミックで出す衣装の骨も入るようノードの上限と同じにした</summary>
+        public int MaxBones { get; set; } = 4096;
 
         public int MaxTextures { get; set; } = 512;
         public int MaxTextureSize { get; set; } = 2048;
