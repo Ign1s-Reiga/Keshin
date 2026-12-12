@@ -392,6 +392,8 @@ namespace Keshin.Format.Writing
                     if (Index($"ギミックの disabled の {i} 番目", node, a.Nodes.Count, "ノード") && a.Nodes[node].Mesh < 0) Problem($"ギミックの disabled の {i} 番目のノード {node} 番にはメッシュがありません");
                 }
                 Distinct("ギミックの disabled", g.Disabled, "ノード");
+                for (var i = 0; i < g.DisabledSprings.Count; i++) Index($"ギミックの disabledSprings の {i} 番目", g.DisabledSprings[i], a.Springs.Springs.Count, "揺れもの");
+                Distinct("ギミックの disabledSprings", g.DisabledSprings, "揺れもの");
 
                 Count("パラメーター", g.Parameters.Count, l.MaxParameters, "個");
                 var names = new HashSet<string>(StringComparer.Ordinal);
@@ -473,6 +475,7 @@ namespace Keshin.Format.Writing
                 }
                 Func<float, string?>? value = null;
                 if (!Index($"{what}のノード", t.Node, a.Nodes.Count, "ノード")) return;
+                if (t.Kind != TrackKind.SpringEnabled) Forbid(t.Spring != -1, "spring");
                 var meshIndex = a.Nodes[t.Node].Mesh;
                 var mesh = meshIndex >= 0 && meshIndex < a.Meshes.Count ? a.Meshes[meshIndex] : null;
                 bool NeedMesh(string why)
@@ -508,6 +511,19 @@ namespace Keshin.Format.Writing
                         Forbid(t.Component != -1, "component");
                         var count = t.Materials.Count;
                         value = v => v == (float)Math.Round(v) && v >= 0f && v < count ? null : $"materials の中の位置（0～{count - 1}）にします";
+                        break;
+                    case TrackKind.SpringEnabled:
+                        if (Index($"{what}の揺れもの", t.Spring, a.Springs.Springs.Count, "揺れもの"))
+                        {
+                            var s = a.Springs.Springs[t.Spring];
+                            var owner = s.Owner >= 0 ? s.Owner : s.Root;
+                            if (owner != t.Node) Problem($"{what}のノード {t.Node} 番は、揺れもの {Label(t.Spring, s.Name ?? "")}の部品を持つノード（{owner} 番）ではありません");
+                        }
+                        Forbid(t.Morph != -1, "morph");
+                        Forbid(t.Slot != -1, "slot");
+                        Forbid(t.Materials.Count > 0, "materials");
+                        Forbid(t.Component != -1, "component");
+                        value = v => v == 0f || v == 1f ? null : "0 か 1 にします";
                         break;
                     default:
                         var max = t.Kind == TrackKind.Rotation ? 3 : 2;
@@ -631,6 +647,7 @@ namespace Keshin.Format.Writing
                     var what = $"揺れもの {Label(i, s.Name ?? "")}";
                     Text($"揺れもの {i} 番の名前", s.Name, false);
                     Index($"{what}の根元のノード", s.Root, a.Nodes.Count, "ノード");
+                    Index($"{what}の owner のノード", s.Owner, a.Nodes.Count, "ノード", optional: true);
                     for (var k = 0; k < s.Ignore.Count; k++) Index($"{what}の ignore の {k} 番目", s.Ignore[k], a.Nodes.Count, "ノード");
                     Distinct($"{what}の ignore", s.Ignore, "ノード");
                     if (s.Endpoint is Vector3 endpoint) Vec($"{what}の endpoint", endpoint);

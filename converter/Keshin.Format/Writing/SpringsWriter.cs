@@ -40,6 +40,7 @@ namespace Keshin.Format.Writing
                 { "version", s.Version == PhysBoneVersion.V1_0 ? "1.0" : "1.1" },
                 { "root", Refs.Node(a, s.Root) },
             };
+            if (s.Owner >= 0 && s.Owner != s.Root) o.Add("owner", Refs.Node(a, s.Owner));
             if (s.Ignore.Count > 0)
             {
                 var ignore = new List<object?>();

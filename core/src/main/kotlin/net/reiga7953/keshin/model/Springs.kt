@@ -84,6 +84,8 @@ class Spring(
     val parameter: String?,
     val isAnimated: Boolean,
     val resetWhenDisabled: Boolean,
+    /** PhysBone の部品を持つノード。この物体が隠れている間は動かさない */
+    val owner: Int = root,
 )
 
 enum class ColliderShape { SPHERE, CAPSULE, PLANE }

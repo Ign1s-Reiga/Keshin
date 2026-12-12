@@ -171,12 +171,15 @@ internal static class TestAvatars
     {
         g.Hidden.Add(0);
         g.Disabled.Add(0);
+        g.DisabledSprings.Add(0);
         g.Parameters.Add(new AvatarParameter("Hat", ParamType.Bool) { Saved = true, Synced = true });
         g.Parameters.Add(new AvatarParameter("Smile", ParamType.Float) { Default = 0.5f });
         g.Parameters.Add(new AvatarParameter("Outfit", ParamType.Int) { Default = 2 });
 
         var hatOn = new AnimClip("HatOn", 0f);
         hatOn.Tracks.Add(new Track(TrackKind.Active, 0, new[] { 0f, 1f, Inf, Inf }));
+        // 帽子を出すと髪の揺れものも動き出す（揺れものの部品は 3 番 Spine にある）
+        hatOn.Tracks.Add(new Track(TrackKind.SpringEnabled, 3, new[] { 0f, 1f, Inf, Inf }) { Spring = 0 });
         g.Clips.Add(hatOn);
         var hatBlue = new AnimClip("HatBlue", 1f);
         var swap = new Track(TrackKind.Material, 0, new[] { 0f, 0f, Inf, Inf, 0.5f, 1f, Inf, Inf }) { Slot = 0 };
@@ -230,6 +233,7 @@ internal static class TestAvatars
     {
         var hair = new Spring("Hair", PhysBoneVersion.V1_1, 4)
         {
+            Owner = 3,
             Integration = Integration.Advanced,
             Pull = new SpringValue(0.2f, new[] { 0f, 1f, 0f, 0f, 1f, 0.5f, 0f, 0f }),
             SpringForce = 0.8f,

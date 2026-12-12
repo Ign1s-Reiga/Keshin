@@ -130,6 +130,32 @@ public class KeshinValidatorTest
     }
 
     [Fact]
+    public void ChecksSpringEnabledAndDisabledSprings()
+    {
+        void Toggle(Avatar a, int node, int spring)
+        {
+            a.Springs.Springs[0].Owner = 5;
+            a.Gimmick.Clips[0].Tracks.Add(new Track(TrackKind.SpringEnabled, node, new[] { 0f, 1f, float.PositiveInfinity, float.PositiveInfinity }) { Spring = spring });
+        }
+        var full = TestAvatars.Full();
+        full.Gimmick.DisabledSprings.Add(0);
+        Toggle(full, 5, 0);
+        Assert.Empty(KeshinValidator.Check(full));
+
+        Rejects("ギミックの disabledSprings の 0 番目の番号 1 が範囲外です（揺れものは 1 個）", a => a.Gimmick.DisabledSprings.Add(1));
+        Rejects("ギミックの disabledSprings に同じ揺れもの（0 番）が 2 回あります", a => a.Gimmick.DisabledSprings.AddRange(new[] { 0, 0 }));
+        Rejects("揺れもの 0 番「Hair」の owner のノードの番号 40 が範囲外です", a => a.Springs.Springs[0].Owner = 40);
+        Rejects("アニメーション 0 番「HatOn」の曲線 1 番の揺れものの番号 2 が範囲外です（揺れものは 1 個）", a => Toggle(a, 5, 2));
+        Rejects("アニメーション 0 番「HatOn」の曲線 1 番のノード 7 番は、揺れもの 0 番「Hair」の部品を持つノード（5 番）ではありません", a => Toggle(a, 7, 0));
+        Rejects("アニメーション 0 番「HatOn」の曲線 1 番の 0 番目のキーの値 0.5 は 0 か 1 にします", a =>
+        {
+            Toggle(a, 5, 0);
+            a.Gimmick.Clips[0].Tracks[1].Keys[1] = 0.5f;
+        });
+        Rejects("アニメーション 0 番「HatOn」の曲線 0 番は kind が active なので spring は書けません", a => a.Gimmick.Clips[0].Tracks[0].Spring = 0);
+    }
+
+    [Fact]
     public void ChecksTracks()
     {
         Rejects("アニメーション 0 番「HatOn」の長さ（秒） -1 が範囲外です（0～3600）", a => a.Gimmick.Clips[0].Length = -1f);

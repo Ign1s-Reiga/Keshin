@@ -20,6 +20,7 @@ import kotlin.math.floor
  * アバターのギミック（FX レイヤー）を再生する。Unity の Animator の動きを、よく使われる範囲で真似る。
  *
  * - パラメーターの値で状態が遷移し、状態のアニメーションがノードの表示・シェイプキー・マテリアル・ノードの姿勢を動かす
+ *   （と揺れものの有効・無効）
  * - 遷移には切り替え時間があり、その間は前後の状態を混ぜる
  * - Write Defaults が ON の状態は、動かしていない値を初期値に戻す。OFF なら、そのレイヤーが最後に書いた値を保つ
  * - 上のレイヤーから順に重ね、下のレイヤーほど優先される（Unity と同じ）
@@ -35,6 +36,9 @@ class GimmickRuntime(val avatar: Avatar) {
 
     /** 最初にメッシュを描くノード（gimmick.json の disabled にないもの） */
     private val rendererByDefault = BooleanArray(avatar.nodes.size) { true }.also { a -> for (n in gimmick.disabled) a[n] = false }
+
+    /** 最初に有効な揺れもの（gimmick.json の disabledSprings にないもの） */
+    private val springByDefault = BooleanArray(avatar.springs.springs.size) { true }.also { a -> for (s in gimmick.disabledSprings) a[s] = false }
 
     /** シェイプキーの通し番号順の最初の重み */
     private val morphDefaults = FloatArray(avatar.morphCount).also { out ->
@@ -113,6 +117,7 @@ class GimmickRuntime(val avatar: Avatar) {
         TrackKind.ROTATION -> avatar.nodes[p.target].rest.r.let { floatArrayOf(it.x, it.y, it.z, it.w)[p.component] }
         TrackKind.EULER -> UnitySpace.quatToEuler(avatar.nodes[p.target].rest.r)[p.component]
         TrackKind.SCALE -> avatar.nodes[p.target].rest.s.let { floatArrayOf(it.x, it.y, it.z)[p.component] }
+        TrackKind.SPRING_ENABLED -> if (springByDefault[p.target]) 1f else 0f
     }
 
     // ------------------------------------------------------------------ レイヤー
@@ -258,7 +263,7 @@ class GimmickRuntime(val avatar: Avatar) {
 
     /** 表示や差し替えのような離散値は混ぜずに、半分を超えた側を採る */
     private fun blend(pid: Int, a: Float, b: Float, w: Float): Float = when (props[pid].kind) {
-        TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.MATERIAL -> if (w >= 0.5f) b else a
+        TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.MATERIAL, TrackKind.SPRING_ENABLED -> if (w >= 0.5f) b else a
         else -> a + (b - a) * w
     }
 
@@ -285,6 +290,10 @@ class GimmickRuntime(val avatar: Avatar) {
         val v = propIndex[key(TrackKind.MATERIAL, primitive)]?.let { values[it].toInt() } ?: primitiveDefaults[primitive]
         return if (v in avatar.materials.indices) v else primitiveDefaults[primitive]
     }
+
+    /** 揺れもの（springs.json の番号）の部品が有効か。部品を持つノードが隠れているかは見ない */
+    fun springEnabled(spring: Int): Boolean =
+        propIndex[key(TrackKind.SPRING_ENABLED, spring)]?.let { values[it] > 0.5f } ?: springByDefault[spring]
 
     /** シェイプキーの重み（通し番号順）を out に書く */
     fun morphWeights(out: FloatArray) {

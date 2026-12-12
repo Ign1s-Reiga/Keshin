@@ -14,6 +14,9 @@ namespace Keshin.Format.Model
         /// <summary>最初はメッシュを描かないノード（Unity で Renderer が無効なもの）。メッシュのあるノードだけ</summary>
         public List<int> Disabled { get; } = new List<int>();
 
+        /// <summary>最初は無効な揺れもの（<see cref="SpringSet.Springs"/> の中の位置。Unity で PhysBone が無効なもの）</summary>
+        public List<int> DisabledSprings { get; } = new List<int>();
+
         public List<AvatarParameter> Parameters { get; } = new List<AvatarParameter>();
         public List<AnimClip> Clips { get; } = new List<AnimClip>();
 
@@ -30,7 +33,8 @@ namespace Keshin.Format.Model
 
         /// <summary>何もなければ gimmick.json を書かない</summary>
         public bool IsEmpty =>
-            Hidden.Count == 0 && Disabled.Count == 0 && Parameters.Count == 0 && Clips.Count == 0 && Layers.Count == 0 && Menus.Count == 0 && Expressions.Count == 0 && Poses == null;
+            Hidden.Count == 0 && Disabled.Count == 0 && DisabledSprings.Count == 0 && Parameters.Count == 0 && Clips.Count == 0 && Layers.Count == 0 && Menus.Count == 0 && Expressions.Count == 0
+            && Poses == null;
     }
 
     /// <summary>
@@ -139,6 +143,9 @@ namespace Keshin.Format.Model
 
         /// <summary>ノードの拡縮。成分は x・y・z</summary>
         Scale,
+
+        /// <summary>揺れものの有効・無効。<see cref="Track.Spring"/> の揺れものを、そのノード（揺れものの <see cref="Spring.Owner"/>）で切り替える。値は 0 か 1</summary>
+        SpringEnabled,
     }
 
     /// <summary>
@@ -170,6 +177,9 @@ namespace Keshin.Format.Model
 
         /// <summary>成分。位置・オイラー角・拡縮は 0～2、回転は 0～3。ほかは -1</summary>
         public int Component { get; set; } = -1;
+
+        /// <summary>揺れものの番号（<see cref="SpringSet.Springs"/> の中の位置）。<see cref="TrackKind.SpringEnabled"/> だけ。ほかは -1</summary>
+        public int Spring { get; set; } = -1;
 
         public float[] Keys { get; set; }
     }

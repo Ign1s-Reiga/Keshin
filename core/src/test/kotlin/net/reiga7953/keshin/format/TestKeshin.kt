@@ -146,13 +146,20 @@ class TestKeshin {
         gimmick = obj(
             "hidden" to arr("0-Hat"),
             "disabled" to arr("0-Hat"),
+            "disabledSprings" to arr(0),
             "parameters" to arr(
                 obj("name" to "Hat", "type" to "bool", "saved" to true, "synced" to true),
                 obj("name" to "Smile", "type" to "float", "default" to 0.5f),
                 obj("name" to "Outfit", "type" to "int", "default" to 2),
             ),
             "clips" to arr(
-                obj("name" to "HatOn", "length" to 0, "tracks" to arr(obj("kind" to "active", "node" to "0-Hat", "keys" to arr(0, 1, null, null)))),
+                obj(
+                    "name" to "HatOn", "length" to 0,
+                    "tracks" to arr(
+                        obj("kind" to "active", "node" to "0-Hat", "keys" to arr(0, 1, null, null)),
+                        obj("kind" to "springEnabled", "node" to "3-Spine", "spring" to 0, "keys" to arr(0, 1, null, null)),
+                    ),
+                ),
                 obj(
                     "name" to "HatBlue", "length" to 1,
                     "tracks" to arr(
@@ -217,7 +224,7 @@ class TestKeshin {
         springs = obj(
             "springs" to arr(
                 obj(
-                    "name" to "Hair", "version" to "1.1", "root" to "4-Head", "ignore" to arr("0-Hat"),
+                    "name" to "Hair", "version" to "1.1", "root" to "4-Head", "owner" to "3-Spine", "ignore" to arr("0-Hat"),
                     "integration" to "advanced", "pull" to 0.2f, "pullCurve" to arr(0, 1, 0, 0, 1, 0.5f, 0, 0),
                     "spring" to 0.8f, "gravity" to 0.1f, "radius" to 0.02f, "endpoint" to arr(0, 0.1f, 0),
                     "limit" to obj("type" to "angle", "maxAngle" to 45, "maxAngleCurve" to arr(0, 1, null, null), "rotation" to arr(0, 10, 0)),

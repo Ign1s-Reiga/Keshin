@@ -70,10 +70,11 @@ internal object SpringsReader {
                 l.vec3OrNull("rotation") ?: Vec3.ZERO,
             )
         }
+        val root = s.namedRef("root", nodeNames, "ノード")
         return Spring(
             name = s.text("name", limits.maxStringBytes),
             version = s.choice("version", VERSIONS),
-            root = s.namedRef("root", nodeNames, "ノード"),
+            root = root,
             ignore = s.arrayOrNull("ignore")?.let { arr ->
                 arr.namedRefs(nodeNames, "ノード").also { it.requireDistinct(arr.path, "ノード") }
             } ?: IntArray(0),
@@ -104,6 +105,7 @@ internal object SpringsReader {
             parameter = s.textOrNull("parameter", limits.maxStringBytes, allowEmpty = false),
             isAnimated = s.bool("isAnimated", false),
             resetWhenDisabled = s.bool("resetWhenDisabled", false),
+            owner = s["owner"]?.asNamedRef(s.at("owner"), nodeNames, "ノード") ?: root,
         )
     }
 

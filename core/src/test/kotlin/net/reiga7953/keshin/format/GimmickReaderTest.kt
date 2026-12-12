@@ -38,6 +38,7 @@ class GimmickReaderTest {
     fun checkGimmick(g: Gimmick) {
         assertContentEquals(intArrayOf(0), g.hidden)
         assertContentEquals(intArrayOf(0), g.disabled)
+        assertContentEquals(intArrayOf(0), g.disabledSprings)
         assertEquals(listOf("Hat", "Smile", "Outfit"), g.parameters.map { it.name })
         assertEquals(listOf(ParamType.BOOL, ParamType.FLOAT, ParamType.INT), g.parameters.map { it.type })
         assertEquals(listOf(0f, 0.5f, 2f), g.parameters.map { it.default })
@@ -45,11 +46,16 @@ class GimmickReaderTest {
         assertTrue(!g.parameters[1].saved && !g.parameters[1].synced)
         assertEquals(1, g.paramIndex("Smile"))
 
-        val active = g.clips[0].tracks.single()
+        val (active, spring) = g.clips[0].tracks
         assertEquals(TrackKind.ACTIVE, active.kind)
         assertEquals(0, active.target)
         assertEquals(-1, active.component)
         assertContentEquals(floatArrayOf(0f, 1f, inf, inf), active.keys)
+        // 揺れものの有効: target は揺れものの番号
+        assertEquals(TrackKind.SPRING_ENABLED, spring.kind)
+        assertEquals(0, spring.target)
+        assertEquals(-1, spring.component)
+        assertContentEquals(floatArrayOf(0f, 1f, inf, inf), spring.keys)
         // マテリアルの差し替え: 帽子のプリミティブ（通し番号 1）。値は materials の番号（1 と 2）に直してある
         val material = g.clips[1].tracks.single()
         assertEquals(TrackKind.MATERIAL, material.kind)
@@ -196,6 +202,18 @@ class GimmickReaderTest {
     }
 
     @Test
+    fun rejectsBrokenSpringToggles() {
+        assertRejects("disabledSprings[0] の番号 1 が範囲外です（揺れもの は 1 個）") { gimmick!!["disabledSprings"] = arr(1) }
+        assertRejects("disabledSprings に同じ揺れもの（0 番）が 2 回あります") { gimmick!!["disabledSprings"] = arr(0, 0) }
+        assertRejects("disabledSprings[0] の番号 0 が範囲外です（揺れもの は 0 個）") { springs = null }
+        assertRejects("spring の番号 1 が範囲外です（揺れもの は 1 個）") { track(0, 1)["spring"] = 1 }
+        assertRejects("spring がありません") { track(0, 1).remove("spring") }
+        assertRejects("のノード 4 番は、揺れもの 0 番「Hair」の部品を持つノード（3 番）ではありません") { track(0, 1)["node"] = "4-Head" }
+        assertRejects("の値 0.5 は 0 か 1 にします") { track(0, 1)["keys"] = arr(0, 0.5f, null, null) }
+        assertRejects("spring は書けません（kind が active のとき）") { track(0)["spring"] = 0 }
+    }
+
+    @Test
     fun readsSprings() = checkSprings(KeshinReader.read(TestKeshin().build()).springs)
 
     /** [TestKeshin] の springs.json を読んだ値。C# が書いた見本にも使う */
@@ -204,6 +222,7 @@ class GimmickReaderTest {
         assertEquals("Hair", hair.name)
         assertEquals(PhysBoneVersion.V1_1, hair.version)
         assertEquals(4, hair.root)
+        assertEquals(3, hair.owner)
         assertContentEquals(intArrayOf(0), hair.ignore)
         assertEquals(Vec3(0f, 0.1f, 0f), hair.endpoint)
         assertEquals(MultiChild.IGNORE, hair.multiChild)
@@ -243,6 +262,9 @@ class GimmickReaderTest {
         assertRejects("version の値 \"2.0\" は使えません") { spring(this)["version"] = "2.0" }
         assertRejects("version がありません") { spring(this).remove("version") }
         assertRejects("の名前が、ノード 4 番の名前 \"Head\" と合いません") { spring(this)["root"] = "4-Neck" }
+        assertRejects("owner の参照 \"3-Neck\" の名前が、ノード 3 番の名前 \"Spine\" と合いません") { spring(this)["owner"] = "3-Neck" }
+        // owner が無ければ根元（4 番 Head）が部品を持つので、3 番 Spine で切り替える曲線は合わない
+        assertRejects("のノード 3 番は、揺れもの 0 番「Hair」の部品を持つノード（4 番）ではありません") { spring(this).remove("owner") }
         assertRejects("colliders[0] の番号 5 が範囲外です") { spring(this)["colliders"] = arr(5) }
         assertRejects("colliders に同じコライダー（0 番）が 2 回あります") { spring(this)["colliders"] = arr(0, 0) }
         assertRejects("pullCurve[4] が範囲外です") { spring(this)["pullCurve"] = arr(0, 1, 0, 0, 1.5f, 1, 0, 0) }

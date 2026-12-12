@@ -73,4 +73,19 @@ public class SpringsWriterTest
         Assert.Equal("capsule", root.GetProperty("colliders")[1].GetProperty("shape").GetString());
         Assert.Equal(new[] { "all", "self", "others", "none" }, Enum.GetValues<Permission>().Select(SpringsWriter.PermissionName));
     }
+
+    /// <summary>部品を持つノードは、根元と違うときだけ根元の次に書く</summary>
+    [Fact]
+    public void WritesTheOwnerOnlyWhenItIsNotTheRoot()
+    {
+        var a = TestAvatars.TwoBone();
+        a.Springs.Springs.Add(new Spring("A", PhysBoneVersion.V1_1, 0) { Owner = 1 });
+        a.Springs.Springs.Add(new Spring("B", PhysBoneVersion.V1_1, 0) { Owner = 0 });
+        a.Springs.Springs.Add(new Spring("C", PhysBoneVersion.V1_1, 0));
+        var springs = JsonDocument.Parse(SpringsWriter.Write(a)).RootElement.GetProperty("springs");
+        Assert.Equal(new[] { "name", "version", "root", "owner" }, springs[0].EnumerateObject().Take(4).Select(p => p.Name));
+        Assert.Equal("1-tip", springs[0].GetProperty("owner").GetString());
+        Assert.False(springs[1].TryGetProperty("owner", out _));
+        Assert.False(springs[2].TryGetProperty("owner", out _));
+    }
 }

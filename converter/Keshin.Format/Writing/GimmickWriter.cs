@@ -30,6 +30,7 @@ namespace Keshin.Format.Writing
                 var o = new JsonObject();
                 AddNodes(o, "hidden", g.Hidden);
                 AddNodes(o, "disabled", g.Disabled);
+                if (g.DisabledSprings.Count > 0) o.Add("disabledSprings", Refs.Ints(g.DisabledSprings));
                 AddList(o, "parameters", g.Parameters, Parameter);
                 AddList(o, "clips", g.Clips, Clip);
                 AddList(o, "layers", g.Layers, Layer);
@@ -93,6 +94,9 @@ namespace Keshin.Format.Writing
                     case TrackKind.Euler:
                     case TrackKind.Scale:
                         o.Add("component", t.Component);
+                        break;
+                    case TrackKind.SpringEnabled:
+                        o.Add("spring", t.Spring);
                         break;
                 }
                 o.Add("keys", Refs.Keys(t.Keys));
@@ -217,6 +221,7 @@ namespace Keshin.Format.Writing
             TrackKind.Rotation => "rotation",
             TrackKind.Euler => "euler",
             TrackKind.Scale => "scale",
+            TrackKind.SpringEnabled => "springEnabled",
             _ => throw new ArgumentOutOfRangeException(nameof(k)),
         };
 

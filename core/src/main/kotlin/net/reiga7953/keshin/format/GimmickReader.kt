@@ -17,6 +17,7 @@ import net.reiga7953.keshin.model.Motion
 import net.reiga7953.keshin.model.ParamType
 import net.reiga7953.keshin.model.PoseItem
 import net.reiga7953.keshin.model.Poses
+import net.reiga7953.keshin.model.Spring
 import net.reiga7953.keshin.model.Track
 import net.reiga7953.keshin.model.TrackKind
 import net.reiga7953.keshin.model.Transition
@@ -27,15 +28,16 @@ import kotlin.math.round
  * 名前付きの参照は、ノードの番号・シェイプキーの通し番号・プリミティブの通し番号に直し、
  * マテリアルの差し替えのキーの値は materials の番号に直しておく。
  * 寝姿勢が指すモーションが motions.json にあるかは、両方を読んだあと [KeshinReader] が確かめる。
+ * 揺れものを指すもの（`disabledSprings` と `springEnabled` の曲線）は、先に読んだ springs.json と照らし合わせる。
  */
 internal object GimmickReader {
     const val SOURCE = "gimmick.json"
 
-    fun read(bytes: ByteArray, glb: GlbModel, iconCount: Int, limits: KeshinLimits): Gimmick =
-        GimmickParser(glb, iconCount, limits).parse(StrictJson.parse(bytes, SOURCE))
+    fun read(bytes: ByteArray, glb: GlbModel, iconCount: Int, springs: List<Spring>, limits: KeshinLimits): Gimmick =
+        GimmickParser(glb, iconCount, springs, limits).parse(StrictJson.parse(bytes, SOURCE))
 }
 
-private class GimmickParser(private val glb: GlbModel, private val iconCount: Int, private val limits: KeshinLimits) {
+private class GimmickParser(private val glb: GlbModel, private val iconCount: Int, private val springs: List<Spring>, private val limits: KeshinLimits) {
     private var paramCount = 0
     private var clipCount = 0
 
@@ -48,6 +50,9 @@ private class GimmickParser(private val glb: GlbModel, private val iconCount: In
                 nodes.requireDistinct(arr.path, "ノード")
                 nodes.forEachIndexed { i, n -> if (glb.nodes[n].mesh < 0) reject("${arr.at(i)} のノード $n 番にはメッシュがありません") }
             }
+        } ?: IntArray(0)
+        val disabledSprings = o.arrayOrNull("disabledSprings")?.let { arr ->
+            arr.indexArray(springs.size, "揺れもの").also { it.requireDistinct(arr.path, "揺れもの") }
         } ?: IntArray(0)
         val parameters = readParameters(o)
         paramCount = parameters.size
@@ -66,7 +71,7 @@ private class GimmickParser(private val glb: GlbModel, private val iconCount: In
             )
         } ?: emptyList()
         val poses = o.objOrNull("poses")?.let { readPoses(it, parameters) }
-        return Gimmick(hidden, parameters, clips, layers, menus, expressions, disabled, poses)
+        return Gimmick(hidden, parameters, clips, layers, menus, expressions, disabled, poses, disabledSprings)
     }
 
     private fun readPoses(p: JsonObject, parameters: List<AvatarParameter>): Poses {
@@ -123,7 +128,7 @@ private class GimmickParser(private val glb: GlbModel, private val iconCount: In
         val kindName = t.string("kind")
         val node = t.namedRef("node", glb.nodeNames, "ノード")
         val why = "kind が $kindName のとき"
-        val extra = mutableListOf("morph", "slot", "materials", "component")
+        val extra = mutableListOf("morph", "slot", "materials", "component", "spring")
         var target = node
         var component = -1
         var materials: IntArray? = null
@@ -151,6 +156,12 @@ private class GimmickParser(private val glb: GlbModel, private val iconCount: In
                 component = t.int("component", 0..3)
                 extra -= "component"
             }
+            TrackKind.SPRING_ENABLED -> {
+                target = t.index("spring", springs.size, "揺れもの")
+                val owner = springs[target].owner
+                if (owner != node) reject("${t.at("node")} のノード $node 番は、揺れもの $target 番「${springs[target].name}」の部品を持つノード（$owner 番）ではありません")
+                extra -= "spring"
+            }
         }
         t.forbid(extra, why)
 
@@ -161,7 +172,7 @@ private class GimmickParser(private val glb: GlbModel, private val iconCount: In
             val v = keys[i]
             val where = keysArray.at(i)
             when (kind) {
-                TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED -> if (v != 0f && v != 1f) reject("$where の値 $v は 0 か 1 にします")
+                TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.SPRING_ENABLED -> if (v != 0f && v != 1f) reject("$where の値 $v は 0 か 1 にします")
                 TrackKind.MORPH -> if (v !in 0f..1f) reject("$where の値 $v は 0〜1 にします")
                 TrackKind.MATERIAL -> {
                     val list = materials!!
@@ -257,6 +268,7 @@ private class GimmickParser(private val glb: GlbModel, private val iconCount: In
             "morph" to TrackKind.MORPH, "material" to TrackKind.MATERIAL,
             "position" to TrackKind.POSITION, "rotation" to TrackKind.ROTATION,
             "euler" to TrackKind.EULER, "scale" to TrackKind.SCALE,
+            "springEnabled" to TrackKind.SPRING_ENABLED,
         )
         val CONDITION_MODES = mapOf(
             "if" to ConditionMode.IF, "ifNot" to ConditionMode.IF_NOT,

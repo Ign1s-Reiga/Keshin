@@ -19,6 +19,8 @@ class Gimmick(
     val disabled: IntArray = IntArray(0),
     /** 寝姿勢（ごろ寝など）。なければ null */
     val poses: Poses? = null,
+    /** 最初は無効な揺れもの（springs.json の中の番号。Unity で PhysBone が無効なもの） */
+    val disabledSprings: IntArray = IntArray(0),
 ) {
     fun paramIndex(name: String): Int = parameters.indexOfFirst { it.name == name }
 
@@ -82,6 +84,9 @@ enum class TrackKind {
 
     /** ノードの拡縮。component は x・y・z */
     SCALE,
+
+    /** 揺れものの有効・無効。target は揺れものの番号（springs.json）、値は 0 か 1 */
+    SPRING_ENABLED,
 }
 
 /**

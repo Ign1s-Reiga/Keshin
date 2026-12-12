@@ -114,6 +114,9 @@ namespace Keshin.Format.Model
         /// <summary>鎖の根元のノード</summary>
         public int Root { get; set; }
 
+        /// <summary>PhysBone の部品を持つノード。-1 なら根元と同じ。この物体が隠れている間は動かさない</summary>
+        public int Owner { get; set; } = -1;
+
         /// <summary>揺らさないノード（子孫も）</summary>
         public List<int> Ignore { get; } = new List<int>();
 

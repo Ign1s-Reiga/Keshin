@@ -60,7 +60,7 @@ public class GimmickWriterTest
     [Fact]
     public void WritesTheNamesOfEveryKind()
     {
-        Assert.Equal(new[] { "active", "rendererEnabled", "morph", "material", "position", "rotation", "euler", "scale" },
+        Assert.Equal(new[] { "active", "rendererEnabled", "morph", "material", "position", "rotation", "euler", "scale", "springEnabled" },
             Enum.GetValues<TrackKind>().Select(GimmickWriter.KindName));
         Assert.Equal(new[] { "if", "ifNot", "greater", "less", "equals", "notEqual" }, Enum.GetValues<ConditionMode>().Select(GimmickWriter.ModeName));
         Assert.Equal(new[] { "button", "toggle", "subMenu", "twoAxis", "fourAxis", "radial" }, Enum.GetValues<ControlType>().Select(GimmickWriter.ControlName));
@@ -81,6 +81,22 @@ public class GimmickWriterTest
         g.Poses.Items.Add(new PoseItem(5, "pose.5") { TimeParameter = 1 });
         Assert.Equal(
             """{"hidden":["1-tip"],"disabled":["2-plate"],"parameters":[{"name":"Lie","type":"int"},{"name":"Adjust","type":"float"}],"poses":{"parameter":0,"items":[{"value":1,"motion":"pose.1"},{"value":5,"motion":"pose.5","timeParameter":1}]}}""",
+            Encoding.UTF8.GetString(GimmickWriter.Write(a)));
+    }
+
+    [Fact]
+    public void WritesDisabledSpringsAfterDisabledAndTheSpringOfATrack()
+    {
+        var a = TestAvatars.TwoBone();
+        a.Springs.Springs.Add(new Spring("Hair", PhysBoneVersion.V1_1, 0) { Owner = 1 });
+        var g = a.Gimmick;
+        g.Disabled.Add(2);
+        g.DisabledSprings.Add(0);
+        var on = new AnimClip("On", 0f);
+        on.Tracks.Add(new Track(TrackKind.SpringEnabled, 1, new[] { 0f, 1f, Inf, Inf }) { Spring = 0 });
+        g.Clips.Add(on);
+        Assert.Equal(
+            """{"disabled":["2-plate"],"disabledSprings":[0],"clips":[{"name":"On","length":0,"tracks":[{"kind":"springEnabled","node":"1-tip","spring":0,"keys":[0,1,null,null]}]}]}""",
             Encoding.UTF8.GetString(GimmickWriter.Write(a)));
     }
 

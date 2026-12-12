@@ -197,6 +197,18 @@ class GimmickRuntimeTest {
     }
 
     @Test
+    fun disabledSpringStartsOffUntilACurveEnablesIt() {
+        // 見本の髪の揺れものは最初は無効で、帽子を出すアニメーションが有効にする
+        val g = GimmickRuntime(net.reiga7953.keshin.format.KeshinReader.read(net.reiga7953.keshin.format.TestKeshin().build()))
+        g.update(0.016f)
+        assertFalse(g.springEnabled(0), "最初は無効")
+        g.setParam("Hat", 1f); g.update(0.016f)
+        assertTrue(g.springEnabled(0))
+        g.setParam("Hat", 0f); g.update(0.016f)
+        assertFalse(g.springEnabled(0), "Write Defaults で最初の値（無効）に戻る")
+    }
+
+    @Test
     fun boneAnimationRotatesHat() {
         val a = gimmickAvatar()
         val g = GimmickRuntime(a)
