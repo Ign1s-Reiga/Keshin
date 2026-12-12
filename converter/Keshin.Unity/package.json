@@ -1,9 +1,9 @@
 {
   "name": "net.reiga7953.keshin",
-  "displayName": "Keshin Exporter",
+  "displayName": "ConvertVRCAtoKeshin",
   "version": "0.1.0",
   "unity": "2022.3",
-  "description": "VRChat のアバターを、Minecraft Mod「Keshin」のアバター（.keshin）に書き出す。メニュー「Keshin / 書き出し」",
+  "description": "VRChat のアバターを、Minecraft Mod「Keshin」のアバター（.keshin）に書き出す。メニュー「ConvertVRCAtoKeshin / 書き出し」",
   "author": {
     "name": "re1ga",
     "url": "https://github.com/Ign1s-Reiga"

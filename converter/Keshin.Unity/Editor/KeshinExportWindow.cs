@@ -8,7 +8,7 @@ using UnityEngine;
 namespace Keshin.Unity
 {
     /// <summary>
-    /// メニュー「Keshin / 書き出し」の画面（設計書「Unity アドオンの作り方」）。
+    /// メニュー「ConvertVRCAtoKeshin / 書き出し」の画面（設計書「Unity アドオンの作り方」）。
     /// アバター・名前・作者・基準身長・利用規約の申告・状態ごとのモーション・書き出し先を選び、結果（大きさ・注意・上限超え）を見せる
     /// </summary>
     public sealed class KeshinExportWindow : EditorWindow
@@ -33,10 +33,10 @@ namespace Keshin.Unity
         private MessageType messageType;
         private List<string> details = new List<string>();
 
-        [MenuItem("Keshin/書き出し")]
+        [MenuItem("ConvertVRCAtoKeshin/書き出し")]
         public static void Open()
         {
-            var w = GetWindow<KeshinExportWindow>("Keshin 書き出し");
+            var w = GetWindow<KeshinExportWindow>("ConvertVRCAtoKeshin");
             w.minSize = new Vector2(420, 480);
             if (w.avatar == null) w.SetAvatar(FromSelection());
         }
@@ -151,7 +151,7 @@ namespace Keshin.Unity
             details.Clear();
             try
             {
-                EditorUtility.DisplayProgressBar("Keshin", "書き出しています…", 0.5f);
+                EditorUtility.DisplayProgressBar("ConvertVRCAtoKeshin", "書き出しています…", 0.5f);
                 var result = KeshinExporter.Export(avatar, settings);
                 File.WriteAllBytes(path, result.File);
                 var a = result.Avatar;
