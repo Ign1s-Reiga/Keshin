@@ -147,12 +147,12 @@ data class AvatarRulesS2C(
 
     /** 読み込みの上限。届いた値はサーバー設定で選べる範囲に収める（壊れた値やおかしなサーバー対策） */
     fun limits(): KeshinLimits = KeshinLimits.DEFAULT.copy(
-        maxFileBytes = maxAvatarBytes.coerceIn(64 * 1024, 230 * 1024 * 1024),
-        maxTriangles = maxTriangles.coerceIn(1_000, 500_000),
+        maxFileBytes = maxAvatarBytes.coerceIn(AVATAR_KIB_RANGE.first * 1024, AVATAR_KIB_RANGE.last * 1024),
+        maxTriangles = maxTriangles.coerceIn(TRIANGLE_RANGE.first, TRIANGLE_RANGE.last),
         maxMeshes = maxMeshes.coerceIn(16, 4096),
         maxMaterials = maxMaterials.coerceIn(16, 4096),
         maxTextures = maxTextures.coerceIn(8, 4096),
-        maxTextureMemoryBytes = maxTextureMemoryMiB.coerceIn(16, 2048) * 1024L * 1024L,
+        maxTextureMemoryBytes = maxTextureMemoryMiB.coerceIn(TEXTURE_MIB_RANGE.first, TEXTURE_MIB_RANGE.last) * 1024L * 1024L,
         maxSpringChains = maxSpringChains.coerceIn(SPRING_RANGE.first, SPRING_RANGE.last),
         maxColliders = maxColliders.coerceIn(SPRING_RANGE.first, SPRING_RANGE.last),
     )
@@ -162,6 +162,15 @@ data class AvatarRulesS2C(
 
         /** 揺れものとコライダーの数の上限に選べる範囲 */
         val SPRING_RANGE = 4..1024
+
+        /** アバターの大きさ（KiB）の上限に選べる範囲。上は P2P の目録に書ける大きさ（AvatarManifest.MAX_FILE） */
+        val AVATAR_KIB_RANGE = 64..(AvatarManifest.MAX_FILE / 1024).toInt()
+
+        /** ポリゴン数の上限に選べる範囲 */
+        val TRIANGLE_RANGE = 1_000..2_000_000
+
+        /** テクスチャのメモリ（MiB）の上限に選べる範囲 */
+        val TEXTURE_MIB_RANGE = 16..4096
 
         val CODEC = codec<AvatarRulesS2C>(
             { b, p ->

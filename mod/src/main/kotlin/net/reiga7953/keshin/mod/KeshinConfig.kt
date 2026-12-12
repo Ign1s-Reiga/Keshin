@@ -32,11 +32,11 @@ object KeshinConfig {
 
     val MAX_AVATAR_KIB: ModConfigSpec.IntValue = BUILDER
         .comment("1 アバターの最大サイズ（KiB）。本体は P2P で配るので、サーバーの回線には関係しない")
-        .defineInRange("maxAvatarKiB", 100 * 1024, 64, 230 * 1024)
+        .defineInRange("maxAvatarKiB", 100 * 1024, AvatarRulesS2C.AVATAR_KIB_RANGE.first, AvatarRulesS2C.AVATAR_KIB_RANGE.last)
 
     val MAX_TRIANGLES: ModConfigSpec.IntValue = BUILDER
-        .comment("1 アバターの最大ポリゴン数")
-        .defineInRange("maxTriangles", 70_000, 1_000, 500_000)
+        .comment("1 アバターの最大ポリゴン数（ギミックで出す衣装も含む）")
+        .defineInRange("maxTriangles", 70_000, AvatarRulesS2C.TRIANGLE_RANGE.first, AvatarRulesS2C.TRIANGLE_RANGE.last)
 
     val MAX_MESHES: ModConfigSpec.IntValue = BUILDER
         .comment("メッシュ（物体 × マテリアル枠）の数の上限")
@@ -51,8 +51,8 @@ object KeshinConfig {
         .defineInRange("maxTextures", 512, 8, 4096)
 
     val MAX_TEXTURE_MEMORY_MIB: ModConfigSpec.IntValue = BUILDER
-        .comment("テクスチャを展開したときのメモリの合計の上限（MiB）")
-        .defineInRange("maxTextureMemoryMiB", 256, 16, 2048)
+        .comment("テクスチャを展開したときのメモリの合計の上限（MiB。ギミックで出す衣装の分も含む。クライアントは見えている物の分だけ展開する）")
+        .defineInRange("maxTextureMemoryMiB", 256, AvatarRulesS2C.TEXTURE_MIB_RANGE.first, AvatarRulesS2C.TEXTURE_MIB_RANGE.last)
 
     val MAX_SPRING_CHAINS: ModConfigSpec.IntValue = BUILDER
         .comment("揺れもの（VRChat の PhysBone 1 つが 1 つ）の数の上限。毎フレーム計算するので、増やすと重くなる")

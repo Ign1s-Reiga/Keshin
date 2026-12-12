@@ -87,7 +87,8 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
 object ClientAvatarManager {
     private const val UPLOAD_CHUNKS_PER_TICK = 4
     private const val CACHE_BYTES = 2L * 1024 * 1024 * 1024
-    private const val MAX_DOWNLOAD_BYTES = 230 * 1024 * 1024
+    /** サーバーから受け取る本体の大きさの上限。サーバー設定で選べるいちばん大きな値と同じ */
+    private val MAX_DOWNLOAD_BYTES = AvatarRulesS2C.AVATAR_KIB_RANGE.last * 1024
     private const val FALLBACK_MS = 10_000L
 
     private val root get() = Minecraft.getInstance().gameDirectory.toPath().resolve("keshin")
