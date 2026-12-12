@@ -108,6 +108,7 @@ namespace Keshin.Unity
                 if (fx != null && (fx.Fx != null || fx.Menu != null)) GimmickBuilder.Build(fx, reader, springOf, warnings);
 
                 if (settings.Motions.Any(m => m != null)) MotionBaker.Bake(clone, reader, settings.Motions, warnings);
+                if (fx != null) HandShapeBaker.Bake(clone, reader, fx, warnings);
 
                 Images(reader, settings.Png, settings.TextureMemoryMiB, warnings);
                 var height = settings.Height ?? K.AvatarGeometry.RestHeight(a);
