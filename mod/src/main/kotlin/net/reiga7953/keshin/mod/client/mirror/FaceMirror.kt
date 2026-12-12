@@ -2,16 +2,25 @@ package net.reiga7953.keshin.mod.client.mirror
 
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.util.Mth
+import net.minecraft.world.entity.player.Player
 import net.minecraft.world.phys.Vec3
+import net.reiga7953.keshin.anim.HeadFrame
+import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
+import net.reiga7953.keshin.mod.client.LoadedAvatar
+import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
+import net.reiga7953.keshin.scale.HeightScale
 import org.joml.Matrix4f
 import org.joml.Vector4f
 import kotlin.math.cos
 import kotlin.math.sin
+import net.reiga7953.keshin.math.Vec3 as ModelVec3
 
 /**
  * フェイスミラー。顔の前に置いたカメラから自分だけを描き、画面の右上に左右反転して出す。
- * カメラは視線の水平の向きについて回り、上下の向きには付いていかない。ActionMenu の「ミラー」で切り替える。
+ * カメラはアバターの頭の骨に付けて、うつむいても見上げても首をかしげても顔の正面から映す（[HeadFrame]）。
+ * アバターを着ていなければ視線（上下も含む）に付ける。ActionMenu の「ミラー」で切り替える。
  */
 object FaceMirror {
     /** 画面に出す大きさ（GUI の単位） */
@@ -26,6 +35,12 @@ object FaceMirror {
 
     /** 縦の視野角。0.7 m 先で 0.45 m ほど（顔と肩）が入る */
     private const val FOV = 36f
+
+    /** 顔より前で描く奥行き（m）。うつむいたときに、カメラと顔のあいだに入る胸を描かない */
+    private const val FRONT = 0.2
+
+    /** 顔より奥で描く奥行き（m） */
+    private const val BACK = 1.5
     private val BACKGROUND = Vector4f(0.12f, 0.13f, 0.16f, 1f)
 
     var enabled = false
@@ -48,14 +63,43 @@ object FaceMirror {
         val player = mc.player ?: return
         val pixels = SIZE * mc.window.guiScale * SUPERSAMPLE
         val v = view ?: OffscreenView("face mirror").also { view = it }
-        val eye = player.getEyePosition(partialTick)
-        val yaw = Math.toRadians(player.getViewYRot(partialTick).toDouble())
-        // Minecraft の向き 0 は +Z（南）。前は (−sin, 0, cos)
-        val forward = Vec3(-sin(yaw), 0.0, cos(yaw))
-        val camera = eye.add(forward.scale(DISTANCE * player.scale))
-        val rotation = Matrix4f().lookAlong(-forward.x.toFloat(), 0f, -forward.z.toFloat(), 0f, 1f, 0f)
-        val projection = OffscreenView.perspective(FOV, 1f, 0.05f, 8f)
+        val head = ClientAvatarManager.loaded[player.uuid]?.let { headFrame(it, player, partialTick) } ?: viewFrame(player, partialTick)
+        val scale = player.scale.toDouble()
+        val camera = head.face.add(head.forward.scale(DISTANCE * scale))
+        val f = head.forward
+        val u = head.up
+        val rotation = Matrix4f().lookAlong(-f.x.toFloat(), -f.y.toFloat(), -f.z.toFloat(), u.x.toFloat(), u.y.toFloat(), u.z.toFloat())
+        val projection = OffscreenView.perspective(FOV, 1f, ((DISTANCE - FRONT) * scale).toFloat(), ((DISTANCE + BACK) * scale).toFloat())
         v.render(pixels, pixels, camera, rotation, projection, listOf(player), partialTick, BACKGROUND)
+    }
+
+    /** 顔の位置と、顔の前・上の向き（ワールド） */
+    private class Frame(val face: Vec3, val forward: Vec3, val up: Vec3)
+
+    /**
+     * アバターの頭の骨から。姿勢はこのフレームの分を先に計算する（同じフレームでもう一度描くときは計算しない）。
+     * モデル空間からワールドへは、描くときと同じ置き方（[AvatarRenderHook.applyModelTransform]）で直し、しゃがんだときの下げ幅（2/16 ブロック）も入れる
+     */
+    private fun headFrame(avatar: LoadedAvatar, player: Player, partialTick: Float): Frame? {
+        AvatarRenderHook.pose(avatar, player, partialTick)
+        val driver = avatar.driver
+        val head = HeadFrame.of(avatar.avatar, driver.skinned.skinner, driver.rig, avatar.eyeHeight) ?: return null
+        val bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot)
+        val body = Quat.axisAngle(ModelVec3.UP, Math.toRadians(-bodyYaw.toDouble()).toFloat())
+        val s = player.scale * HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
+        val feet = player.getPosition(partialTick).add(0.0, if (player.isCrouching) -2.0 / 16.0 * player.scale else 0.0, 0.0)
+        val face = body.rotate(head.face * s)
+        fun world(v: ModelVec3) = body.rotate(v).let { Vec3(it.x.toDouble(), it.y.toDouble(), it.z.toDouble()) }
+        return Frame(feet.add(face.x.toDouble(), face.y.toDouble(), face.z.toDouble()), world(head.forward), world(head.up))
+    }
+
+    /** 視線から（アバターを着ていないとき）。Minecraft の向き 0 は +Z（南）で、上下の向きは正で下 */
+    private fun viewFrame(player: Player, partialTick: Float): Frame {
+        val yaw = Math.toRadians(player.getViewYRot(partialTick).toDouble())
+        val pitch = Math.toRadians(player.getViewXRot(partialTick).toDouble())
+        val forward = Vec3(-sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
+        val up = Vec3(-sin(yaw) * sin(pitch), cos(pitch), cos(yaw) * sin(pitch))
+        return Frame(player.getEyePosition(partialTick), forward, up)
     }
 
     /** HUD に出す */

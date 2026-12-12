@@ -139,11 +139,12 @@ object TestAvatars {
 
     /**
      * T ポーズの最小限の人型。身長はおよそ 1.6 m。+Z が前、+X がアバターの左。
-     * 0〜16 番が骨、17 番がメッシュを持つノード。スキンの骨の番号はノードの番号と同じ。
+     * 0〜16 番が骨、その次がメッシュを持つノード。スキンの骨の番号はノードの番号と同じ。
+     * [eyes] なら、17・18 番に目の骨（頭から (±0.03, 0.06, 0.07)）を足し、メッシュのノードは 19 番になる。
      * [primitive] を渡さなければ、左手の先・頭・腰に 1 頂点ずつの三角形 1 枚
      */
-    fun humanoid(primitive: Primitive? = null): Avatar {
-        val specs = listOf(
+    fun humanoid(primitive: Primitive? = null, eyes: Boolean = false): Avatar {
+        val bones = listOf(
             Triple("Hips", -1, Vec3(0f, 0.9f, 0f)),
             Triple("Spine", 0, Vec3(0f, 0.1f, 0f)),
             Triple("Chest", 1, Vec3(0f, 0.15f, 0f)),
@@ -162,6 +163,7 @@ object TestAvatars {
             Triple("Lower_leg.R", 14, Vec3(0f, -0.42f, 0f)),
             Triple("Foot.R", 15, Vec3(0f, -0.4f, 0f)),
         )
+        val specs = if (eyes) bones + listOf(Triple("Eye.L", 4, Vec3(0.03f, 0.06f, 0.07f)), Triple("Eye.R", 4, Vec3(-0.03f, 0.06f, 0.07f))) else bones
         val humans = mapOf(
             "Hips" to HumanBone.HIPS, "Spine" to HumanBone.SPINE, "Chest" to HumanBone.CHEST,
             "Neck" to HumanBone.NECK, "Head" to HumanBone.HEAD,
@@ -169,6 +171,7 @@ object TestAvatars {
             "Upper_arm.R" to HumanBone.RIGHT_UPPER_ARM, "Lower_arm.R" to HumanBone.RIGHT_LOWER_ARM, "Hand.R" to HumanBone.RIGHT_HAND,
             "Upper_leg.L" to HumanBone.LEFT_UPPER_LEG, "Lower_leg.L" to HumanBone.LEFT_LOWER_LEG, "Foot.L" to HumanBone.LEFT_FOOT,
             "Upper_leg.R" to HumanBone.RIGHT_UPPER_LEG, "Lower_leg.R" to HumanBone.RIGHT_LOWER_LEG, "Foot.R" to HumanBone.RIGHT_FOOT,
+            "Eye.L" to HumanBone.LEFT_EYE, "Eye.R" to HumanBone.RIGHT_EYE,
         )
         // 左手の先に 1 頂点、頭に 1 頂点、腰に 1 頂点
         val triangle = primitive ?: Primitive(
@@ -186,7 +189,7 @@ object TestAvatars {
         val nodeSpecs = specs.map { (name, parent, t) -> NodeSpec(name, parent, Transform(t)) } + NodeSpec("Body", -1, Transform.IDENTITY)
         val humanoid = specs.withIndex().associate { (i, s) -> humans.getValue(s.first) to i }
         return build(
-            "humanoid", 1.6f, nodeSpecs, meshNode = 17, joints = IntArray(17) { it }, primitive = triangle,
+            "humanoid", 1.6f, nodeSpecs, meshNode = specs.size, joints = IntArray(17) { it }, primitive = triangle,
             humanoid = humanoid, materials = listOf(material("skin")),
         )
     }
