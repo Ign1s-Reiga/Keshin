@@ -31,7 +31,8 @@ object ActionMenuController {
     /** アイコン名が "avatar:" で始まるときは、自分のアバターに入っているアイコン（番号） */
     const val AVATAR_ICON = "avatar:"
 
-    private val HEIGHTS = listOf(0.8f, 1.2f, 1.45f, 1.6f, 1.8f, 2.5f, 4.0f)
+    /** 選べる身長（m）。ActionMenu とアバター選択画面で使う */
+    val HEIGHTS = listOf(0.8f, 1.2f, 1.45f, 1.6f, 1.8f, 2.5f, 4.0f)
 
     /** ボタン（押している間だけ値が入る）を戻すまでの tick 数 */
     private const val BUTTON_TICKS = 10

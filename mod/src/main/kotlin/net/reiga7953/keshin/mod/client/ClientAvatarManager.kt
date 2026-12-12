@@ -137,9 +137,23 @@ object ClientAvatarManager {
     val self: LoadedAvatar?
         get() = Minecraft.getInstance().player?.uuid?.let { loaded[it] }
 
+    /** 着ているアバターのファイル（元のスキンなら null）。アバター選択画面で、どの行を着ているかを出すのに使う */
+    var selectedEntry: LocalAvatarFolder.Entry? = null
+        private set
+
+    /** 読み込み中のアバターのファイル。読み終えるか、読めなかったら null に戻す */
+    var loadingEntry: LocalAvatarFolder.Entry? = null
+        private set
+
+    /** 最後に出したメッセージと、出した時刻（ミリ秒）。画面を開いているとアクションバーが見えないので、画面にも出す */
+    var lastMessage: Component? = null
+        private set
+    var lastMessageAt = 0L
+        private set
+
     // ------------------------------------------------------------------ 自分のアバター
 
-    /** ActionMenu から呼ぶ。null ならバニラのスキンに戻す。 */
+    /** ActionMenu とアバター選択画面から呼ぶ。null ならバニラのスキンに戻す。 */
     fun select(entry: LocalAvatarFolder.Entry?) {
         val mc = Minecraft.getInstance()
         val selfId = mc.player?.uuid ?: return
@@ -147,29 +161,37 @@ object ClientAvatarManager {
             saveParams()
             mine?.let { ClientP2p.forget(it.manifest.id) }
             mine = null; uploadBytes = null; uploadQueue.clear()
+            selectedEntry = null; loadingEntry = null
             loaded.remove(selfId)?.close()
             ClientNetwork.sendToServer(AvatarPublishC2S(ByteArray(0)))
             return
         }
         val r = rules
+        loadingEntry = entry
+        // 読み終えたか、読めなかったとき（描画スレッドで呼ぶ）。あとから別のアバターを選んでいれば、そちらの表示は残す
+        fun finished() {
+            if (loadingEntry == entry) loadingEntry = null
+        }
         loader.execute {
             try {
                 val bytes = Files.readAllBytes(entry.path)
                 // ほかの人が表示できるかを、サーバーの決まりで先に確かめる
                 val avatar = KeshinReader.read(bytes, r.limits())
                 if (r.requireLicenseConfirmed && !avatar.meta.licenseConfirmed) {
-                    mc.execute { toast("message.keshin.license_required") }
+                    mc.execute { finished(); toast("message.keshin.license_required") }
                     return@execute
                 }
                 cache.write(bytes)
                 val manifest = AvatarManifest.build(bytes)
                 val manifestBytes = manifest.encode()
                 mc.execute {
+                    finished()
                     if (manifestBytes.size > MAX_MANIFEST_BYTES) {
                         toast("message.keshin.avatar_too_large", bytes.size / (1024 * 1024)); return@execute
                     }
                     saveParams()
                     mine = Mine(manifest)
+                    selectedEntry = entry
                     val la = LoadedAvatar(manifest.id, avatar, own = true)
                     loadParams(la)
                     loadSettings(la)
@@ -179,10 +201,10 @@ object ClientAvatarManager {
                     toast("message.keshin.avatar_selected", avatar.meta.name)
                 }
             } catch (e: KeshinFormatException) {
-                mc.execute { toast("message.keshin.avatar_invalid", e.message ?: "") }
+                mc.execute { finished(); toast("message.keshin.avatar_invalid", e.message ?: "") }
             } catch (e: Exception) {
                 KeshinMod.LOGGER.error("アバターを読めませんでした: {}", entry.path, e)
-                mc.execute { toast("message.keshin.avatar_invalid", e.toString()) }
+                mc.execute { finished(); toast("message.keshin.avatar_invalid", e.toString()) }
             }
         }
     }
@@ -539,7 +561,10 @@ object ClientAvatarManager {
     }
 
     fun toast(key: String, vararg args: Any) {
+        val message = Component.translatable(key, *args)
+        lastMessage = message
+        lastMessageAt = System.currentTimeMillis()
         // 26.2 でアクションバーは gui.hud へ移った（26.2 要確認）
-        Minecraft.getInstance().gui.hud.setOverlayMessage(Component.translatable(key, *args), false)
+        Minecraft.getInstance().gui.hud.setOverlayMessage(message, false)
     }
 }

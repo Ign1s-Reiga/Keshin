@@ -2,6 +2,7 @@ package net.reiga7953.keshin.mod.client
 
 import com.mojang.blaze3d.platform.InputConstants
 import net.reiga7953.keshin.mod.KeshinMod
+import net.reiga7953.keshin.mod.client.gui.AvatarScreen
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
 import net.reiga7953.keshin.mod.client.mirror.WallMirrors
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
@@ -38,6 +39,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         modBus.addListener(RegisterKeyMappingsEvent::class.java) { e ->
             e.registerCategory(KeshinKeys.CATEGORY)
             e.register(KeshinKeys.ACTION_MENU)
+            e.register(KeshinKeys.AVATAR_SCREEN)
         }
         modBus.addListener(RegisterClientPayloadHandlersEvent::class.java, ClientNetwork::register)
         modBus.addListener(RegisterGuiLayersEvent::class.java) { e ->
@@ -59,6 +61,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
             ActionMenuController.tick()
+            AvatarScreen.openOnKey()
             ClientAvatarManager.tick()
         }
         bus.addListener(ClientPlayerNetworkEvent.LoggingIn::class.java) { _ -> ClientAvatarManager.onJoin() }
@@ -73,4 +76,7 @@ object KeshinKeys {
 
     /** 押すたびに ActionMenu を開閉する */
     val ACTION_MENU = KeyMapping("key.keshin.action_menu", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R, CATEGORY)
+
+    /** アバター選択画面を開く（開いているときは閉じる） */
+    val AVATAR_SCREEN = KeyMapping("key.keshin.avatar_screen", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, CATEGORY)
 }
