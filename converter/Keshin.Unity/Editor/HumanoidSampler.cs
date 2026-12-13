@@ -19,6 +19,7 @@ namespace Keshin.Unity
     /// アバターの筋肉の範囲と、クリップの設定（Root Transform の Bake Into Pose・Based Upon、ループ、反転など）が、Unity が流すときと同じに効く</item>
     /// <item>取り出すのは、アバターの根から見た Humanoid の骨の回転と、hips の骨の位置。Humanoid でないノードは初期姿勢にあるものとして、骨のローカルの回転と
     /// hips の骨のローカルの位置に直す（Mod ではほかのノードは初期姿勢なので、根から見た姿勢が同じになる）</item>
+    /// <item>体の重心の前後左右を決めて渡したときは、回転と高さは Unity のまま、重心の前後左右だけを <see cref="HumanPoseHandler"/> で置き直す</item>
     /// <item>クリップの Humanoid でない曲線（物体の表示など）は使わない</item>
     /// <item>使い終わったら <see cref="Dispose"/> で AnimationMode を止め、すべてのノードの姿勢と Root Motion の設定を戻す</item>
     /// </list>
@@ -35,6 +36,8 @@ namespace Keshin.Unity
         private readonly Dictionary<Transform, (Vector3 localPosition, Quaternion localRotation, Vector3 localScale)> rest;
         private readonly bool applyRootMotion;
         private readonly bool started;
+        private HumanPoseHandler? handler;
+        private HumanPose pose = new HumanPose { muscles = new float[HumanTrait.MuscleCount] };
 
         private HumanoidSampler(Animator animator, AvatarReader reader, Transform hips)
         {
@@ -59,8 +62,11 @@ namespace Keshin.Unity
             return new HumanoidSampler(animator, reader, reader.Transforms[hipsNode]);
         }
 
-        /// <summary><paramref name="clip"/> を <paramref name="frames"/> フレームに焼く。フレーム f は再生位置 <paramref name="normalizedTime"/>(f)（0〜1）の姿勢</summary>
-        public K.AvatarMotion Bake(string name, AnimationClip clip, bool mirror, int frames, bool loop, Func<int, float> normalizedTime)
+        /// <summary>
+        /// <paramref name="clip"/> を <paramref name="frames"/> フレームに焼く。フレーム f は再生位置 <paramref name="normalizedTime"/>(f)（0〜1）の姿勢。
+        /// <paramref name="bodyXZ"/> があれば、フレーム f の体の重心の前後左右（<see cref="HumanPose.bodyPosition"/> の x と z。Unity の正規化した値）をそれにする
+        /// </summary>
+        public K.AvatarMotion Bake(string name, AnimationClip clip, bool mirror, int frames, bool loop, Func<int, float> normalizedTime, Func<int, Vector2>? bodyXZ = null)
         {
             var motion = new K.AvatarMotion(name, frames) { Loop = loop };
             var rotations = bones.ToDictionary(b => b.Bone, _ => new N.Quaternion[frames]);
@@ -70,6 +76,16 @@ namespace Keshin.Unity
                 Sample(clip, mirror, normalizedTime(f));
                 // 根から見た Humanoid の骨の回転と位置
                 var sampled = bones.ToDictionary(b => b.Transform, b => (Rot: Quaternion.Inverse(root.rotation) * b.Transform.rotation, Pos: root.InverseTransformPoint(b.Transform.position)));
+                if (bodyXZ != null)
+                {
+                    // 重心の前後左右だけを置き直し、動いた hips の位置を使う（回転は Unity が当てたもののまま）
+                    var body = bodyXZ(f);
+                    handler ??= new HumanPoseHandler(animator.avatar, root);
+                    handler.GetHumanPose(ref pose);
+                    pose.bodyPosition = new Vector3(body.x, pose.bodyPosition.y, body.y);
+                    handler.SetHumanPose(ref pose);
+                    sampled[hips] = (sampled[hips].Rot, root.InverseTransformPoint(hips.position));
+                }
                 Quaternion ParentRot(Transform? p)
                 {
                     if (p == null || p == root) return Quaternion.identity;
@@ -129,6 +145,7 @@ namespace Keshin.Unity
 
         public void Dispose()
         {
+            handler?.Dispose();
             if (started) AnimationMode.StopAnimationMode();
             animator.applyRootMotion = applyRootMotion;
             foreach (var kv in rest)

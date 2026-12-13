@@ -11,7 +11,9 @@ namespace Keshin.Unity
     /// <list type="bullet">
     /// <item>寝姿勢と同じく、Unity 自身にクリップを流させて骨の姿勢を取り出す（<see cref="HumanoidSampler"/>）。アバターの筋肉の範囲と、クリップの設定
     /// （Root Transform の Bake Into Pose・Based Upon、ループ、反転など）が、VRChat で流したときと同じに効く</item>
-    /// <item>体が前後左右へ進む分も Unity の決まりのまま。Bake Into Pose ならクリップの位置のまま置き、そうでなければ体をアバターの真上に留める（Root Motion は切っている）</item>
+    /// <item>体の重心の前後左右だけは Unity の置き方を使わず、アバターの真上に寄せる。クリップの体の位置（RootT）から、繰り返すものは始めと終わりの差を直線で、
+    /// そうでないものは始めの位置を引く（上下は Unity のまま）。Bake Into Pose（Based Upon Original）のクリップは、Unity では元の原点からずれた所に体を置くことがあり
+    /// （STUDIO_MOCA のしゃがみ歩きは腰が 27 cm 後ろ）、Minecraft では体が当たり判定から外れて見えるため</item>
     /// <item>繰り返すもの（ループするものと、歩き・走り・しゃがみ歩き）は 1 周を等分し、そうでないものは終わりまで 30 fps で焼く</item>
     /// </list>
     /// </summary>
@@ -69,7 +71,19 @@ namespace Keshin.Unity
             }
 
             float Time(int f) => frames == 1 ? 0f : loop ? f * length / frames : Mathf.Min(f / (float)Fps, length);
-            return sampler.Bake(key, clip, false, frames, !cycle && loop, f => length > 0f ? Time(f) / length : 0f);
+
+            // 体の重心の前後左右（Humanoid の曲線の RootT。Unity の正規化した値）。反転するクリップは左右も反転する
+            var rootX = AnimationUtility.GetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), "RootT.x"));
+            var rootZ = AnimationUtility.GetEditorCurve(clip, EditorCurveBinding.FloatCurve("", typeof(Animator), "RootT.z"));
+            Vector2 Body(float t) => new Vector2(Eval(rootX, t) * (settings.mirror ? -1f : 1f), Eval(rootZ, t));
+            var start = Body(0f);
+            var end = Body(length);
+            Vector2 Centered(int f)
+            {
+                var t = Time(f);
+                return Body(t) - (loop && length > 0f ? start + (end - start) * (t / length) : start);
+            }
+            return sampler.Bake(key, clip, false, frames, !cycle && loop, f => length > 0f ? Time(f) / length : 0f, Centered);
         }
 
         /// <summary>モーションの指の曲線の名前（LeftHand.Index.1 Stretched）を、HumanTrait の筋肉の名前（Left Index 1 Stretched）にする</summary>
@@ -79,5 +93,7 @@ namespace Keshin.Unity
             if (property.StartsWith("RightHand.", StringComparison.Ordinal)) return "Right " + property.Substring(10).Replace('.', ' ');
             return property;
         }
+
+        private static float Eval(AnimationCurve? c, float t) => c != null && c.length > 0 ? c.Evaluate(t) : 0f;
     }
 }
