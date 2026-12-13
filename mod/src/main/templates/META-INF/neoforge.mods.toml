@@ -15,6 +15,10 @@ description = '''
 好きな 3D モデルを自分のアバターにして、マルチプレイで見せ合う Mod。ActionMenu、身長変更、ミラー、カメラなど。
 '''
 
+# 寝姿勢（ごろ寝）のときに視点を下げる Mixin
+[[mixins]]
+config = "keshin.mixins.json"
+
 [[dependencies.${mod_id}]]
 modId = "neoforge"
 type = "required"
