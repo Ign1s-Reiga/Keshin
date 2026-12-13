@@ -23,7 +23,7 @@ namespace Keshin.Unity
         private readonly List<string> warnings;
         private readonly FxScan? fx;
         private readonly Dictionary<Material, (int Index, MaterialInfo Info)> materials = new Dictionary<Material, (int, MaterialInfo)>();
-        private readonly Dictionary<Texture, int> textureIndex = new Dictionary<Texture, int>();
+        private readonly Dictionary<string, int> textureIndex = new Dictionary<string, int>();
 
         public AvatarReader(GameObject root, List<string> warnings, FxScan? fx = null)
         {
@@ -39,8 +39,8 @@ namespace Keshin.Unity
 
         public Dictionary<Transform, int> NodeOf { get; } = new Dictionary<Transform, int>();
 
-        /// <summary>画像の番号順のテクスチャ（<see cref="K.Avatar.Images"/> はこの順に入れる）</summary>
-        public List<Texture> Textures { get; } = new List<Texture>();
+        /// <summary>画像の番号順の、画像のもと（<see cref="K.Avatar.Images"/> はこの順に入れる）</summary>
+        public List<TextureSource> Textures { get; } = new List<TextureSource>();
 
         /// <summary>骨の道筋（<see cref="TransformPaths"/>）からノードの番号</summary>
         public Dictionary<string, int> NodeByPath { get; } = new Dictionary<string, int>();
@@ -305,13 +305,14 @@ namespace Keshin.Unity
             if (m == null) return (-1, null);
             if (materials.TryGetValue(m, out var known)) return known;
             var info = MaterialReader.Read(m);
-            if (info.MainTexture != null)
+            if (info.MainTexture != null || info.AlphaMask != null)
             {
-                if (!textureIndex.TryGetValue(info.MainTexture, out var image))
+                var source = new TextureSource(info.MainTexture, info.AlphaMaskTexture, info.AlphaMask);
+                if (!textureIndex.TryGetValue(source.Key, out var image))
                 {
                     image = Textures.Count;
-                    Textures.Add(info.MainTexture);
-                    textureIndex[info.MainTexture] = image;
+                    Textures.Add(source);
+                    textureIndex[source.Key] = image;
                 }
                 info.Material.Image = image;
             }

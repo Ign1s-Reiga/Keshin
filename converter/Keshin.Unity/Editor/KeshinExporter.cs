@@ -148,15 +148,15 @@ namespace Keshin.Unity
         {
             var codec = new UnityImageCodec();
             var limits = KeshinLimits.Default;
-            var sizes = reader.Textures.Select(t => (t.width, t.height)).ToList();
+            var sizes = reader.Textures.Select(t => (t.Width, t.Height)).ToList();
             var fitted = ImageBudget.Fit(sizes, limits.MaxTextureSize, Math.Max(1, budgetMiB) * 1024L * 1024L);
             var resized = new List<string>();
             for (var i = 0; i < reader.Textures.Count; i++)
             {
-                var image = UnityImages.Read(reader.Textures[i]);
+                var image = reader.Textures[i].Read();
                 if (fitted[i] != (image.Width, image.Height))
                 {
-                    resized.Add($"「{reader.Textures[i].name}」{image.Width}×{image.Height}→{fitted[i].Width}×{fitted[i].Height}");
+                    resized.Add($"「{reader.Textures[i].Name}」{image.Width}×{image.Height}→{fitted[i].Width}×{fitted[i].Height}");
                     image = ImageResize.Downscale(image, fitted[i].Width, fitted[i].Height);
                 }
                 reader.Avatar.Images.Add(ImageEncoder.Encode(codec, image, png ? K.ImageFormat.Png : K.ImageFormat.Jpeg));

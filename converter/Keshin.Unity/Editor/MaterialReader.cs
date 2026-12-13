@@ -1,4 +1,5 @@
 using System;
+using Keshin.Format.Images;
 using UnityEngine;
 using UnityEngine.Rendering;
 using K = Keshin.Format.Model;
@@ -6,21 +7,28 @@ using N = System.Numerics;
 
 namespace Keshin.Unity
 {
-    /// <summary>マテリアルから読んだもの。メインテクスチャの拡大・ずらし（_MainTex_ST）は UV に焼き込む</summary>
+    /// <summary>
+    /// マテリアルから読んだもの。メインテクスチャの拡大・ずらし（_MainTex_ST）は UV に焼き込む。
+    /// <see cref="AlphaMask"/> があれば、画像はメインテクスチャ（無ければ白）にアルファマスク（<see cref="AlphaMaskTexture"/>。無ければ白）を焼き込んだものにする
+    /// </summary>
     internal sealed class MaterialInfo
     {
-        public MaterialInfo(K.Material material, Texture? mainTexture, Vector2 scale, Vector2 offset)
+        public MaterialInfo(K.Material material, Texture? mainTexture, Vector2 scale, Vector2 offset, Texture? alphaMaskTexture = null, AlphaMaskSettings? alphaMask = null)
         {
             Material = material;
             MainTexture = mainTexture;
             Scale = scale;
             Offset = offset;
+            AlphaMaskTexture = alphaMaskTexture;
+            AlphaMask = alphaMask;
         }
 
         public K.Material Material { get; }
         public Texture? MainTexture { get; }
         public Vector2 Scale { get; }
         public Vector2 Offset { get; }
+        public Texture? AlphaMaskTexture { get; }
+        public AlphaMaskSettings? AlphaMask { get; }
     }
 
     /// <summary>
@@ -37,6 +45,7 @@ namespace Keshin.Unity
             {
                 Shading = !lil && shader.IndexOf("Unlit", StringComparison.OrdinalIgnoreCase) >= 0 ? K.Shading.Unlit : K.Shading.Toon,
             };
+            var lilRender = lil && shader.IndexOf("lilToon", StringComparison.OrdinalIgnoreCase) >= 0 ? LilRender(m, shader) : -1;
             if (m.HasProperty("_Color")) k.BaseColor = Linear4(m.GetColor("_Color"));
             k.AlphaMode = lil ? LilAlpha(m, shader) : m.HasProperty("_Mode") && shader.StartsWith("Standard", StringComparison.Ordinal) ? StandardAlpha(m) : OtherAlpha(m);
             if (m.HasProperty("_Cutoff")) k.AlphaCutoff = Mathf.Max(0f, m.GetFloat("_Cutoff"));
@@ -65,10 +74,44 @@ namespace Keshin.Unity
                     Wrap(main.wrapModeU),
                     Wrap(main.wrapModeV));
             }
+            if (lilRender > 0 && k.AlphaMode != K.AlphaMode.Opaque && m.HasProperty("_AlphaMaskMode"))
+            {
+                var mode = Mathf.RoundToInt(m.GetFloat("_AlphaMaskMode"));
+                if (mode >= 1 && mode <= 4)
+                {
+                    var (maskTexture, settings) = ReadAlphaMask(m, mode, k, main);
+                    return new MaterialInfo(k, main, scale, offset, maskTexture, settings);
+                }
+            }
             return new MaterialInfo(k, main, scale, offset);
         }
 
         private static bool On(Material m, string name) => m.HasProperty(name) && m.GetFloat(name) > 0.5f;
+
+        /// <summary>
+        /// lilToon のアルファマスク（lil_common_frag.hlsl の OVERRIDE_ALPHAMASK）。lilToon は不透明の描き方（LIL_RENDER 0）では使わないので、切り抜きと半透明だけで読む。
+        /// マスクはメインテクスチャのサンプラーで読み、無ければ白（シェーダーの既定）。_Color の a も焼き込むので、基本の色の a は 1 にする
+        /// </summary>
+        private static (Texture? Mask, AlphaMaskSettings Settings) ReadAlphaMask(Material m, int mode, K.Material k, Texture? main)
+        {
+            var mask = m.HasProperty("_AlphaMask") ? m.GetTexture("_AlphaMask") : null;
+            var settings = new AlphaMaskSettings(mode, m.HasProperty("_AlphaMaskScale") ? m.GetFloat("_AlphaMaskScale") : 1f, m.HasProperty("_AlphaMaskValue") ? m.GetFloat("_AlphaMaskValue") : 0f, k.BaseColor.W)
+            {
+                MaskSrgb = mask != null && mask.isDataSRGB,
+                Clamp = main != null && main.wrapMode == TextureWrapMode.Clamp,
+            };
+            if (mask != null)
+            {
+                var st = m.GetTextureScale("_AlphaMask");
+                var offset = m.GetTextureOffset("_AlphaMask");
+                settings.MaskScaleU = st.x;
+                settings.MaskScaleV = st.y;
+                settings.MaskOffsetU = offset.x;
+                settings.MaskOffsetV = offset.y;
+            }
+            k.BaseColor = new N.Vector4(k.BaseColor.X, k.BaseColor.Y, k.BaseColor.Z, 1f);
+            return (mask, settings);
+        }
 
         /// <summary>lilToon の影（設計書「lilToon の影」）。色は線形にし、2 段目の色の A（強さ）はそのまま。無い欄は書かない</summary>
         private static void ReadShadow(Material m, K.Material k)

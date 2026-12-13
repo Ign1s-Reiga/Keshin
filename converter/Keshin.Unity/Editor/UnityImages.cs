@@ -1,10 +1,60 @@
 using System;
+using System.Globalization;
 using Keshin.Format.Images;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
 namespace Keshin.Unity
 {
+    /// <summary>
+    /// 画像 1 枚のもと。メインテクスチャをそのまま使うか、アルファマスクを焼き込む（<see cref="Keshin.Format.Images.AlphaMask"/>）。
+    /// 焼き込むときは、メインテクスチャが無ければ 1×1 の白、マスクが無ければ白（lilToon の既定）を使う
+    /// </summary>
+    internal sealed class TextureSource
+    {
+        public TextureSource(Texture? main, Texture? mask = null, AlphaMaskSettings? alphaMask = null)
+        {
+            if (main == null && alphaMask == null) throw new ArgumentException("メインテクスチャもアルファマスクもありません");
+            Main = main;
+            Mask = alphaMask != null ? mask : null;
+            AlphaMask = alphaMask;
+        }
+
+        public Texture? Main { get; }
+        public Texture? Mask { get; }
+        public AlphaMaskSettings? AlphaMask { get; }
+
+        public string Name => AlphaMask == null ? Main!.name : (Main != null ? Main.name : "白") + "（アルファマスクを焼き込み）";
+
+        public int Width => Math.Max(Main != null ? Main.width : 1, Mask != null ? Mask.width : 1);
+
+        public int Height => Math.Max(Main != null ? Main.height : 1, Mask != null ? Mask.height : 1);
+
+        /// <summary>同じ画像になるものを 1 枚にまとめるための鍵</summary>
+        public string Key
+        {
+            get
+            {
+                var main = Main != null ? Main.GetInstanceID().ToString(CultureInfo.InvariantCulture) : "-";
+                if (AlphaMask == null) return main;
+                var s = AlphaMask;
+                var mask = Mask != null ? Mask.GetInstanceID().ToString(CultureInfo.InvariantCulture) : "-";
+                string F(float v) => v.ToString("R", CultureInfo.InvariantCulture);
+                // 置き換え（1）は元の透明度も _Color の a も使わない
+                var colorAlpha = s.Mode == 1 ? "-" : F(s.ColorAlpha);
+                return $"{main}|{mask}|{s.Mode}|{F(s.Scale)}|{F(s.Value)}|{colorAlpha}|{F(s.MaskScaleU)}|{F(s.MaskScaleV)}|{F(s.MaskOffsetU)}|{F(s.MaskOffsetV)}|{s.MaskSrgb}|{s.Clamp}";
+            }
+        }
+
+        public RgbaImage Read()
+        {
+            if (AlphaMask == null) return UnityImages.Read(Main!);
+            var main = Main != null ? UnityImages.Read(Main) : new RgbaImage(1, 1, new byte[] { 255, 255, 255, 255 });
+            var mask = Mask != null ? UnityImages.Read(Mask) : null;
+            return Keshin.Format.Images.AlphaMask.Bake(main, mask, AlphaMask);
+        }
+    }
+
     /// <summary>画像の展開と書き出しを Unity の機能でする（Keshin.Format の差し替え口）。グレースケールの PNG は Keshin.Format の <see cref="PngWriter"/> で書く</summary>
     internal sealed class UnityImageCodec : IImageCodec
     {
