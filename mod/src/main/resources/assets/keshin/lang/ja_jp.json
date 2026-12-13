@@ -53,6 +53,7 @@
   "keshin.configuration.display": "表示",
   "keshin.configuration.display.button": "開く",
   "keshin.configuration.maxTextureSize": "ほかの人のテクスチャの上限（px）",
+  "keshin.configuration.fxaa": "縁のギザギザをなめらかにする（FXAA）",
   "item.keshin.wall_mirror_small": "壁ミラー（1×2）",
   "item.keshin.wall_mirror_large": "壁ミラー（2×3）",
   "entity.keshin.wall_mirror": "壁ミラー",

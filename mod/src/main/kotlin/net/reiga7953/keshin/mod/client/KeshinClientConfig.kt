@@ -54,6 +54,13 @@ object KeshinClientConfig {
         )
         .defineInRange("maxTextureSize", 2048, 64, 2048)
 
+    val FXAA: ModConfigSpec.BooleanValue = BUILDER
+        .comment(
+            "画面の縁のギザギザを、描き終えた画面に掛ける後処理（FXAA）でなめらかにする。",
+            "アバターだけでなく画面全体に効くので、ブロックのドット絵の色の境目も少しぼやける。",
+        )
+        .define("fxaa", true)
+
     init { BUILDER.pop() }
 
     val SPEC: ModConfigSpec = BUILDER.build()
@@ -72,4 +79,7 @@ object KeshinClientConfig {
 
     /** ほかの人のアバターのテクスチャの上限（px）。設定を読めないときは初期値 */
     fun maxTextureSize(): Int = runCatching { MAX_TEXTURE_SIZE.get() }.getOrDefault(2048)
+
+    /** 画面に FXAA を掛けるか。設定を読めないときは初期値 */
+    fun fxaa(): Boolean = runCatching { FXAA.get() }.getOrDefault(true)
 }
