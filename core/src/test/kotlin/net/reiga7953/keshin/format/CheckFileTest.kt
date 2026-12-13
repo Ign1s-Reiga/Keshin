@@ -218,6 +218,11 @@ class CheckFileTest {
         val poses = net.reiga7953.keshin.anim.LyingPoses(a) { now }
         val skinner = Skinner(a)
         skinner.update()
+        // ギミックの最初の状態で見えるメッシュ（シェイプキーもその値）を寝姿勢で変形して、いちばん低い頂点を測る
+        val base = snapshot(a, emptyList())
+        val skinned = net.reiga7953.keshin.skin.SkinnedAvatar(a)
+        base.visible.copyInto(skinned.meshVisible)
+        base.morphs.copyInto(skinned.morphWeights)
         val standingEye = HeightScale.defaultEyeHeight(a.meta.baseHeight)
         val human = HumanBone.entries.map { a.humanoid[it] }.filter { it >= 0 }
         val eyes = listOf(HumanBone.LEFT_EYE, HumanBone.RIGHT_EYE).map { a.humanoid[it] }.filter { it >= 0 }
@@ -238,10 +243,22 @@ class CheckFileTest {
                 val ys = human.map { skinner.globals[it].translation().y }
                 val eyeBySkinner = if (eyes.size == 2) eyes.map { skinner.globals[it].translation().y }.average().toFloat() else skinner.globals[a.humanoid[HumanBone.HEAD]].translation().y
                 val camera = poses.cameraEye(standingEye)
+                skinned.skinner.resetToRest()
+                poses.apply(skinned.skinner)
+                skinned.skinAll()
+                var lowest = Float.POSITIVE_INFINITY
+                var lowestMesh = ""
+                for (m in a.meshes) for (k in m.primitives.indices) skinned.emitPrimitive(m.firstPrimitive + k) { _, y, _, _, _, _, _, _ ->
+                    if (y < lowest) {
+                        lowest = y
+                        lowestMesh = a.nodes[m.node].name
+                    }
+                }
                 val where = if (item.timeParam >= 0) "（${g.parameters[item.timeParam].name} = ${"%.1f".format(t)}）" else ""
                 println(
                     "  ${item.value}$where: ${item.motion}（${motion?.frames ?: 0} フレーム）、腰 ${"%.3f".format(skinner.globals[a.humanoid[HumanBone.HIPS]].translation().y)} m、" +
-                        "目（カメラ） ${"%.3f".format(camera)} m（骨から出した高さとのずれ ${"%.5f".format(kotlin.math.abs(camera - eyeBySkinner))}）、骨の高さ ${"%.3f".format(ys.min())}〜${"%.3f".format(ys.max())} m",
+                        "目（カメラ） ${"%.3f".format(camera)} m（骨から出した高さとのずれ ${"%.5f".format(kotlin.math.abs(camera - eyeBySkinner))}）、骨の高さ ${"%.3f".format(ys.min())}〜${"%.3f".format(ys.max())} m、" +
+                        "見えるメッシュのいちばん低いところ ${"%+.3f".format(lowest)} m（$lowestMesh）",
                 )
             }
         }
