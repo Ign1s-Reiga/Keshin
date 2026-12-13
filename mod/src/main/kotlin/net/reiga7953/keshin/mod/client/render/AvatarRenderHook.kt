@@ -70,7 +70,13 @@ object AvatarRenderHook {
         state.isSpectator = true
         if (invisible) return
         pose(avatar, player, e.partialTick)
+        // アバターの高さは自分のモーション（しゃがみ・寝姿勢）で決まるので、AvatarRenderer.getRenderOffset が体に足すずれ（しゃがむと 2/16 ブロック下げる）を打ち消す。
+        // 乗り物に乗っているときのずれ（passengerOffset）はそのまま使う
+        val own = e.renderer.getRenderOffset(state).subtract(state.passengerOffset ?: net.minecraft.world.phys.Vec3.ZERO)
+        e.poseStack.pushPose()
+        e.poseStack.translate(-own.x, -own.y, -own.z)
         submit(avatar, state, e.poseStack, e.submitNodeCollector)
+        e.poseStack.popPose()
     }
 
     /**

@@ -78,7 +78,7 @@ object FaceMirror {
 
     /**
      * アバターの頭の骨から。姿勢はこのフレームの分を先に計算する（同じフレームでもう一度描くときは計算しない）。
-     * モデル空間からワールドへは、描くときと同じ置き方（[AvatarRenderHook.applyModelTransform]）で直し、しゃがんだときの下げ幅（2/16 ブロック）も入れる
+     * モデル空間からワールドへは、描くときと同じ置き方（[AvatarRenderHook.applyModelTransform]）で直す（バニラがしゃがみで下げる分は、描くときに打ち消している）
      */
     private fun headFrame(avatar: LoadedAvatar, player: Player, partialTick: Float): Frame? {
         AvatarRenderHook.pose(avatar, player, partialTick)
@@ -87,7 +87,7 @@ object FaceMirror {
         val bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot)
         val body = Quat.axisAngle(ModelVec3.UP, Math.toRadians(-bodyYaw.toDouble()).toFloat())
         val s = player.scale * HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
-        val feet = player.getPosition(partialTick).add(0.0, if (player.isCrouching) -2.0 / 16.0 * player.scale else 0.0, 0.0)
+        val feet = player.getPosition(partialTick)
         val face = body.rotate(head.face * s)
         fun world(v: ModelVec3) = body.rotate(v).let { Vec3(it.x.toDouble(), it.y.toDouble(), it.z.toDouble()) }
         return Frame(feet.add(face.x.toDouble(), face.y.toDouble(), face.z.toDouble()), world(head.forward), world(head.up))
