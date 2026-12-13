@@ -42,6 +42,8 @@ import kotlin.test.assertTrue
  * 一人称の腕（[FirstPersonArm]）の三角形の数と、ふだんと殴ったときの肩・肘・手首の位置（カメラの空間）と画面の上の位置も出す。
  * 手の形（motions.json の hand.left.*・hand.right.*）があれば、ジェスチャーごとに、書いた指の骨の数と、初期姿勢・ジェスチャー 0 からいちばん曲がった骨の角度、
  * [net.reiga7953.keshin.anim.HandShapes] で当てた結果が手の形と合うかを出す。
+ * 寝姿勢（gimmick.json の poses）があれば、値ごとに、しゃがんで寝姿勢にしたときの腰と目（カメラ）の高さ、Humanoid の骨のいちばん低いところと高いところを出す
+ * （再生位置をパラメーターで決めるものは 0・0.5・1 で）。
  * 目の高さは `-Dkeshin.eyeHeight=<m>` で変えられる（指定がなければ初期値の、身長の 0.9 倍）。
  * 結果はテストの結果（build/test-results）の標準出力に残る。
  */
@@ -68,6 +70,7 @@ class CheckFileTest {
         if (a.constraints.list.isNotEmpty()) checkConstraintsAtRest(a)
         if (a.motions.motions.isNotEmpty()) checkMotions(a)
         checkHandShapes(a)
+        checkPoses(a)
         checkGimmick(a)
         checkFirstPersonArms(a)
 
@@ -207,6 +210,44 @@ class CheckFileTest {
 
     private class Snapshot(val visible: BooleanArray, val morphs: FloatArray, val materials: IntArray, val poses: List<net.reiga7953.keshin.math.Transform>, val springs: BooleanArray)
 
+    private fun checkPoses(a: Avatar) {
+        val p = a.gimmick.poses ?: return
+        val g = a.gimmick
+        println("寝姿勢: パラメーター ${g.parameters[p.parameter].name}、${p.items.size} 個")
+        var now = 0L
+        val poses = net.reiga7953.keshin.anim.LyingPoses(a) { now }
+        val skinner = Skinner(a)
+        skinner.update()
+        val standingEye = HeightScale.defaultEyeHeight(a.meta.baseHeight)
+        val human = HumanBone.entries.map { a.humanoid[it] }.filter { it >= 0 }
+        val eyes = listOf(HumanBone.LEFT_EYE, HumanBone.RIGHT_EYE).map { a.humanoid[it] }.filter { it >= 0 }
+        for (item in p.items) {
+            val motion = a.motions[item.motion]
+            val places = if (item.timeParam >= 0) listOf(0f, 0.5f, 1f) else listOf(0f)
+            for (t in places) {
+                val params = FloatArray(g.parameters.size) { g.parameters[it].default }
+                params[p.parameter] = item.value.toFloat()
+                if (item.timeParam >= 0) params[item.timeParam] = t
+                poses.select(false, params)
+                now += 1_000_000_000L
+                poses.select(true, params)
+                now += 1_000_000_000L
+                skinner.resetToRest()
+                poses.apply(skinner)
+                skinner.update()
+                val ys = human.map { skinner.globals[it].translation().y }
+                val eyeBySkinner = if (eyes.size == 2) eyes.map { skinner.globals[it].translation().y }.average().toFloat() else skinner.globals[a.humanoid[HumanBone.HEAD]].translation().y
+                val camera = poses.cameraEye(standingEye)
+                val where = if (item.timeParam >= 0) "（${g.parameters[item.timeParam].name} = ${"%.1f".format(t)}）" else ""
+                println(
+                    "  ${item.value}$where: ${item.motion}（${motion?.frames ?: 0} フレーム）、腰 ${"%.3f".format(skinner.globals[a.humanoid[HumanBone.HIPS]].translation().y)} m、" +
+                        "目（カメラ） ${"%.3f".format(camera)} m（骨から出した高さとのずれ ${"%.5f".format(kotlin.math.abs(camera - eyeBySkinner))}）、骨の高さ ${"%.3f".format(ys.min())}〜${"%.3f".format(ys.max())} m",
+                )
+            }
+        }
+        println("  立っているときの目の高さ ${"%.3f".format(standingEye)} m")
+    }
+
     /** 初期値で 1 秒流してから [set] のパラメーターを変え、さらに 2 秒流したときの結果 */
     private fun snapshot(a: Avatar, set: List<Pair<Int, Float>>): Snapshot {
         val rt = GimmickRuntime(a)
@@ -260,6 +301,14 @@ class CheckFileTest {
         }
         fun walk(menu: Int, depth: Int, seen: Set<Int>) {
             val indent = "  ".repeat(depth)
+            // 寝姿勢はしゃがんでいる間だけなので、項目の変化とは別に書く
+            val poses = g.poses
+            fun lying(param: Int, value: Float): String = when {
+                poses == null -> ""
+                param == poses.parameter && poses.at(value.toInt()) != null -> "（しゃがむと寝姿勢 ${value.toInt()}）"
+                poses.items.any { it.timeParam == param } -> "（寝姿勢の再生位置）"
+                else -> ""
+            }
             for (c in g.menus[menu].controls) {
                 when (c.type) {
                     ControlType.SUBMENU -> {
@@ -269,13 +318,13 @@ class CheckFileTest {
                     ControlType.BUTTON, ControlType.TOGGLE -> {
                         if (c.param < 0) continue
                         val target = if (g.parameters[c.param].default == c.value) 0f else c.value
-                        println("$indent${c.name}（${g.parameters[c.param].name} = ${"%.2f".format(target)}）: ${effect(listOf(c.param to target))}")
+                        println("$indent${c.name}（${g.parameters[c.param].name} = ${"%.2f".format(target)}）: ${effect(listOf(c.param to target))}${lying(c.param, target)}")
                     }
                     else -> {
                         val p = c.subParams.firstOrNull() ?: continue
                         val target = if (g.parameters[p].default >= 0.5f) 0f else 1f
                         val set = buildList { if (c.param >= 0) add(c.param to c.value); add(p to target) }
-                        println("$indent${c.name}（つまみ ${g.parameters[p].name} = ${"%.0f".format(target)}）: ${effect(set)}")
+                        println("$indent${c.name}（つまみ ${g.parameters[p].name} = ${"%.0f".format(target)}）: ${effect(set)}${lying(p, target)}")
                     }
                 }
             }
