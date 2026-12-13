@@ -22,6 +22,8 @@ import kotlin.math.max
  *
  * 鏡の面について今のカメラを折り返した位置（鏡の奥）に仮のカメラを置き、鏡の向き（部屋の側）を見る。
  * 視野の窓を鏡の四隅にぴったり合わせる（左右・上下が非対称の視野）ので、描いた絵は鏡の面にそのまま貼れる。
+ * 描くのは鏡のうち画面に映る部分だけ（[visiblePart]）で、視野の窓をその部分に合わせる。近づいて鏡が画面からはみ出しても、
+ * 画面の画素あたりの細かさが変わらない（鏡全体を描くと、描く大きさの上限で細かさが足りなくなり、輪郭がギザギザになっていた）。
  * 手前の切り口が鏡の面になるので、鏡の裏（壁の中）にあるものは映らない。
  * 仮のカメラは左右を反転させずに描き、貼るときの UV で鏡像にする（三角形の表裏が変わらないように）。
  */
@@ -30,7 +32,7 @@ object WallMirrors {
     private const val RANGE = 24.0
 
     /**
-     * 描く大きさは、鏡が画面で占める大きさ（画素）の [SUPERSAMPLE] 倍を、この刻みで切り上げる。
+     * 描く大きさは、鏡の映る部分が画面で占める大きさ（画素）の [SUPERSAMPLE] 倍を、この刻みで切り上げる。
      * 刻むのは、近づくたびにテクスチャを作り直さないため。1 辺は [MIN_SIDE]〜[MAX_SIDE]
      */
     private const val STEP = 256
@@ -81,26 +83,35 @@ object WallMirrors {
 
         val n = normal(m.direction)
         val corners = WallMirrorGeometry.corners(m.direction, m.size).map { m.position().add(it) }
+        val visible = visiblePart(corners, camera) ?: return
         val distance = eye.subtract(corners[0]).dot(n)
         val virtualEye = eye.subtract(n.scale(2 * distance))
         val rotation = Matrix4f().lookAlong(n.x.toFloat(), n.y.toFloat(), n.z.toFloat(), 0f, 1f, 0f)
         val near = max(distance.toFloat(), 0.05f)
+        // 四隅は鏡の面（カメラから −z の距離）にある。近すぎて手前を詰めたときは、その距離に縮める
+        fun window(c: Vec3): Pair<Float, Float> {
+            val p = rotation.transformPosition(Vector3f(c.subtract(virtualEye).toVector3f()))
+            val k = near / -p.z
+            return p.x * k to p.y * k
+        }
         val xs = FloatArray(4)
         val ys = FloatArray(4)
-        for ((i, c) in corners.withIndex()) {
-            val p = rotation.transformPosition(Vector3f(c.subtract(virtualEye).toVector3f()))
-            // 四隅は鏡の面（カメラから −z の距離）にある。近すぎて手前を詰めたときは、その距離に縮める
-            val k = near / -p.z
-            xs[i] = p.x * k
-            ys[i] = p.y * k
-        }
-        val left = xs.min()
-        val right = xs.max()
-        val bottom = ys.min()
-        val top = ys.max()
+        for ((i, c) in corners.withIndex()) window(c).let { (x, y) -> xs[i] = x; ys[i] = y }
+        val shown = visible.map { window(it) }
+        var left = shown.minOf { it.first }
+        var right = shown.maxOf { it.first }
+        var bottom = shown.minOf { it.second }
+        var top = shown.maxOf { it.second }
         if (right - left < 1e-4f || top - bottom < 1e-4f) return
 
-        val (w, h) = pixels(corners, camera)
+        val (w, h) = pixels(visible, camera)
+        // 線形補間で窓の外を読まないよう、2 画素ぶん広げる（鏡の外には広げない）
+        val marginX = (right - left) / w * 2f
+        val marginY = (top - bottom) / h * 2f
+        left = max(xs.min(), left - marginX)
+        right = minOf(xs.max(), right + marginX)
+        bottom = max(ys.min(), bottom - marginY)
+        top = minOf(ys.max(), top + marginY)
         val players: List<Player> = level.players().filter { p ->
             val toPlayer = p.position().subtract(corners[0])
             toPlayer.lengthSqr() < RANGE * RANGE && toPlayer.dot(n) > -0.3
@@ -110,7 +121,7 @@ object WallMirrors {
             mc.textureManager.register(TEXTURE, it.texture)
         }
         v.render(w, h, virtualEye, rotation, OffscreenView.frustum(left, right, bottom, top, near, near + DEPTH), players, partialTick, BACKGROUND)
-        // 描画先のテクスチャは上が v = 1（GUI の人物プレビューと同じ）
+        // 描画先のテクスチャは上が v = 1（GUI の人物プレビューと同じ）。画面の外に出た隅は 0〜1 の外になる（その部分は見えない）
         for (i in 0 until 4) {
             uv[i * 2] = (xs[i] - left) / (right - left)
             uv[i * 2 + 1] = (ys[i] - bottom) / (top - bottom)
@@ -119,22 +130,50 @@ object WallMirrors {
     }
 
     /**
-     * 鏡の四隅を今のカメラで画面に写したときの、横と縦の画素数。カメラの後ろに回り込む隅があれば上限にする
+     * 鏡の面のうち、今のカメラの視野の上下左右の 4 面の内側にある部分（ワールドの位置の多角形）。見えなければ null。
+     * 四隅をクリップ空間で 1 面ずつ切り取る（Sutherland–Hodgman）。クリップ空間の座標は位置について線形なので、切り口の点は位置で補間してよい
      */
-    private fun pixels(corners: List<Vec3>, camera: CameraRenderState): Pair<Int, Int> {
+    private fun visiblePart(corners: List<Vec3>, camera: CameraRenderState): List<Vec3>? {
+        val m = Matrix4f(camera.projectionMatrix).mul(camera.viewRotationMatrix)
+        // x + w ≥ 0、w − x ≥ 0、y + w ≥ 0、w − y ≥ 0
+        val planes = listOf(Vector4f(1f, 0f, 0f, 1f), Vector4f(-1f, 0f, 0f, 1f), Vector4f(0f, 1f, 0f, 1f), Vector4f(0f, -1f, 0f, 1f))
+        var polygon = corners.map { it.subtract(camera.pos) }
+        for (plane in planes) {
+            fun side(p: Vec3): Double = plane.dot(m.transform(Vector4f(p.toVector3f(), 1f))).toDouble()
+            val clipped = ArrayList<Vec3>(polygon.size + 1)
+            for (i in polygon.indices) {
+                val a = polygon[i]
+                val b = polygon[(i + 1) % polygon.size]
+                val sa = side(a)
+                val sb = side(b)
+                if (sa >= 0) clipped += a
+                if ((sa >= 0) != (sb >= 0)) clipped += a.add(b.subtract(a).scale(sa / (sa - sb)))
+            }
+            polygon = clipped
+            if (polygon.size < 3) return null
+        }
+        return polygon.map { it.add(camera.pos) }
+    }
+
+    /**
+     * 鏡の映る部分（[visiblePart]）を今のカメラで画面に写したときの、横と縦の画素数の [SUPERSAMPLE] 倍
+     */
+    private fun pixels(visible: List<Vec3>, camera: CameraRenderState): Pair<Int, Int> {
         val target = Minecraft.getInstance().gameRenderer.mainRenderTarget()
         val m = Matrix4f(camera.projectionMatrix).mul(camera.viewRotationMatrix)
         var minX = Float.MAX_VALUE
         var maxX = -Float.MAX_VALUE
         var minY = Float.MAX_VALUE
         var maxY = -Float.MAX_VALUE
-        for (c in corners) {
+        for (c in visible) {
             val p = m.transform(Vector4f(c.subtract(camera.pos).toVector3f(), 1f))
-            if (p.w <= 0.01f) return MAX_SIDE to MAX_SIDE
-            minX = minOf(minX, p.x / p.w)
-            maxX = maxOf(maxX, p.x / p.w)
-            minY = minOf(minY, p.y / p.w)
-            maxY = maxOf(maxY, p.y / p.w)
+            // 切り取った点は画面の端（−1〜1）にある。カメラのすぐ横で w が 0 に近い点は、画面の端にあるとみなす
+            val x = if (p.w > 1e-6f) (p.x / p.w).coerceIn(-1f, 1f) else if (p.x >= 0f) 1f else -1f
+            val y = if (p.w > 1e-6f) (p.y / p.w).coerceIn(-1f, 1f) else if (p.y >= 0f) 1f else -1f
+            minX = minOf(minX, x)
+            maxX = maxOf(maxX, x)
+            minY = minOf(minY, y)
+            maxY = maxOf(maxY, y)
         }
         return side((maxX - minX) / 2f * target.width * SUPERSAMPLE) to side((maxY - minY) / 2f * target.height * SUPERSAMPLE)
     }
