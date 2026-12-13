@@ -13,7 +13,11 @@ import net.reiga7953.keshin.gimmick.GimmickRuntime
 import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.ControlType
+import net.reiga7953.keshin.model.Shading
 import net.reiga7953.keshin.scale.HeightScale
+import net.reiga7953.keshin.shading.ToonLight
+import net.reiga7953.keshin.shading.ToonShading
+import net.reiga7953.keshin.shading.ToonTable
 import net.reiga7953.keshin.skin.Skinner
 import net.reiga7953.keshin.spring.Placement
 import net.reiga7953.keshin.spring.SpringSimulator
@@ -45,6 +49,8 @@ import kotlin.test.assertTrue
  * 寝姿勢（gimmick.json の poses）があれば、値ごとに、しゃがんで寝姿勢にしたときの腰と目（カメラ）の高さ、Humanoid の骨のいちばん低いところと高いところを出す
  * （再生位置をパラメーターで決めるものは 0・0.5・1 で）。
  * 目の高さは `-Dkeshin.eyeHeight=<m>` で変えられる（指定がなければ初期値の、身長の 0.9 倍）。
+ * 影（設計書「lilToon の影」）は、影を付ける・光らない・バニラの光のままのマテリアルの数と、最初に描くメッシュでポリゴンの多いマテリアルの
+ * 影の値（いちばん暗いところ・その上・境目あたりで元の色に掛ける色）と、Mod と同じく頂点ごとに影の色を引く 1 フレームの時間を出す。
  * 結果はテストの結果（build/test-results）の標準出力に残る。
  */
 class CheckFileTest {
@@ -67,6 +73,7 @@ class CheckFileTest {
         println("ノード ${a.nodes.size}、スキン ${a.skins.size}、メッシュ ${a.meshes.size}、プリミティブ ${a.primitiveCount}")
         println("ポリゴン ${a.triangleCount}、頂点 ${a.vertexCount}、シェイプキー ${a.morphCount}、マテリアル ${a.materials.size}、画像 ${a.images.size}")
         println("ギミックのパラメーター ${a.gimmick.parameters.size}、揺れもの ${a.springs.springs.size}、コライダー ${a.springs.colliders.size}")
+        checkShading(a)
         if (a.constraints.list.isNotEmpty()) checkConstraintsAtRest(a)
         if (a.motions.motions.isNotEmpty()) checkMotions(a)
         checkHandShapes(a)
@@ -172,6 +179,47 @@ class CheckFileTest {
     }
 
     private fun point(v: Vec3) = "(%.3f, %.3f, %.3f)".format(v.x, v.y, v.z)
+
+    /**
+     * 影の値と時間。いちばん暗いところは、2 つの光の真ん中の反対を向く面（光の当たり具合 0.096）。
+     * 時間は、最初に描くメッシュの影を付けるプリミティブの頂点（三角形の角ごと）を全部、正面向きの光で表から引く。最初の 30 回を捨て、次の 60 回を平均する
+     */
+    private fun checkShading(a: Avatar) {
+        val tables = a.materials.map { m -> m.shadow?.takeIf { m.shading == Shading.TOON }?.let { ToonTable(it, m.baseColor) } }
+        val unlit = a.materials.count { it.shading == Shading.UNLIT }
+        println("影: 影を付けるマテリアル ${tables.count { it != null }}、光らない $unlit、バニラの光のまま ${a.materials.size - unlit - tables.count { it != null }}")
+        val visible = snapshot(a, emptyList()).visible
+        val triangles = HashMap<Int, Int>()
+        for (m in a.meshes.indices) if (visible[m]) for (p in a.meshes[m].primitives) if (p.material >= 0) triangles.merge(p.material, p.indices.size / 3, Int::plus)
+        val light = ToonLight.forBody(0f, false)
+        val away = -(ToonLight.WORLD_0 + ToonLight.WORLD_1).normalized()
+        val darkest = light.amount(away.x, away.y, away.z)
+        val out = FloatArray(3)
+        fun mult(s: net.reiga7953.keshin.model.ToonShadow, v: Float): String {
+            ToonShading.multiplier(s, v, out)
+            return "(%.3f, %.3f, %.3f)".format(out[0], out[1], out[2])
+        }
+        val top = triangles.keys.filter { tables[it] != null }.sortedByDescending { triangles[it] }
+        for (i in top.take(8)) {
+            val s = a.materials[i].shadow!!
+            println("  「${a.materials[i].name}」ポリゴン ${triangles[i]}: いちばん暗いところ（${"%.3f".format(darkest)}）${mult(s, darkest)}、0.3 で ${mult(s, 0.3f)}、0.5 で ${mult(s, 0.5f)}")
+        }
+        if (top.size > 8) println("  ほか ${top.size - 8} 個")
+        val prims = a.meshes.indices.filter { visible[it] }.flatMap { m -> a.meshes[m].primitives }.filter { it.material >= 0 && tables[it.material] != null }
+        var sink = 0
+        var nanos = 0L
+        for (round in 0 until 90) {
+            val t0 = System.nanoTime()
+            for (p in prims) {
+                val table = tables[p.material]!!
+                val n = p.normals
+                for (idx in p.indices) sink += table.color(light.amount(n[idx * 3], n[idx * 3 + 1], n[idx * 3 + 2]))
+            }
+            if (round >= 30) nanos += System.nanoTime() - t0
+        }
+        if (sink == Int.MIN_VALUE) println(sink)
+        println("  頂点ごとの影の色: 1 フレーム平均 ${"%.3f".format(nanos / 1e6 / 60)} ms（頂点 ${prims.sumOf { it.indices.size }}）")
+    }
 
     /** 2 つの回転の間の角度（度） */
     private fun angle(p: Quat, q: Quat): Double {
