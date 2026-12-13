@@ -24,7 +24,7 @@ namespace Keshin.Unity
     }
 
     /// <summary>
-    /// シェーダーのプロパティから、メインテクスチャ・色・透明の扱い・発光・影の色・両面を拾う（設計書「Unity アドオンが読むもの」のマテリアル）。
+    /// シェーダーのプロパティから、メインテクスチャ・色・透明の扱い・発光・影（lilToon の影の欄）・両面を拾う（設計書「Unity アドオンが読むもの」のマテリアル）。
     /// lilToon と Standard はそれぞれの欄を見て、ほかのシェーダーは描画の順番とキーワードから決める。色は線形にして 0〜1 に収める
     /// </summary>
     internal static class MaterialReader
@@ -43,7 +43,7 @@ namespace Keshin.Unity
             if (lil)
             {
                 if (On(m, "_UseEmission") && m.HasProperty("_EmissionColor")) k.Emissive = Linear3(m.GetColor("_EmissionColor"));
-                if (On(m, "_UseShadow") && m.HasProperty("_ShadowColor")) k.ShadeColor = Linear3(m.GetColor("_ShadowColor"));
+                if (On(m, "_UseShadow") && m.HasProperty("_ShadowColor")) ReadShadow(m, k);
             }
             else if (m.IsKeywordEnabled("_EMISSION") && m.HasProperty("_EmissionColor"))
             {
@@ -68,6 +68,27 @@ namespace Keshin.Unity
         }
 
         private static bool On(Material m, string name) => m.HasProperty(name) && m.GetFloat(name) > 0.5f;
+
+        /// <summary>lilToon の影（設計書「lilToon の影」）。色は線形にし、2 段目の色の A（強さ）はそのまま。無い欄は書かない</summary>
+        private static void ReadShadow(Material m, K.Material k)
+        {
+            k.ShadeColor = Linear3(m.GetColor("_ShadowColor"));
+            k.ShadeBorder = Unit(m, "_ShadowBorder");
+            k.ShadeBlur = Unit(m, "_ShadowBlur");
+            k.ShadeStrength = Unit(m, "_ShadowStrength");
+            if (m.HasProperty("_Shadow2ndColor"))
+            {
+                var c = m.GetColor("_Shadow2ndColor");
+                var rgb = Linear3(c);
+                k.Shade2ndColor = new N.Vector4(rgb.X, rgb.Y, rgb.Z, Mathf.Clamp01(c.a));
+            }
+            k.Shade2ndBorder = Unit(m, "_Shadow2ndBorder");
+            k.Shade2ndBlur = Unit(m, "_Shadow2ndBlur");
+            if (m.HasProperty("_ShadowBorderColor")) k.ShadeBorderColor = Linear3(m.GetColor("_ShadowBorderColor"));
+            k.ShadeBorderRange = Unit(m, "_ShadowBorderRange");
+        }
+
+        private static float? Unit(Material m, string name) => m.HasProperty(name) ? Mathf.Clamp01(m.GetFloat(name)) : (float?)null;
 
         /// <summary>lilToon の描画の種類（_TransparentMode: 0 不透明、1 切り抜き、2 半透明、3 屈折、4 ファー、5 ファーの切り抜き、6 宝石）</summary>
         private static K.AlphaMode LilAlpha(Material m, string shader)
