@@ -160,15 +160,18 @@ object AvatarRenderHook {
     }
 
     /**
-     * 半透明は entityTranslucent、両面は entityCutout、片面は entityCutoutCull。
+     * 半透明は両面なら entityTranslucent・片面なら裏面を消す半透明（[AvatarRenderTypes.litTranslucentCull]）、切り抜きと不透明は両面なら entityCutout・片面なら entityCutoutCull。
+     * 半透明でも片面なら裏面を消す（裏向きの面を重ねたメッシュ、たとえば外向きと内向きの 2 枚を重ねたサングラスのレンズを、Unity と同じく見ている側だけ描く）。
      * 影の表（[toon]）があるか光らないマテリアルなら、それぞれを面の向きの明るさを付けない形（[AvatarRenderTypes]）にする。
      * 切り抜きのしきい値はバニラの描画の種類に決まっている 0.1 になる（マテリアルの alphaCutoff は使えない）
      */
     private fun renderType(material: Material?, toon: ToonTable?, texture: net.minecraft.resources.Identifier): RenderType {
         val flat = toon != null || material?.shading == Shading.UNLIT
+        val doubleSided = material?.doubleSided == true
         return when {
-            material?.alphaMode == AlphaMode.BLEND -> if (flat) AvatarRenderTypes.translucent(texture) else RenderTypes.entityTranslucent(texture)
-            material?.doubleSided == true -> if (flat) AvatarRenderTypes.cutout(texture) else RenderTypes.entityCutout(texture)
+            material?.alphaMode == AlphaMode.BLEND && doubleSided -> if (flat) AvatarRenderTypes.translucent(texture) else RenderTypes.entityTranslucent(texture)
+            material?.alphaMode == AlphaMode.BLEND -> if (flat) AvatarRenderTypes.translucentCull(texture) else AvatarRenderTypes.litTranslucentCull(texture)
+            doubleSided -> if (flat) AvatarRenderTypes.cutout(texture) else RenderTypes.entityCutout(texture)
             else -> if (flat) AvatarRenderTypes.cutoutCull(texture) else RenderTypes.entityCutoutCull(texture)
         }
     }
