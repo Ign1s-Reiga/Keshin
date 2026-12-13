@@ -105,10 +105,12 @@ namespace Keshin.Unity
                 if (vrc > 0) warnings.Add($"VRChat Constraints {vrc} 個は、まだ写しません（次の版で扱います）");
 
                 // FX のクリップが揺れものの有効を切り替えるので、揺れものを読んでから作る
-                if (fx != null && (fx.Fx != null || fx.Menu != null)) GimmickBuilder.Build(fx, reader, springOf, warnings);
+                IReadOnlyList<PoseSource> poses = Array.Empty<PoseSource>();
+                if (fx != null && (fx.Fx != null || fx.Menu != null)) poses = GimmickBuilder.Build(fx, reader, springOf, warnings);
 
                 if (settings.Motions.Any(m => m != null)) MotionBaker.Bake(clone, reader, settings.Motions, warnings);
                 if (fx != null) HandShapeBaker.Bake(clone, reader, fx, warnings);
+                PoseBaker.Bake(clone, reader, poses, warnings);
 
                 Images(reader, settings.Png, settings.TextureMemoryMiB, warnings);
                 var height = settings.Height ?? K.AvatarGeometry.RestHeight(a);

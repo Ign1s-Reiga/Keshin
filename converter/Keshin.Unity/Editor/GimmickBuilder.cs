@@ -19,6 +19,10 @@ namespace Keshin.Unity
     /// <item>写す曲線: 物体の表示、描画の有効、シェイプキー、マテリアルの差し替え、位置・回転・オイラー角・拡縮、PhysBone の有効。ほかは捨てて種類ごとの数を注意に出す</item>
     /// <item>状態と遷移は Unity の値をそのまま写す。正規化した切り替え時間は元の状態の長さを掛けて秒にする</item>
     /// <item>何も動かさないレイヤー、どのレイヤーにも使われないパラメーターを動かすメニュー項目、空になったサブメニューは消す</item>
+    /// <item>寝姿勢（<see cref="K.Poses"/>）: Base レイヤーの遷移のうち、整数の表情のパラメーターが値 N（1〜255）に等しいことを条件にし、
+    /// クリップ 1 本の状態へ行くものを集める。行き先が値ごとに分かれていれば、いちばん多くの遷移が行く状態を使う。
+    /// 値のいちばん多いパラメーターを寝姿勢のパラメーターにし、その状態の焼き方を <see cref="PoseSource"/> にして返す（焼くのは <see cref="PoseBaker"/>）。
+    /// 寝姿勢のパラメーターと再生位置のパラメーターは、レイヤーが使わなくてもメニューとともに残す</item>
     /// </list>
     /// </summary>
     internal sealed class GimmickBuilder
@@ -34,6 +38,11 @@ namespace Keshin.Unity
         private readonly Dictionary<AnimationClip, int> clipIndex = new Dictionary<AnimationClip, int>();
         private readonly Dictionary<Object, int> menuIndex = new Dictionary<Object, int>();
         private readonly List<Texture2D> iconTextures = new List<Texture2D>();
+
+        /// <summary>表情のパラメーター（メニューから動かせるもの）の名前</summary>
+        private readonly HashSet<string> expressionParams = new HashSet<string>(StringComparer.Ordinal);
+
+        private readonly List<PoseSource> poseSources = new List<PoseSource>();
 
         /// <summary>写さなかったもの（理由 → 数）</summary>
         private readonly SortedDictionary<string, int> dropped = new SortedDictionary<string, int>(StringComparer.Ordinal);
@@ -54,10 +63,14 @@ namespace Keshin.Unity
 
         /// <summary>
         /// ギミックを作って <see cref="AvatarReader.Avatar"/> に入れる。アイコンも足す。
-        /// <paramref name="springOf"/> は PhysBone の部品から、入れた揺れものの番号
+        /// <paramref name="springOf"/> は PhysBone の部品から、入れた揺れものの番号。返すのは焼く寝姿勢
         /// </summary>
-        public static void Build(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, List<string> warnings) =>
-            new GimmickBuilder(fx, reader, springOf, warnings).Run();
+        public static IReadOnlyList<PoseSource> Build(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, List<string> warnings)
+        {
+            var b = new GimmickBuilder(fx, reader, springOf, warnings);
+            b.Run();
+            return b.poseSources;
+        }
 
         private void Run()
         {
@@ -73,6 +86,7 @@ namespace Keshin.Unity
                 for (var i = 0; i < layers.Length; i++) Layer(layers[i], i);
             }
             if (fx.Menu != null) MenuIndex(fx.Menu);
+            Poses();
 
             var before = (Layers: g.Layers.Count, Controls: g.Menus.Sum(m => m.Controls.Count));
             Prune();
@@ -83,6 +97,7 @@ namespace Keshin.Unity
             a.Gimmick.Clips.AddRange(g.Clips);
             a.Gimmick.Layers.AddRange(g.Layers);
             a.Gimmick.Menus.AddRange(g.Menus);
+            a.Gimmick.Poses = g.Poses;
             Report(before.Layers - g.Layers.Count, before.Controls - g.Menus.Sum(m => m.Controls.Count));
         }
 
@@ -117,6 +132,7 @@ namespace Keshin.Unity
                         _ => K.ParamType.Bool,
                     };
                     var synced = p.FindPropertyRelative("networkSynced");
+                    expressionParams.Add(name);
                     Add(new K.AvatarParameter(name, type)
                     {
                         Default = Clamp(type, p.FindPropertyRelative("defaultValue")?.floatValue ?? 0f),
@@ -154,6 +170,65 @@ namespace Keshin.Unity
         };
 
         private int Param(string name) => paramIndex.TryGetValue(name, out var i) ? i : -1;
+
+        // ------------------------------------------------------------ 寝姿勢
+
+        private void Poses()
+        {
+            var controller = fx.Base;
+            if (controller == null) return;
+            // パラメーターの名前 → 値 → 行き先の状態 → 遷移の数
+            var votes = new Dictionary<string, SortedDictionary<int, Dictionary<AnimatorState, int>>>(StringComparer.Ordinal);
+            void Scan(AnimatorStateMachine sm)
+            {
+                foreach (var t in sm.anyStateTransitions.Concat(sm.states.SelectMany(s => s.state.transitions)))
+                {
+                    if (t == null || t.mute || t.destinationState == null || !(t.destinationState.motion is AnimationClip)) continue;
+                    foreach (var c in t.conditions)
+                    {
+                        if (c.mode != AnimatorConditionMode.Equals || !expressionParams.Contains(c.parameter)) continue;
+                        var p = Param(c.parameter);
+                        var v = Mathf.RoundToInt(c.threshold);
+                        if (p < 0 || g.Parameters[p].Type != K.ParamType.Int || v < 1 || v > 255 || Mathf.Abs(c.threshold - v) > 1e-4f) continue;
+                        if (!votes.TryGetValue(c.parameter, out var byValue)) votes[c.parameter] = byValue = new SortedDictionary<int, Dictionary<AnimatorState, int>>();
+                        if (!byValue.TryGetValue(v, out var states)) byValue[v] = states = new Dictionary<AnimatorState, int>();
+                        states.TryGetValue(t.destinationState, out var n);
+                        states[t.destinationState] = n + 1;
+                    }
+                }
+                foreach (var child in sm.stateMachines) Scan(child.stateMachine);
+            }
+            foreach (var layer in controller.layers) if (layer.stateMachine != null) Scan(layer.stateMachine);
+            if (votes.Count == 0) return;
+
+            var (param, values) = votes.OrderByDescending(kv => kv.Value.Count).First();
+            var poses = new K.Poses(Param(param));
+            foreach (var kv in values)
+            {
+                var state = kv.Value.OrderByDescending(s => s.Value).First().Key;
+                var clip = fx.Clip((AnimationClip)state.motion);
+                var label = $"寝姿勢 {kv.Key}（状態「{state.name}」・クリップ「{clip.name}」）";
+                if (!MotionSlots.Usable(clip, out var why))
+                {
+                    warnings.Add($"{label}は使いません: {why}");
+                    continue;
+                }
+                var time = -1;
+                if (state.timeParameterActive)
+                {
+                    time = Param(state.timeParameter);
+                    if (time < 0 || g.Parameters[time].Type != K.ParamType.Float) warnings.Add($"{label}の再生位置のパラメーター「{state.timeParameter}」が無いので、最初の姿勢にします");
+                }
+                var scrub = time >= 0 && g.Parameters[time].Type == K.ParamType.Float;
+                poses.Items.Add(new K.PoseItem(kv.Key, K.MotionSet.Pose + kv.Key) { TimeParameter = scrub ? time : -1 });
+                poseSources.Add(new PoseSource(kv.Key, clip, state.mirror, scrub, label));
+            }
+            if (poses.Items.Count == 0) return;
+            g.Poses = poses;
+            var mirrored = poseSources.Count(s => s.Mirror);
+            var scrubbed = poseSources.Count(s => s.Scrub);
+            warnings.Add($"寝姿勢: パラメーター「{param}」の値 {string.Join("・", poses.Items.Select(i => i.Value))} を Base レイヤーから入れます（反転 {mirrored} 個、再生位置をパラメーターで決めるもの {scrubbed} 個）");
+        }
 
         // ------------------------------------------------------------ レイヤー
 
@@ -583,8 +658,13 @@ namespace Keshin.Unity
             };
             g.Layers.RemoveAll(l => !l.States.Any(s => Moves(s.Motion)));
 
-            // 2. レイヤーが使うパラメーター
+            // 2. レイヤーと寝姿勢が使うパラメーター
             var used = new HashSet<int>();
+            if (g.Poses != null)
+            {
+                used.Add(g.Poses.Parameter);
+                foreach (var item in g.Poses.Items) if (item.TimeParameter >= 0) used.Add(item.TimeParameter);
+            }
             foreach (var l in g.Layers)
             {
                 foreach (var t in l.AnyState) foreach (var c in t.Conditions) used.Add(c.Parameter);
@@ -643,6 +723,11 @@ namespace Keshin.Unity
                     c.Parameter = P(c.Parameter);
                     for (var s = 0; s < c.SubParameters.Count; s++) c.SubParameters[s] = P(c.SubParameters[s]);
                 }
+            }
+            if (g.Poses != null)
+            {
+                g.Poses.Parameter = P(g.Poses.Parameter);
+                foreach (var item in g.Poses.Items) item.TimeParameter = P(item.TimeParameter);
             }
 
             // 5. アニメーション: 残ったレイヤーが使うものだけ
