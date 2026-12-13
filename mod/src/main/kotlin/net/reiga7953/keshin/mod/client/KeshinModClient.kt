@@ -6,6 +6,7 @@ import net.reiga7953.keshin.mod.client.gui.AvatarScreen
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
 import net.reiga7953.keshin.mod.client.mirror.WallMirrors
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
+import net.reiga7953.keshin.mod.client.render.AvatarRenderTypes
 import net.reiga7953.keshin.mod.client.render.WallMirrorRenderer
 import net.reiga7953.keshin.mod.registry.ModEntities
 import net.minecraft.client.KeyMapping
@@ -22,6 +23,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent
 import net.neoforged.neoforge.client.event.EntityRenderersEvent
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent
+import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent
 import net.neoforged.neoforge.client.event.RenderFrameEvent
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent
 import net.neoforged.neoforge.common.NeoForge
@@ -50,6 +52,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         modBus.addListener(EntityRenderersEvent.RegisterRenderers::class.java) { e ->
             e.registerEntityRenderer(ModEntities.WALL_MIRROR.get(), EntityRendererProvider { context -> WallMirrorRenderer(context) })
         }
+        modBus.addListener(RegisterRenderPipelinesEvent::class.java, AvatarRenderTypes::register)
 
         val bus = NeoForge.EVENT_BUS
         // フレームの初め（描画状態を作り終え、描き始める前）。鏡はここで今のフレームのカメラで描く

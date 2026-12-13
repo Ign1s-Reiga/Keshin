@@ -4,7 +4,8 @@
   "package": "net.reiga7953.keshin.mod.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "CameraMixin"
+    "CameraMixin",
+    "LightingMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -65,6 +65,14 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
     /** 一人称で描く腕。上腕か手の骨が無ければ null */
     fun firstPersonArm(right: Boolean): net.reiga7953.keshin.anim.FirstPersonArm? = if (right) rightArm else leftArm
 
+    // マテリアルごとの影の表。lilToon の影を付ける（影の付け方がある、光るほうの）マテリアルだけ。初めて描くときに作る（描画スレッドだけで使う）
+    private val toonTables by lazy(LazyThreadSafetyMode.NONE) {
+        avatar.materials.map { m -> m.shadow?.takeIf { m.shading == net.reiga7953.keshin.model.Shading.TOON }?.let { net.reiga7953.keshin.shading.ToonTable(it, m.baseColor) } }
+    }
+
+    /** マテリアル（番号）の影の表。影を付けないマテリアルなら null */
+    fun toonTable(material: Int): net.reiga7953.keshin.shading.ToonTable? = toonTables.getOrNull(material)
+
     /** テクスチャは描画スレッドで初めて使うときに作る（AvatarTextures）。外すときに消す */
     fun close() {
         AvatarTextures.release(hash)

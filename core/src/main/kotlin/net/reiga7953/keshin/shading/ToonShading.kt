@@ -64,10 +64,13 @@ class ToonTable(shadow: ToonShadow, baseColor: FloatArray) {
 }
 
 /**
- * 生き物に当たる 2 つの光（バニラの `Lighting` の LEVEL。ワールドで向きが決まっている）を、アバターのモデル空間に置いたもの。
+ * 生き物に当たる 2 つの光（バニラの `Lighting`）を、アバターのモデル空間に置いたもの。向きの長さは問わない（ここでそろえる）。
  * 頂点ごとに、2 つの光の当たり具合のうち明るいほうを使う（バニラと同じ側が明るくなる）
  */
-class ToonLight private constructor(private val l0: Vec3, private val l1: Vec3) {
+class ToonLight(light0: Vec3, light1: Vec3) {
+    private val l0 = light0.normalized()
+    private val l1 = light1.normalized()
+
     /** 法線（長さは問わない。0 なら真横から光が当たるとみなす）に対する当たり具合 0..1 */
     fun amount(nx: Float, ny: Float, nz: Float): Float {
         val len = sqrt(nx * nx + ny * ny + nz * nz)
