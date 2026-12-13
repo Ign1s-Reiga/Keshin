@@ -44,6 +44,7 @@ namespace Keshin.Unity
             {
                 if (On(m, "_UseEmission") && m.HasProperty("_EmissionColor")) k.Emissive = Linear3(m.GetColor("_EmissionColor"));
                 if (On(m, "_UseShadow") && m.HasProperty("_ShadowColor")) ReadShadow(m, k);
+                else NoShadow(k);
             }
             else if (m.IsKeywordEnabled("_EMISSION") && m.HasProperty("_EmissionColor"))
             {
@@ -86,6 +87,16 @@ namespace Keshin.Unity
             k.Shade2ndBlur = Unit(m, "_Shadow2ndBlur");
             if (m.HasProperty("_ShadowBorderColor")) k.ShadeBorderColor = Linear3(m.GetColor("_ShadowBorderColor"));
             k.ShadeBorderRange = Unit(m, "_ShadowBorderRange");
+        }
+
+        /// <summary>
+        /// lilToon で影を切ったマテリアル。Unity では影が付かず平らな色に見えるので、強さ 0 の影として書く
+        /// （影の付け方が無いと、Mod はバニラの面の向きの明るさで暗くする）
+        /// </summary>
+        private static void NoShadow(K.Material k)
+        {
+            k.ShadeColor = N.Vector3.One;
+            k.ShadeStrength = 0f;
         }
 
         private static float? Unit(Material m, string name) => m.HasProperty(name) ? Mathf.Clamp01(m.GetFloat(name)) : (float?)null;
