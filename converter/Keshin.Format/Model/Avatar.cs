@@ -165,6 +165,30 @@ namespace Keshin.Format.Model
         /// <summary>影の色 RGB 0〜1（線形）。null なら既定の影の色</summary>
         public Vector3? ShadeColor { get; set; }
 
+        /// <summary>影の境目（lilToon の _ShadowBorder。0〜1）。null なら書かない（読む側の既定は 0.5）。影の欄はどれも <see cref="ShadeColor"/> があるときだけ使える</summary>
+        public float? ShadeBorder { get; set; }
+
+        /// <summary>影の境目のぼかし（_ShadowBlur。0〜1）。null なら書かない（既定は 0.1）</summary>
+        public float? ShadeBlur { get; set; }
+
+        /// <summary>影の強さ（_ShadowStrength。0〜1）。null なら書かない（既定は 1）</summary>
+        public float? ShadeStrength { get; set; }
+
+        /// <summary>2 段目の影の色 RGB（線形）と強さ A（_Shadow2ndColor。0〜1）。null なら 2 段目なし</summary>
+        public Vector4? Shade2ndColor { get; set; }
+
+        /// <summary>2 段目の影の境目（_Shadow2ndBorder。0〜1）。null なら書かない（既定は 0.15）</summary>
+        public float? Shade2ndBorder { get; set; }
+
+        /// <summary>2 段目の影の境目のぼかし（_Shadow2ndBlur。0〜1）。null なら書かない（既定は 0.1）</summary>
+        public float? Shade2ndBlur { get; set; }
+
+        /// <summary>影の境目の色 RGB（_ShadowBorderColor。線形 0〜1）。null なら境目の色なし</summary>
+        public Vector3? ShadeBorderColor { get; set; }
+
+        /// <summary>影の境目の色の幅（_ShadowBorderRange。0〜1）。null なら書かない（既定は 0）</summary>
+        public float? ShadeBorderRange { get; set; }
+
         /// <summary>画像の番号。なければ -1</summary>
         public int Image { get; set; } = -1;
 

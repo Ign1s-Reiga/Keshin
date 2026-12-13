@@ -120,8 +120,8 @@ class Material(
     val shading: Shading,
     /** RGBA 0..1（線形） */
     val baseColor: FloatArray,
-    /** 影の色 RGB 0..1（線形）。null なら既定の影の色 */
-    val shadeColor: FloatArray?,
+    /** 影の付け方（`KESHIN_materials_toon`）。null なら付いていない */
+    val shadow: ToonShadow?,
     /** 画像の番号（glTF の images）。なければ -1 */
     val image: Int,
     val sampler: Sampler,
@@ -130,6 +130,34 @@ class Material(
     /** RGB 0..1（線形） */
     val emissive: FloatArray,
     val doubleSided: Boolean,
+) {
+    /** 影の色 RGB 0..1（線形）。null なら付いていない */
+    val shadeColor: FloatArray? get() = shadow?.color
+}
+
+/**
+ * 影の付け方（lilToon 2.4.1 の影の欄を写したもの。設計書「lilToon の影」）。値はどれも 0..1、色は線形。
+ * 無い欄の既定は、境目 0.5・ぼかし 0.1・強さ 1、2 段目なし（強さ 0。境目 0.15・ぼかし 0.1）、境目の色なし（黒・幅 0）
+ */
+class ToonShadow(
+    /** 影の色 RGB（lilToon の _ShadowColor） */
+    val color: FloatArray,
+    /** 影の境目（_ShadowBorder） */
+    val border: Float = 0.5f,
+    /** 影の境目のぼかし（_ShadowBlur） */
+    val blur: Float = 0.1f,
+    /** 影の強さ（_ShadowStrength） */
+    val strength: Float = 1f,
+    /** 2 段目の影の色 RGB と強さ A（_Shadow2ndColor） */
+    val secondColor: FloatArray = floatArrayOf(0f, 0f, 0f, 0f),
+    /** 2 段目の影の境目（_Shadow2ndBorder） */
+    val secondBorder: Float = 0.15f,
+    /** 2 段目の影の境目のぼかし（_Shadow2ndBlur） */
+    val secondBlur: Float = 0.1f,
+    /** 影の境目の色 RGB（_ShadowBorderColor） */
+    val borderColor: FloatArray = floatArrayOf(0f, 0f, 0f),
+    /** 影の境目の色の幅（_ShadowBorderRange） */
+    val borderRange: Float = 0f,
 )
 
 /** テクスチャの拡大・縮小の方法と繰り返し（glTF の samplers の値） */

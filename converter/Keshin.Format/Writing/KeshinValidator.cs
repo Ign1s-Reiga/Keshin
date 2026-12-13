@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using Keshin.Format.Model;
@@ -276,6 +277,19 @@ namespace Keshin.Format.Writing
                     Unit($"{what}の基本の色", new[] { m.BaseColor.X, m.BaseColor.Y, m.BaseColor.Z, m.BaseColor.W });
                     Unit($"{what}の発光の色", new[] { m.Emissive.X, m.Emissive.Y, m.Emissive.Z });
                     if (m.ShadeColor is Vector3 shade) Unit($"{what}の影の色", new[] { shade.X, shade.Y, shade.Z });
+                    var shadow = new (string Name, float? Value)[]
+                    {
+                        ("影の境目", m.ShadeBorder), ("影のぼかし", m.ShadeBlur), ("影の強さ", m.ShadeStrength), ("2 段目の影の境目", m.Shade2ndBorder),
+                        ("2 段目の影のぼかし", m.Shade2ndBlur), ("影の境目の色の幅", m.ShadeBorderRange),
+                    };
+                    foreach (var (name, value) in shadow)
+                    {
+                        if (value is float v) Unit($"{what}の{name}", new[] { v });
+                    }
+                    if (m.Shade2ndColor is Vector4 second) Unit($"{what}の 2 段目の影の色", new[] { second.X, second.Y, second.Z, second.W });
+                    if (m.ShadeBorderColor is Vector3 borderColor) Unit($"{what}の影の境目の色", new[] { borderColor.X, borderColor.Y, borderColor.Z });
+                    var hasShadow = shadow.Any(s => s.Value != null) || m.Shade2ndColor != null || m.ShadeBorderColor != null;
+                    if (hasShadow && m.ShadeColor == null) Problem($"{what}に影の色が無いのに、影の境目などがあります");
                     if (!(m.AlphaCutoff >= 0f) || float.IsInfinity(m.AlphaCutoff)) Problem($"{what}の切り抜きのしきい値 {F(m.AlphaCutoff)} が範囲外です（0 以上）");
                     Index($"{what}の画像", m.Image, a.Images.Count, "画像", optional: true);
                     var s = m.Sampler;

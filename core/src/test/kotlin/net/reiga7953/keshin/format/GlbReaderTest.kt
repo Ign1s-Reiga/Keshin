@@ -135,6 +135,8 @@ class GlbReaderTest {
         assertRejects("baseColorFactor の要素は 4 個です") { materials(this).at(1).o("pbrMetallicRoughness")["baseColorFactor"] = arr(1, 0, 0) }
         assertRejects("alphaMode の値 \"ADD\" は使えません") { materials(this).at(1)["alphaMode"] = "ADD" }
         assertRejects("shadeColorFactor がありません") { materials(this).at(0).o("extensions")[GlbReader.EXT_TOON] = obj() }
+        assertRejects("shadeBlur") { materials(this).at(0).o("extensions").o(GlbReader.EXT_TOON)["shadeBlur"] = 1.5f }
+        assertRejects("shade2ndColorFactor の要素は 4 個です") { materials(this).at(0).o("extensions").o(GlbReader.EXT_TOON)["shade2ndColorFactor"] = arr(0.1f, 0.2f, 0.3f) }
         assertRejects("extensionsUsed の拡張 KHR_texture_transform は使えません") { glb.json.a("extensionsUsed") += "KHR_texture_transform" }
         assertRejects("baseColorTexture.extensions で拡張 KHR_texture_transform は使えません") {
             materials(this).at(2).o("pbrMetallicRoughness").o("baseColorTexture")["extensions"] = obj("KHR_texture_transform" to obj())

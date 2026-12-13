@@ -350,7 +350,16 @@ namespace Keshin.Format.Writing
                     }
                     else if (m.ShadeColor is Vector3 shade)
                     {
-                        o.Add("extensions", new JsonObject { { ExtToon, new JsonObject { { "shadeColorFactor", Floats(shade) } } } });
+                        var toon = new JsonObject { { "shadeColorFactor", Floats(shade) } };
+                        if (m.ShadeBorder is float border) toon.Add("shadeBorder", border);
+                        if (m.ShadeBlur is float blur) toon.Add("shadeBlur", blur);
+                        if (m.ShadeStrength is float strength) toon.Add("shadeStrength", strength);
+                        if (m.Shade2ndColor is Vector4 second) toon.Add("shade2ndColorFactor", Floats(second));
+                        if (m.Shade2ndBorder is float border2) toon.Add("shade2ndBorder", border2);
+                        if (m.Shade2ndBlur is float blur2) toon.Add("shade2ndBlur", blur2);
+                        if (m.ShadeBorderColor is Vector3 borderColor) toon.Add("shadeBorderColorFactor", Floats(borderColor));
+                        if (m.ShadeBorderRange is float range) toon.Add("shadeBorderRange", range);
+                        o.Add("extensions", new JsonObject { { ExtToon, toon } });
                     }
                     list.Add(o);
                 }

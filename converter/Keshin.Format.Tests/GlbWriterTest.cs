@@ -75,6 +75,11 @@ public class GlbWriterTest
         Assert.Equal("MASK", body.GetProperty("alphaMode").GetString());
         Assert.Equal(0.3f, body.GetProperty("alphaCutoff").GetSingle());
         Assert.Equal(0.4f, body.GetProperty("extensions").GetProperty("KESHIN_materials_toon").GetProperty("shadeColorFactor")[1].GetSingle());
+        var toon = body.GetProperty("extensions").GetProperty("KESHIN_materials_toon");
+        Assert.Equal(0.3f, toon.GetProperty("shadeBorder").GetSingle());
+        Assert.Equal(0.5f, toon.GetProperty("shade2ndColorFactor")[3].GetSingle());
+        Assert.False(toon.TryGetProperty("shadeStrength", out _));
+        Assert.False(toon.TryGetProperty("shadeBorderColorFactor", out _));
         Assert.True(json.GetProperty("materials")[1].GetProperty("extensions").TryGetProperty("KHR_materials_unlit", out _));
         foreach (var material in json.GetProperty("materials").EnumerateArray())
         {

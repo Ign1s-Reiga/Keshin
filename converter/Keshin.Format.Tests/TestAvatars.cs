@@ -46,7 +46,10 @@ internal static class TestAvatars
         mesh.MorphWeights.Add(0.25f);
         a.Meshes.Add(mesh);
 
-        a.Materials.Add(new Material("body") { ShadeColor = new Vector3(0.5f, 0.4f, 0.6f), DoubleSided = true, AlphaMode = AlphaMode.Mask, AlphaCutoff = 0.3f });
+        a.Materials.Add(new Material("body")
+        {
+            ShadeColor = new Vector3(0.5f, 0.4f, 0.6f), ShadeBorder = 0.3f, Shade2ndColor = new Vector4(0.2f, 0.3f, 0.4f, 0.5f), DoubleSided = true, AlphaMode = AlphaMode.Mask, AlphaCutoff = 0.3f,
+        });
         a.Materials.Add(new Material("unlit") { Shading = Shading.Unlit, BaseColor = new Vector4(1, 0, 0, 1) });
         return a;
     }
@@ -134,6 +137,8 @@ internal static class TestAvatars
         {
             Image = 0, Sampler = new Sampler(Sampler.Nearest, 9984, Sampler.ClampToEdge, Sampler.Repeat),
             AlphaMode = AlphaMode.Mask, AlphaCutoff = 0.3f, DoubleSided = true, ShadeColor = new Vector3(0.5f, 0.4f, 0.6f),
+            ShadeBorder = 0.3f, ShadeBlur = 0.2f, ShadeStrength = 0.9f, Shade2ndColor = new Vector4(0.1f, 0.2f, 0.3f, 0.8f), Shade2ndBorder = 0.05f, Shade2ndBlur = 0.4f,
+            ShadeBorderColor = new Vector3(0.7f, 0.8f, 0.9f), ShadeBorderRange = 0.08f,
         });
         a.Materials.Add(new Material("Hat") { Shading = Shading.Unlit, BaseColor = new Vector4(1, 0, 0, 1) });
         a.Materials.Add(new Material("Hat-Blue") { Image = 1, Emissive = new Vector3(0.1f, 0.2f, 0.3f), AlphaMode = AlphaMode.Blend });

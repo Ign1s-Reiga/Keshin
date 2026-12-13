@@ -16,6 +16,7 @@ import net.reiga7953.keshin.model.Primitive
 import net.reiga7953.keshin.model.Sampler
 import net.reiga7953.keshin.model.Shading
 import net.reiga7953.keshin.model.Skin
+import net.reiga7953.keshin.model.ToonShadow
 import net.reiga7953.keshin.model.Wrap
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -287,9 +288,22 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
             val cutoff = m.floatOrNull("alphaCutoff", 0f..Float.MAX_VALUE) ?: 0.5f
             val ext = checkExtensions(m, setOf(GlbReader.EXT_UNLIT, GlbReader.EXT_TOON))
             val unlit = ext?.objOrNull(GlbReader.EXT_UNLIT) != null
-            val shade = ext?.objOrNull(GlbReader.EXT_TOON)?.array("shadeColorFactor")?.fixedFloats(3, 0f..1f)
+            val shadow = ext?.objOrNull(GlbReader.EXT_TOON)?.let { t ->
+                val d = ToonShadow(floatArrayOf(0f, 0f, 0f))
+                ToonShadow(
+                    t.array("shadeColorFactor").fixedFloats(3, 0f..1f),
+                    t.floatOrNull("shadeBorder", 0f..1f) ?: d.border,
+                    t.floatOrNull("shadeBlur", 0f..1f) ?: d.blur,
+                    t.floatOrNull("shadeStrength", 0f..1f) ?: d.strength,
+                    t.fixedFloatsOrNull("shade2ndColorFactor", 4, 0f..1f) ?: d.secondColor,
+                    t.floatOrNull("shade2ndBorder", 0f..1f) ?: d.secondBorder,
+                    t.floatOrNull("shade2ndBlur", 0f..1f) ?: d.secondBlur,
+                    t.fixedFloatsOrNull("shadeBorderColorFactor", 3, 0f..1f) ?: d.borderColor,
+                    t.floatOrNull("shadeBorderRange", 0f..1f) ?: d.borderRange,
+                )
+            }
             Material(
-                name, if (unlit) Shading.UNLIT else Shading.TOON, baseColor, shade, image, sampler,
+                name, if (unlit) Shading.UNLIT else Shading.TOON, baseColor, shadow, image, sampler,
                 alphaMode, cutoff, emissive, m.bool("doubleSided", false),
             )
         }

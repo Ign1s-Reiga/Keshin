@@ -64,6 +64,9 @@ public class KeshinValidatorTest
     {
         Rejects("マテリアル 0 番「Body」の基本の色に範囲外の値 2 があります（0～1）", a => a.Materials[0].BaseColor = new Vector4(2, 0, 0, 1));
         Rejects("マテリアル 0 番「Body」の影の色に範囲外の値 -0.5 があります", a => a.Materials[0].ShadeColor = new Vector3(-0.5f, 0, 0));
+        Rejects("マテリアル 0 番「Body」の影のぼかしに範囲外の値 1.5 があります", a => a.Materials[0].ShadeBlur = 1.5f);
+        Rejects("マテリアル 0 番「Body」の 2 段目の影の色に範囲外の値 2 があります", a => a.Materials[0].Shade2ndColor = new Vector4(0, 0, 0, 2));
+        Rejects("マテリアル 2 番「Hat-Blue」に影の色が無いのに、影の境目などがあります", a => a.Materials[2].ShadeBorder = 0.4f);
         Rejects("マテリアル 0 番「Body」の切り抜きのしきい値 -1 が範囲外です（0 以上）", a => a.Materials[0].AlphaCutoff = -1f);
         Rejects("マテリアル 1 番「Hat」の拡大の方法 1 は使えません", a => a.Materials[1].Sampler = new Sampler(1, null, Sampler.Repeat, Sampler.Repeat));
         Rejects("マテリアル 1 番「Hat」の繰り返しの方法（0, 10497）は使えません", a => a.Materials[1].Sampler = new Sampler(null, null, 0, Sampler.Repeat));

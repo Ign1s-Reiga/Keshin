@@ -108,7 +108,13 @@ class TestKeshin {
                 "name" to "Body",
                 "pbrMetallicRoughness" to obj("baseColorTexture" to obj("index" to 0), "metallicFactor" to 0f),
                 "alphaMode" to "MASK", "alphaCutoff" to 0.3f, "doubleSided" to true,
-                "extensions" to obj(GlbReader.EXT_TOON to obj("shadeColorFactor" to arr(0.5f, 0.4f, 0.6f))),
+                "extensions" to obj(
+                    GlbReader.EXT_TOON to obj(
+                        "shadeColorFactor" to arr(0.5f, 0.4f, 0.6f), "shadeBorder" to 0.3f, "shadeBlur" to 0.2f, "shadeStrength" to 0.9f,
+                        "shade2ndColorFactor" to arr(0.1f, 0.2f, 0.3f, 0.8f), "shade2ndBorder" to 0.05f, "shade2ndBlur" to 0.4f,
+                        "shadeBorderColorFactor" to arr(0.7f, 0.8f, 0.9f), "shadeBorderRange" to 0.08f,
+                    ),
+                ),
             ),
             obj(
                 "name" to "Hat",
