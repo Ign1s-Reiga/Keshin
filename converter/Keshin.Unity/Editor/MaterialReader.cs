@@ -101,22 +101,36 @@ namespace Keshin.Unity
 
         private static float? Unit(Material m, string name) => m.HasProperty(name) ? Mathf.Clamp01(m.GetFloat(name)) : (float?)null;
 
-        /// <summary>lilToon の描画の種類（_TransparentMode: 0 不透明、1 切り抜き、2 半透明、3 屈折、4 ファー、5 ファーの切り抜き、6 宝石）</summary>
         private static K.AlphaMode LilAlpha(Material m, string shader)
         {
-            if (m.HasProperty("_TransparentMode"))
+            if (shader.IndexOf("lilToon", StringComparison.OrdinalIgnoreCase) < 0) return OtherAlpha(m);
+            // 宝石は、後ろを写した上に色を足して描く（_SrcBlend・_DstBlend が One・One）ので、半透明にすると基本の色の a（0 のことがある）で消えてしまう。描き方を写すまでは不透明のまま
+            if (shader.IndexOf("Gem", StringComparison.OrdinalIgnoreCase) >= 0) return K.AlphaMode.Opaque;
+            switch (LilRender(m, shader))
             {
-                switch (Mathf.RoundToInt(m.GetFloat("_TransparentMode")))
-                {
-                    case 0: return K.AlphaMode.Opaque;
-                    case 1:
-                    case 5: return K.AlphaMode.Mask;
-                    default: return K.AlphaMode.Blend;
-                }
+                case 1: return K.AlphaMode.Mask;
+                case 2: return K.AlphaMode.Blend;
+                default: return K.AlphaMode.Opaque;
             }
-            if (shader.IndexOf("Cutout", StringComparison.OrdinalIgnoreCase) >= 0) return K.AlphaMode.Mask;
-            if (shader.IndexOf("Trans", StringComparison.OrdinalIgnoreCase) >= 0) return K.AlphaMode.Blend;
-            return K.AlphaMode.Opaque;
+        }
+
+        /// <summary>
+        /// lilToon の描き方（シェーダーの LIL_RENDER。0 不透明、1 切り抜き、2 半透明）。lilToon 2.4.1 では、シェーダーの種類ごとに使うパス（ltspass_opaque・ltspass_cutout・ltspass_transparent）か
+        /// LIL_RENDER の定義で決まっていて、インスペクターの設定（_TransparentMode）は描き方に使われない（値が残っていないマテリアルもある）。
+        /// lilToonMulti だけは、キーワードで決まる（lil_replace_keywords.hlsl: UNITY_UI_CLIP_RECT か屈折なら 2、UNITY_UI_ALPHACLIP かファーなら 1）
+        /// </summary>
+        private static int LilRender(Material m, string shader)
+        {
+            bool Has(string part) => shader.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0;
+            if (Has("Multi"))
+            {
+                if (Has("Refraction") || m.IsKeywordEnabled("UNITY_UI_CLIP_RECT")) return 2;
+                if (Has("Fur") || m.IsKeywordEnabled("UNITY_UI_ALPHACLIP")) return 1;
+                return 0;
+            }
+            if (Has("Cutout")) return 1;
+            if (Has("Transparent") || Has("TwoPass") || Has("Refraction") || Has("Gem") || Has("Fur") || Has("Overlay")) return 2;
+            return 0;
         }
 
         /// <summary>Standard の _Mode（0 不透明、1 切り抜き、2 フェード、3 半透明）</summary>
