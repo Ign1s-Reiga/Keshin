@@ -4,6 +4,7 @@ import net.reiga7953.keshin.anim.BodyEmote
 import net.reiga7953.keshin.anim.EmotePlayer
 import net.reiga7953.keshin.anim.HandShapes
 import net.reiga7953.keshin.anim.HumanoidRig
+import net.reiga7953.keshin.anim.LyingPoses
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.anim.MotionLibrary
 import net.reiga7953.keshin.anim.MotionPlayer
@@ -32,7 +33,7 @@ data class BuiltinInput(
 /**
  * 1 体のアバターの毎フレームの処理をまとめる。
  *
- * 1. 体のモーション（状態に合わせて同梱のモーションを混ぜ、頭の向きと腕振りを重ねる）
+ * 1. 体のモーション（状態に合わせて同梱のモーションを混ぜ、頭の向きと腕振りを重ねる）。しゃがんでいて寝姿勢があれば、体全体を寝姿勢にする
  * 2. 体のエモート（手を振るなど）で一部のボーンを上書き
  * 3. 手の形（ジェスチャーに合わせて指の骨を上書き。手の形を持つアバターだけ）
  * 4. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
@@ -48,6 +49,7 @@ class AvatarDriver(val avatar: Avatar) {
     val motions = MotionPlayer(skinned.skinner, rig, library)
     val emotes = EmotePlayer(rig)
     val hands = HandShapes(avatar, rig, library[MotionSlot.IDLE])
+    val poses = LyingPoses(avatar)
     val gimmicks = GimmickRuntime(avatar)
     val springs = SpringSimulator(avatar, skinned.skinner)
     val constraints = ConstraintSolver(avatar, skinned.skinner)
@@ -108,6 +110,8 @@ class AvatarDriver(val avatar: Avatar) {
         g.update(dt)
 
         motions.update(motion, dt)
+        poses.select(motion.crouching, g.params)
+        poses.apply(skinned.skinner)
         emotes.update(dt)
         emotes.apply()
         hands.apply(skinned.skinner)
