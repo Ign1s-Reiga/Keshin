@@ -71,6 +71,13 @@ class ShadersReaderTest {
     }
 
     @Test
+    fun readsLicenseLengthNotices() {
+        val text = "MIT License\n\n" + "あ".repeat(4096 - 13)
+        assertEquals(listOf(text), KeshinReader.read(TestKeshin().apply { shaders!!["notices"] = arr(text) }.build()).shaders.notices)
+        assertRejects("shaders.json.notices[0] が長すぎます") { shaders!!["notices"] = arr(text + "x") }
+    }
+
+    @Test
     fun noFileMeansNoShaders() {
         val a = KeshinReader.read(TestKeshin().apply { shaders = null; shaderSources.clear() }.build())
         assertSame(ConvertedShaders.EMPTY, a.shaders)

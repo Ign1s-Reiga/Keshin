@@ -37,7 +37,8 @@ internal object ShadersReader {
     private val NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,63}")
 
     fun read(bytes: ByteArray, sources: List<ByteArray>, materialCount: Int, imageCount: Int, limits: KeshinLimits): ConvertedShaders {
-        val o = StrictJson.parse(bytes, SOURCE)
+        // 配布の表示はライセンスの全文（MIT で 1 KB ほど）を入れるので、文字列の上限を表示の上限（UTF-8 で 1 文字 4 バイトまで）に合わせる
+        val o = StrictJson.parse(bytes, SOURCE, maxStringBytes = MAX_NOTICE_LENGTH * 4)
         o.onlyKnown(FIELDS)
         val version = o.int("version", 1..Int.MAX_VALUE)
         if (version != VERSION) reject("${o.at("version")} の $version は読めない版です（$VERSION だけ読めます）")
