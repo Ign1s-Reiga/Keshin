@@ -290,10 +290,10 @@ class TestKeshin {
             ),
             "materials" to arr(
                 obj(
-                    "material" to 0, "program" to 0,
-                    "passes" to arr(obj("cull" to "back", "zWrite" to true), obj("cull" to "front", "blend" to arr("srcAlpha", "oneMinusSrcAlpha"), "zWrite" to false)),
+                    "material" to 0, "program" to 0, "queue" to 2450, "uv" to arr(2, 1, 0.5f, 0),
+                    "passes" to arr(obj("cull" to "back", "zWrite" to true), obj("cull" to "front", "blend" to arr("srcAlpha", "oneMinusSrcAlpha", "one", "oneMinusSrcAlpha"), "zWrite" to false)),
                     "values" to obj("_Color" to arr(1, 0.5f, 0.25f, 1), "_Cutoff" to 0.5f, "_MainTex_ST" to arr(1, 1, 0, 0)),
-                    "textures" to obj("_MainTex" to obj("image" to 1, "srgb" to true, "wrap" to arr("repeat", "clamp"), "filter" to "bilinear")),
+                    "textures" to obj("_MainTex" to obj("image" to 1, "srgb" to true, "wrap" to arr("repeat", "clamp"), "filter" to "bilinear", "mipmaps" to false)),
                 ),
             ),
         )

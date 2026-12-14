@@ -38,12 +38,16 @@ class ShadersReaderTest {
         assertNull(s[1])
         assertNull(s[2])
         assertEquals(0, m.program)
+        assertEquals(2450, m.queue)
+        assertContentEquals(floatArrayOf(2f, 1f, 0.5f, 0f), m.uv)
         assertEquals(CullMode.BACK, m.passes[0].cull)
         assertNull(m.passes[0].blend)
         assertTrue(m.passes[0].zWrite)
         assertEquals(CullMode.FRONT, m.passes[1].cull)
         assertEquals(BlendFactor.SRC_ALPHA, m.passes[1].blend!!.src)
         assertEquals(BlendFactor.ONE_MINUS_SRC_ALPHA, m.passes[1].blend!!.dst)
+        assertEquals(BlendFactor.ONE, m.passes[1].blend!!.srcAlpha)
+        assertEquals(BlendFactor.ONE_MINUS_SRC_ALPHA, m.passes[1].blend!!.dstAlpha)
         assertFalse(m.passes[1].zWrite)
         assertEquals(listOf("_Color", "_Cutoff", "_MainTex_ST"), m.values.keys.toList())
         assertContentEquals(floatArrayOf(1f, 0.5f, 0.25f, 1f), m.values["_Color"])
@@ -55,7 +59,15 @@ class ShadersReaderTest {
         assertEquals(TextureWrap.REPEAT, t.wrapU)
         assertEquals(TextureWrap.CLAMP, t.wrapV)
         assertEquals(TextureFilter.BILINEAR, t.filter)
+        assertFalse(t.mipmaps)
         assertEquals(setOf("_MainTex"), m.textures.keys)
+    }
+
+    @Test
+    fun defaultsOfOptionalFields() {
+        val a = KeshinReader.read(TestKeshin().apply { material(0).remove("uv"); material(0).o("textures").o("_MainTex").remove("mipmaps") }.build())
+        assertNull(a.shaders[0]!!.uv)
+        assertTrue(a.shaders[0]!!.textures["_MainTex"]!!.mipmaps)
     }
 
     @Test
@@ -75,9 +87,14 @@ class ShadersReaderTest {
         assertRejects("shaders.json.programs[0].defaults._BumpMap の \"blue\" は知らない既定のテクスチャです") { program(0).o("defaults")["_BumpMap"] = "blue" }
         assertRejects("shaders.json.materials[0].material が範囲外です") { material(0)["material"] = 3 }
         assertRejects("shaders.json.materials[0].program が範囲外です") { material(0)["program"] = 1 }
+        assertRejects("shaders.json.materials[0].queue が範囲外です") { material(0)["queue"] = 5001 }
+        assertRejects("shaders.json.materials[0].queue がありません") { material(0).remove("queue") }
+        assertRejects("shaders.json.materials[0].uv の数（2）が 4 ではありません") { material(0)["uv"] = arr(1, 1) }
+        assertRejects("shaders.json.materials[0].uv の拡大が 0 です") { material(0)["uv"] = arr(1, 0, 0, 0) }
         assertRejects("shaders.json.materials[0].passes の数（1）がプログラムのパスの数（2）と違います") { material(0)["passes"] = arr(obj("cull" to "back")) }
         assertRejects("shaders.json.materials[0].passes[0].cull の \"both\" は知らない裏面の消し方です") { material(0).a("passes").at(0)["cull"] = "both" }
-        assertRejects("shaders.json.materials[0].passes[1].blend[0] の \"add\" は知らない混ぜ方です") { material(0).a("passes").at(1)["blend"] = arr("add", "one") }
+        assertRejects("shaders.json.materials[0].passes[1].blend[0] の \"add\" は知らない混ぜ方です") { material(0).a("passes").at(1)["blend"] = arr("add", "one", "one", "zero") }
+        assertRejects("shaders.json.materials[0].passes[1].blend の数（2）が 4 ではありません") { material(0).a("passes").at(1)["blend"] = arr("one", "one") }
         assertRejects("shaders.json.materials[0].values._Color の数（5）が 2〜4 ではありません") { material(0).o("values")["_Color"] = arr(1, 1, 1, 1, 1) }
         assertRejects("shaders.json.materials[0].values._Cutoff は数か数の配列ではありません") { material(0).o("values")["_Cutoff"] = "0.5" }
         assertRejects("shaders.json.materials[0].textures._EmissionMap はプログラムの 2D テクスチャの欄（defaults）にありません") {

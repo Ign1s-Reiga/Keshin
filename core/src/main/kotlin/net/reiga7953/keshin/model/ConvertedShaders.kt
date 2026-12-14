@@ -49,6 +49,13 @@ enum class DefaultTexture(val json: String, val r: Float, val g: Float, val b: F
 class MaterialShader(
     /** [ConvertedShaders.programs] の番号 */
     val program: Int,
+    /** Unity の描く順番（renderQueue。0〜5000。小さいものから描き、2500 より大きいものは半透明として不透明のあとに描く） */
+    val queue: Int,
+    /**
+     * 書き出しで頂点の UV（TEXCOORD_0）に焼き込んだ拡大・ずらし（Unity の `_ST` と同じ並びで、拡大 U・V、ずらし U・V）。
+     * glTF の UV を (u, 1 − v) に戻してから、ずらしを引いて拡大で割ると Unity のメッシュの UV になる。null なら焼き込んでいない
+     */
+    val uv: FloatArray?,
     /** プログラムのパスと同じ並びの描き方（lilToon は裏面や混ぜ方をマテリアルの欄で決める） */
     val passes: List<PassState>,
     /** GLSL の uniform の名前ごとの値（1〜4 個。色は線形にしてある。テクスチャの `_ST` なども入る） */
@@ -61,8 +68,8 @@ class PassState(val cull: CullMode, val blend: BlendState?, val zWrite: Boolean)
 
 enum class CullMode(val json: String) { OFF("off"), FRONT("front"), BACK("back") }
 
-/** 色の混ぜ方（Unity の BlendMode）。無ければ混ぜずに上書きする */
-class BlendState(val src: BlendFactor, val dst: BlendFactor)
+/** 色の混ぜ方（Unity の BlendMode。色とアルファを別に決める）。無ければ混ぜずに上書きする */
+class BlendState(val src: BlendFactor, val dst: BlendFactor, val srcAlpha: BlendFactor, val dstAlpha: BlendFactor)
 
 enum class BlendFactor(val json: String) {
     ZERO("zero"),
@@ -78,8 +85,8 @@ enum class BlendFactor(val json: String) {
     ONE_MINUS_SRC_ALPHA("oneMinusSrcAlpha"),
 }
 
-/** テクスチャ 1 枚（glTF の images の番号と、読み方） */
-class ShaderTexture(val image: Int, val srgb: Boolean, val wrapU: TextureWrap, val wrapV: TextureWrap, val filter: TextureFilter)
+/** テクスチャ 1 枚（glTF の images の番号と、読み方。[mipmaps] は Unity のテクスチャがミップマップを持っていたか） */
+class ShaderTexture(val image: Int, val srgb: Boolean, val wrapU: TextureWrap, val wrapV: TextureWrap, val filter: TextureFilter, val mipmaps: Boolean)
 
 enum class TextureWrap(val json: String) { REPEAT("repeat"), CLAMP("clamp"), MIRROR("mirror"), MIRROR_ONCE("mirrorOnce") }
 

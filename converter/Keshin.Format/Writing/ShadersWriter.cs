@@ -47,7 +47,7 @@ namespace Keshin.Format.Writing
                 foreach (var s in m.Passes)
                 {
                     var o = new JsonObject { { "cull", Name(s.Cull.ToString()) } };
-                    if (s.Blend != null) o.Add("blend", new List<object?> { Name(s.Blend.Src.ToString()), Name(s.Blend.Dst.ToString()) });
+                    if (s.Blend != null) o.Add("blend", new List<object?> { Name(s.Blend.Src.ToString()), Name(s.Blend.Dst.ToString()), Name(s.Blend.SrcAlpha.ToString()), Name(s.Blend.DstAlpha.ToString()) });
                     o.Add("zWrite", s.ZWrite);
                     passes.Add(o);
                 }
@@ -65,19 +65,24 @@ namespace Keshin.Format.Writing
                         values.Add(v.Key, list);
                     }
                 }
-                var o2 = new JsonObject { { "material", entry.Key }, { "program", m.Program }, { "passes", passes }, { "values", values } };
+                var o2 = new JsonObject { { "material", entry.Key }, { "program", m.Program }, { "queue", m.Queue } };
+                if (m.Uv != null) o2.Add("uv", new List<object?> { m.Uv[0], m.Uv[1], m.Uv[2], m.Uv[3] });
+                o2.Add("passes", passes);
+                o2.Add("values", values);
                 if (m.Textures.Count > 0)
                 {
                     var textures = new JsonObject();
                     foreach (var t in m.Textures)
                     {
                         var x = t.Value;
-                        textures.Add(t.Key, new JsonObject
+                        var tex = new JsonObject
                         {
                             { "image", x.Image }, { "srgb", x.Srgb },
                             { "wrap", new List<object?> { Name(x.WrapU.ToString()), Name(x.WrapV.ToString()) } },
                             { "filter", Name(x.Filter.ToString()) },
-                        });
+                        };
+                        if (!x.Mipmaps) tex.Add("mipmaps", false);
+                        textures.Add(t.Key, tex);
                     }
                     o2.Add("textures", textures);
                 }

@@ -67,13 +67,23 @@ namespace Keshin.Format.Model
     /// <summary>マテリアル 1 つの変換シェーダー</summary>
     public sealed class MaterialShader
     {
-        public MaterialShader(int program)
+        public MaterialShader(int program, int queue)
         {
             Program = program;
+            Queue = queue;
         }
 
         /// <summary><see cref="ConvertedShaderSet.Programs"/> の番号</summary>
         public int Program { get; }
+
+        /// <summary>Unity の描く順番（renderQueue。0〜5000）</summary>
+        public int Queue { get; }
+
+        /// <summary>
+        /// 頂点の UV（TEXCOORD_0）に焼き込んだ拡大・ずらし（Unity の _ST と同じ並びで、拡大 U・V、ずらし U・V）。
+        /// glTF の UV を (u, 1 − v) に戻してから、ずらしを引いて拡大で割ると Unity のメッシュの UV になる。null なら焼き込んでいない
+        /// </summary>
+        public float[]? Uv { get; set; }
 
         /// <summary>プログラムのパスと同じ並びの描き方（lilToon は裏面や混ぜ方をマテリアルの欄で決める）</summary>
         public List<PassState> Passes { get; } = new List<PassState>();
@@ -102,17 +112,24 @@ namespace Keshin.Format.Model
         Back,
     }
 
+    /// <summary>色の混ぜ方（色とアルファを別に決める）</summary>
     public sealed class BlendState
     {
-        public BlendState(BlendFactor src, BlendFactor dst)
+        public BlendState(BlendFactor src, BlendFactor dst, BlendFactor srcAlpha, BlendFactor dstAlpha)
         {
             Src = src;
             Dst = dst;
+            SrcAlpha = srcAlpha;
+            DstAlpha = dstAlpha;
         }
 
         public BlendFactor Src { get; }
 
         public BlendFactor Dst { get; }
+
+        public BlendFactor SrcAlpha { get; }
+
+        public BlendFactor DstAlpha { get; }
     }
 
     /// <summary>Unity の BlendMode と同じ並び</summary>
@@ -148,6 +165,9 @@ namespace Keshin.Format.Model
         public TextureWrap WrapV { get; set; } = TextureWrap.Repeat;
 
         public TextureFilter Filter { get; set; } = TextureFilter.Bilinear;
+
+        /// <summary>Unity のテクスチャがミップマップを持っていたか</summary>
+        public bool Mipmaps { get; set; } = true;
     }
 
     /// <summary>Unity の TextureWrapMode と同じ並び</summary>

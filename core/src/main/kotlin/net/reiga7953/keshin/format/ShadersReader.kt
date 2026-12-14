@@ -29,9 +29,9 @@ internal object ShadersReader {
     private val FIELDS = setOf("version", "notices", "programs", "materials")
     private val PROGRAM_FIELDS = setOf("shader", "keywords", "defaults", "passes")
     private val PASS_FIELDS = setOf("name", "source")
-    private val MATERIAL_FIELDS = setOf("material", "program", "passes", "values", "textures")
+    private val MATERIAL_FIELDS = setOf("material", "program", "queue", "uv", "passes", "values", "textures")
     private val STATE_FIELDS = setOf("cull", "blend", "zWrite")
-    private val TEXTURE_FIELDS = setOf("image", "srgb", "wrap", "filter")
+    private val TEXTURE_FIELDS = setOf("image", "srgb", "wrap", "filter", "mipmaps")
 
     /** uniform・テクスチャの欄・キーワード・パスの名前（GLSL の名前として使えるもの） */
     private val NAME = Regex("[A-Za-z_][A-Za-z0-9_]{0,63}")
@@ -83,6 +83,14 @@ internal object ShadersReader {
             if (materials[index] != null) reject("${m.at("material")} のマテリアル $index がほかの欄と重なっています")
             val programIndex = m.int("program", 0 until programs.size)
             val program = programs[programIndex]
+            val queue = m.int("queue", 0..5000)
+            val uv = m.arrayOrNull("uv")?.let { a ->
+                if (a.size != 4) reject("${a.path} の数（${a.size}）が 4 ではありません")
+                val f = a.floats()
+                if (f.any { !it.isFinite() }) reject("${a.path} に有限でない数があります")
+                if (f[0] == 0f || f[1] == 0f) reject("${a.path} の拡大が 0 です（元の UV に戻せません）")
+                f
+            }
             val states = m.array("passes")
             if (states.size != program.passes.size) reject("${states.path} の数（${states.size}）がプログラムのパスの数（${program.passes.size}）と違います")
             val passes = states.objects().map { state(it) }
@@ -100,7 +108,7 @@ internal object ShadersReader {
                     textures[k] = texture(t.obj(k), imageCount)
                 }
             }
-            materials[index] = MaterialShader(programIndex, passes, values, textures)
+            materials[index] = MaterialShader(programIndex, queue, uv, passes, values, textures)
         }
         return ConvertedShaders(programs, materials.toList(), notices)
     }
@@ -138,9 +146,9 @@ internal object ShadersReader {
         val c = s.string("cull")
         val cull = CullMode.entries.find { it.json == c } ?: reject("${s.at("cull")} の \"$c\" は知らない裏面の消し方です")
         val blend = s.arrayOrNull("blend")?.let { b ->
-            if (b.size != 2) reject("${b.path} の数（${b.size}）が 2 ではありません")
+            if (b.size != 4) reject("${b.path} の数（${b.size}）が 4 ではありません")
             val f = b.strings()
-            BlendState(factor(f[0], b.at(0)), factor(f[1], b.at(1)))
+            BlendState(factor(f[0], b.at(0)), factor(f[1], b.at(1)), factor(f[2], b.at(2)), factor(f[3], b.at(3)))
         }
         return PassState(cull, blend, s.bool("zWrite", true))
     }
@@ -155,7 +163,7 @@ internal object ShadersReader {
         fun wrapOf(s: String, where: String) = TextureWrap.entries.find { it.json == s } ?: reject("$where の \"$s\" は知らない繰り返し方です")
         val f = x.string("filter")
         val filter = TextureFilter.entries.find { it.json == f } ?: reject("${x.at("filter")} の \"$f\" は知らない補間です")
-        return ShaderTexture(x.int("image", 0 until imageCount), x.bool("srgb", false), wrapOf(w[0], wrap.at(0)), wrapOf(w[1], wrap.at(1)), filter)
+        return ShaderTexture(x.int("image", 0 until imageCount), x.bool("srgb", false), wrapOf(w[0], wrap.at(0)), wrapOf(w[1], wrap.at(1)), filter, x.bool("mipmaps", true))
     }
 
     private fun JsonObject.onlyKnown(fields: Set<String>) {

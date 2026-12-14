@@ -15,9 +15,10 @@ public class ShadersWriterTest
         Assert.Contains("\"version\":1", json);
         Assert.Contains("\"passes\":[{\"name\":\"FORWARD\",\"source\":0},{\"name\":\"FORWARD_OUTLINE\",\"source\":1}]", json);
         Assert.Contains("\"defaults\":{\"_MainTex\":\"white\",\"_BumpMap\":\"bump\"}", json);
-        Assert.Contains("{\"cull\":\"front\",\"blend\":[\"srcAlpha\",\"oneMinusSrcAlpha\"],\"zWrite\":false}", json);
+        Assert.Contains("\"material\":0,\"program\":0,\"queue\":2450,\"uv\":[2,1,0.5,0],\"passes\"", json);
+        Assert.Contains("{\"cull\":\"front\",\"blend\":[\"srcAlpha\",\"oneMinusSrcAlpha\",\"one\",\"oneMinusSrcAlpha\"],\"zWrite\":false}", json);
         Assert.Contains("\"_Cutoff\":0.5", json);
-        Assert.Contains("\"wrap\":[\"repeat\",\"clamp\"],\"filter\":\"bilinear\"", json);
+        Assert.Contains("\"wrap\":[\"repeat\",\"clamp\"],\"filter\":\"bilinear\",\"mipmaps\":false}", json);
     }
 
     [Fact]
@@ -48,7 +49,9 @@ public class ShadersWriterTest
             return KeshinValidator.Check(a);
         }
 
-        Assert.Contains(Problems(a => a.Shaders.Materials[0] = new MaterialShader(1)), p => p.Contains("プログラム 1 番がありません"));
+        Assert.Contains(Problems(a => a.Shaders.Materials[0] = new MaterialShader(1, 2000)), p => p.Contains("プログラム 1 番がありません"));
+        Assert.Contains(Problems(a => a.Shaders.Materials[0] = new MaterialShader(0, 5001)), p => p.Contains("描く順番 5001 が 0〜5000 ではありません"));
+        Assert.Contains(Problems(a => a.Shaders.Materials[0].Uv = new[] { 1f, 0f, 0f, 0f }), p => p.Contains("UV の焼き込みの拡大が 0 です"));
         Assert.Contains(Problems(a => a.Shaders.Materials[5] = a.Shaders.Materials[0]), p => p.Contains("マテリアル 5 番の変換シェーダーのマテリアルがありません"));
         Assert.Contains(Problems(a => a.Shaders.Materials[0].Passes.RemoveAt(1)), p => p.Contains("描き方の数（1）がプログラムのパスの数（2）と違います"));
         Assert.Contains(Problems(a => a.Shaders.Materials[0].Values.Add(new KeyValuePair<string, float[]>("bad name", new[] { 1f }))), p => p.Contains("「bad name」は名前として使えません"));

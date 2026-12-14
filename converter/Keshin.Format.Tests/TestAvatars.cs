@@ -527,13 +527,13 @@ internal static class TestAvatars
         p.Passes.Add(new ShaderPassSource("FORWARD", ShaderForward));
         p.Passes.Add(new ShaderPassSource("FORWARD_OUTLINE", ShaderOutline));
         s.Programs.Add(p);
-        var m = new MaterialShader(0);
+        var m = new MaterialShader(0, 2450) { Uv = new[] { 2f, 1f, 0.5f, 0f } };
         m.Passes.Add(new PassState { Cull = CullMode.Back, ZWrite = true });
-        m.Passes.Add(new PassState { Cull = CullMode.Front, Blend = new BlendState(BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha), ZWrite = false });
+        m.Passes.Add(new PassState { Cull = CullMode.Front, Blend = new BlendState(BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha, BlendFactor.One, BlendFactor.OneMinusSrcAlpha), ZWrite = false });
         m.Values.Add(new KeyValuePair<string, float[]>("_Color", new[] { 1f, 0.5f, 0.25f, 1f }));
         m.Values.Add(new KeyValuePair<string, float[]>("_Cutoff", new[] { 0.5f }));
         m.Values.Add(new KeyValuePair<string, float[]>("_MainTex_ST", new[] { 1f, 1f, 0f, 0f }));
-        m.Textures.Add(new KeyValuePair<string, ShaderTexture>("_MainTex", new ShaderTexture(1) { Srgb = true, WrapU = TextureWrap.Repeat, WrapV = TextureWrap.Clamp, Filter = TextureFilter.Bilinear }));
+        m.Textures.Add(new KeyValuePair<string, ShaderTexture>("_MainTex", new ShaderTexture(1) { Srgb = true, WrapU = TextureWrap.Repeat, WrapV = TextureWrap.Clamp, Filter = TextureFilter.Bilinear, Mipmaps = false }));
         s.Materials[0] = m;
     }
 }

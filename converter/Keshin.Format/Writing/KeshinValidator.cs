@@ -893,6 +893,13 @@ namespace Keshin.Format.Writing
                         continue;
                     }
                     var p = set.Programs[m.Program];
+                    if (m.Queue < 0 || m.Queue > 5000) Problem($"{what}の描く順番 {m.Queue} が 0〜5000 ではありません");
+                    if (m.Uv != null)
+                    {
+                        if (m.Uv.Length != 4) Problem($"{what}の UV の焼き込みの数（{m.Uv.Length}）が 4 ではありません");
+                        else if (m.Uv[0] == 0f || m.Uv[1] == 0f) Problem($"{what}の UV の焼き込みの拡大が 0 です（元の UV に戻せません）");
+                        foreach (var f in m.Uv) Number($"{what}の UV の焼き込み", f);
+                    }
                     if (m.Passes.Count != p.Passes.Count) Problem($"{what}の描き方の数（{m.Passes.Count}）がプログラムのパスの数（{p.Passes.Count}）と違います");
                     Count($"{what}の値", m.Values.Count, l.MaxShaderValues, "個");
                     var names = new HashSet<string>();
