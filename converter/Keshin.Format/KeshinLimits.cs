@@ -67,6 +67,29 @@ namespace Keshin.Format
         /// <summary>motions.json のモーションの数（状態・手の形・寝姿勢を合わせて）</summary>
         public int MaxMotions { get; set; } = 64;
 
+        // ---- 変換シェーダー（設計書「変換シェーダー」。読む側と同じ）
+        public int MaxShadersBytes { get; set; } = 16 * 1024 * 1024;
+
+        /// <summary>shaders/&lt;番号&gt;.glsl の 1 つの大きさ（SELESTIA の lilToon で 125〜180 KB）</summary>
+        public int MaxShaderSourceBytes { get; set; } = 2 * 1024 * 1024;
+
+        /// <summary>shaders/&lt;番号&gt;.glsl の合計の大きさ（SELESTIA で 7.9 MB）</summary>
+        public long MaxShaderSourcesBytes { get; set; } = 64L * 1024 * 1024;
+
+        /// <summary>shaders/&lt;番号&gt;.glsl の数</summary>
+        public int MaxShaderSources { get; set; } = 1024;
+
+        public int MaxShaderPrograms { get; set; } = 512;
+
+        /// <summary>1 つのプログラムのパスの数</summary>
+        public int MaxShaderPasses { get; set; } = 4;
+
+        /// <summary>1 つのマテリアルの値の数</summary>
+        public int MaxShaderValues { get; set; } = 2048;
+
+        /// <summary>1 つのプログラムのテクスチャの欄の数（lilToonMultiOutline で 57 個）</summary>
+        public int MaxShaderTextures { get; set; } = 256;
+
         /// <summary>画像 1 枚のファイル（テクスチャ・透明度・アイコン）</summary>
         public int MaxImageFileBytes { get; set; } = 32 * 1024 * 1024;
 

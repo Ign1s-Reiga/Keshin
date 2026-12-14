@@ -61,6 +61,21 @@ data class KeshinLimits(
     val maxMotionFrames: Int = 600,
     /** motions.json のモーションの数（状態・手の形・寝姿勢を合わせて） */
     val maxMotions: Int = 64,
+    // ---- 変換シェーダー（設計書「変換シェーダー」）
+    val maxShadersBytes: Int = 16 * 1024 * 1024,
+    /** shaders/<番号>.glsl の 1 つの大きさ（SELESTIA の lilToon で 125〜180 KB） */
+    val maxShaderSourceBytes: Int = 2 * 1024 * 1024,
+    /** shaders/<番号>.glsl の合計の大きさ（SELESTIA で 7.9 MB） */
+    val maxShaderSourcesBytes: Long = 64L * 1024 * 1024,
+    /** shaders/<番号>.glsl の数 */
+    val maxShaderSources: Int = 1024,
+    val maxShaderPrograms: Int = 512,
+    /** 1 つのプログラムのパスの数（lilToon は主なパス・輪郭線・2 パスの半透明の裏で、多くて 2） */
+    val maxShaderPasses: Int = 4,
+    /** 1 つのマテリアルの値の数（SELESTIA の lilToon で、1 つのパスの uniform は多くて 223 個） */
+    val maxShaderValues: Int = 2048,
+    /** 1 つのプログラムのテクスチャの欄の数（lilToonMultiOutline で 57 個） */
+    val maxShaderTextures: Int = 256,
 ) {
     companion object {
         val DEFAULT = KeshinLimits()

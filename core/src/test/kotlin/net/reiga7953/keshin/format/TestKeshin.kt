@@ -19,6 +19,10 @@ class TestKeshin {
     var springs: MutableMap<String, Any?>?
     var constraints: MutableMap<String, Any?>?
     var motions: MutableMap<String, Any?>?
+    var shaders: MutableMap<String, Any?>?
+
+    /** shaders/<番号>.glsl の中身 */
+    val shaderSources: MutableList<String> = mutableListOf()
 
     /** tar に入れる画像（名前と中身） */
     val images: MutableList<Pair<String, ByteArray>> = mutableListOf()
@@ -271,6 +275,30 @@ class TestKeshin {
                 obj("name" to "pose.1", "frames" to 1, "bones" to obj("spine" to arr(arr(0.6f, 0, 0, 0.8f)))),
             ),
         )
+
+        // C# の TestAvatars.SampleShaders と同じ中身
+        shaders = obj(
+            "version" to 1,
+            "notices" to arr("lilToon: MIT License, Copyright (c) 2020-present lilxyzw"),
+            "programs" to arr(
+                obj(
+                    "shader" to "Hidden/lilToonMultiOutline",
+                    "keywords" to arr("_NORMALMAP"),
+                    "defaults" to obj("_MainTex" to "white", "_BumpMap" to "bump"),
+                    "passes" to arr(obj("name" to "FORWARD", "source" to 0), obj("name" to "FORWARD_OUTLINE", "source" to 1)),
+                ),
+            ),
+            "materials" to arr(
+                obj(
+                    "material" to 0, "program" to 0,
+                    "passes" to arr(obj("cull" to "back", "zWrite" to true), obj("cull" to "front", "blend" to arr("srcAlpha", "oneMinusSrcAlpha"), "zWrite" to false)),
+                    "values" to obj("_Color" to arr(1, 0.5f, 0.25f, 1), "_Cutoff" to 0.5f, "_MainTex_ST" to arr(1, 1, 0, 0)),
+                    "textures" to obj("_MainTex" to obj("image" to 1, "srgb" to true, "wrap" to arr("repeat", "clamp"), "filter" to "bilinear")),
+                ),
+            ),
+        )
+        shaderSources += SHADER_FORWARD
+        shaderSources += SHADER_OUTLINE
     }
 
     /** tar に入れる順の名前と中身。[model] を渡すと model.glb をそれに替える */
@@ -280,6 +308,8 @@ class TestKeshin {
         springs?.let { list += "springs.json" to TestJson.bytes(it) }
         constraints?.let { list += "constraints.json" to TestJson.bytes(it) }
         motions?.let { list += "motions.json" to TestJson.bytes(it) }
+        shaders?.let { list += "shaders.json" to TestJson.bytes(it) }
+        shaderSources.forEachIndexed { i, s -> list += "shaders/$i.glsl" to s.toByteArray(Charsets.US_ASCII) }
         list += images
         return list
     }
@@ -287,6 +317,9 @@ class TestKeshin {
     fun build(): ByteArray = pack(entries())
 
     companion object {
+        const val SHADER_FORWARD = "#ifdef VERTEX\n#version 330\nvoid main() {}\n#endif\n#ifdef FRAGMENT\n#version 330\nvoid main() {}\n#endif\n"
+        const val SHADER_OUTLINE = "#ifdef VERTEX\n#version 330\nvoid main() { gl_Position = vec4(0.0); }\n#endif\n#ifdef FRAGMENT\n#version 330\nvoid main() {}\n#endif\n"
+
         fun pack(entries: List<Pair<String, ByteArray>>): ByteArray = TestArchives.gzip(TestArchives.tar(entries))
 
         fun png(w: Int, h: Int): ByteArray = PngWriter.rgba(w, h, IntArray(w * h) { 0xFF336699.toInt() })

@@ -155,6 +155,7 @@ internal static class TestAvatars
         var pose = new AvatarMotion("pose.1", 1);
         pose.Rotations[HumanBone.Spine] = new[] { new Quaternion(0.6f, 0, 0, 0.8f) };
         a.Motions.Motions.Add(pose);
+        SampleShaders(a.Shaders);
         return a;
     }
 
@@ -510,5 +511,29 @@ internal static class TestAvatars
         var lookAt = new Constraint("HeadLookAt", ConstraintType.LookAt, 5) { Roll = 30f };
         lookAt.Sources.Add(new ConstraintSource(20, 1f));
         s.Constraints.Add(lookAt);
+    }
+
+    public const string ShaderForward = "#ifdef VERTEX\n#version 330\nvoid main() {}\n#endif\n#ifdef FRAGMENT\n#version 330\nvoid main() {}\n#endif\n";
+    public const string ShaderOutline = "#ifdef VERTEX\n#version 330\nvoid main() { gl_Position = vec4(0.0); }\n#endif\n#ifdef FRAGMENT\n#version 330\nvoid main() {}\n#endif\n";
+
+    /// <summary>Kotlin の TestKeshin の shaders.json と同じ中身（マテリアル 0 番に、画像 1 番を貼る）</summary>
+    public static void SampleShaders(ConvertedShaderSet s)
+    {
+        s.Notices.Add("lilToon: MIT License, Copyright (c) 2020-present lilxyzw");
+        var p = new ShaderProgram("Hidden/lilToonMultiOutline");
+        p.Keywords.Add("_NORMALMAP");
+        p.Defaults.Add(new KeyValuePair<string, DefaultTexture>("_MainTex", DefaultTexture.White));
+        p.Defaults.Add(new KeyValuePair<string, DefaultTexture>("_BumpMap", DefaultTexture.Bump));
+        p.Passes.Add(new ShaderPassSource("FORWARD", ShaderForward));
+        p.Passes.Add(new ShaderPassSource("FORWARD_OUTLINE", ShaderOutline));
+        s.Programs.Add(p);
+        var m = new MaterialShader(0);
+        m.Passes.Add(new PassState { Cull = CullMode.Back, ZWrite = true });
+        m.Passes.Add(new PassState { Cull = CullMode.Front, Blend = new BlendState(BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha), ZWrite = false });
+        m.Values.Add(new KeyValuePair<string, float[]>("_Color", new[] { 1f, 0.5f, 0.25f, 1f }));
+        m.Values.Add(new KeyValuePair<string, float[]>("_Cutoff", new[] { 0.5f }));
+        m.Values.Add(new KeyValuePair<string, float[]>("_MainTex_ST", new[] { 1f, 1f, 0f, 0f }));
+        m.Textures.Add(new KeyValuePair<string, ShaderTexture>("_MainTex", new ShaderTexture(1) { Srgb = true, WrapU = TextureWrap.Repeat, WrapV = TextureWrap.Clamp, Filter = TextureFilter.Bilinear }));
+        s.Materials[0] = m;
     }
 }

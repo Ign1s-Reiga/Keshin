@@ -6,7 +6,7 @@ namespace Keshin.Format.Writing
 {
     /// <summary>
     /// `.keshin` を書く（設計書「.keshin 形式の仕様」）。書き出す前の検査（<see cref="KeshinValidator"/>）を通してから、
-    /// manifest.json・model.glb・gimmick.json・springs.json・constraints.json・motions.json・画像を「全体の形」の表の順に並べ、
+    /// manifest.json・model.glb・gimmick.json・springs.json・constraints.json・motions.json・shaders.json・shaders/・画像を「全体の形」の表の順に並べ、
     /// ファイルごとの大きさと全体の大きさを確かめて tar.gz にする。
     /// <c>overLimits</c> を渡すと、サーバー設定で上げられる上限を超えても止めずにそこへ書き足す
     /// （受け取る側のサーバーが limits を上げていれば読める）。
@@ -44,6 +44,12 @@ namespace Keshin.Format.Writing
             if (!avatar.Springs.IsEmpty) Add(SpringsWriter.FileName, SpringsWriter.Write(avatar), l.MaxSpringsBytes);
             if (!avatar.Constraints.IsEmpty) Add(ConstraintsWriter.FileName, ConstraintsWriter.Write(avatar), l.MaxConstraintsBytes);
             if (!avatar.Motions.IsEmpty) Add(MotionsWriter.FileName, MotionsWriter.Write(avatar), l.MaxMotionsBytes);
+            if (!avatar.Shaders.IsEmpty)
+            {
+                Add(ShadersWriter.FileName, ShadersWriter.Write(avatar), l.MaxShadersBytes);
+                var sources = ShadersWriter.Sources(avatar);
+                for (var i = 0; i < sources.Count; i++) Add(ShadersWriter.SourceName(i), sources[i], l.MaxShaderSourceBytes);
+            }
             for (var i = 0; i < avatar.Images.Count; i++)
             {
                 var im = avatar.Images[i];
@@ -89,6 +95,12 @@ namespace Keshin.Format.Writing
                 case "springs.json": return (3, 0, 0);
                 case "constraints.json": return (4, 0, 0);
                 case "motions.json": return (5, 0, 0);
+                case "shaders.json": return (6, 0, 0);
+            }
+            if (name.StartsWith("shaders/") && name.EndsWith(".glsl"))
+            {
+                var digits = name.Substring("shaders/".Length, name.Length - "shaders/".Length - ".glsl".Length);
+                return Number(digits) is int n ? (7, n, 0) : ((int, int, int)?)null;
             }
             if (name.StartsWith("textures/"))
             {
@@ -99,9 +111,9 @@ namespace Keshin.Format.Writing
                 {
                     case ".png":
                     case ".jpg":
-                        return (6, n, 0);
+                        return (8, n, 0);
                     case ".alpha.png":
-                        return (6, n, 1);
+                        return (8, n, 1);
                     default:
                         return null;
                 }
@@ -109,7 +121,7 @@ namespace Keshin.Format.Writing
             if (name.StartsWith("icons/") && name.EndsWith(".png"))
             {
                 var digits = name.Substring("icons/".Length, name.Length - "icons/".Length - ".png".Length);
-                return Number(digits) is int n ? (7, n, 0) : ((int, int, int)?)null;
+                return Number(digits) is int n ? (9, n, 0) : ((int, int, int)?)null;
             }
             return null;
         }

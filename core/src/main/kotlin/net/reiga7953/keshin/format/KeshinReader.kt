@@ -3,6 +3,7 @@ package net.reiga7953.keshin.format
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.AvatarMotions
 import net.reiga7953.keshin.model.Constraints
+import net.reiga7953.keshin.model.ConvertedShaders
 import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.Image
 import net.reiga7953.keshin.model.ImageFormat
@@ -34,6 +35,8 @@ object KeshinReader {
                         EntryName.SPRINGS -> limits.maxSpringsBytes
                         EntryName.CONSTRAINTS -> limits.maxConstraintsBytes
                         EntryName.MOTIONS -> limits.maxMotionsBytes
+                        EntryName.SHADERS -> limits.maxShadersBytes
+                        EntryName.SHADER_SOURCE -> limits.maxShaderSourceBytes
                         else -> limits.maxImageFileBytes
                     }
                     if (size > max) reject("$path が大きすぎます（$size バイト。$max バイトまで）")
@@ -55,6 +58,9 @@ object KeshinReader {
         var springs: ByteArray? = null
         var constraints: ByteArray? = null
         var motions: ByteArray? = null
+        var shaders: ByteArray? = null
+        val shaderSources = ArrayList<ByteArray>()
+        var shaderSourceBytes = 0L
         val textures = HashMap<Int, Pair<ImageFormat, ByteArray>>()
         val alphas = HashMap<Int, ByteArray>()
         val icons = ArrayList<ByteArray>()
@@ -68,6 +74,14 @@ object KeshinReader {
                 EntryName.SPRINGS -> springs = bytes
                 EntryName.CONSTRAINTS -> constraints = bytes
                 EntryName.MOTIONS -> motions = bytes
+                EntryName.SHADERS -> shaders = bytes
+                EntryName.SHADER_SOURCE -> {
+                    if (n.number != shaderSources.size) reject("${n.path} の番号が飛んでいます（GLSL は 0 番から隙間なく並べる）")
+                    if (shaderSources.size >= limits.maxShaderSources) reject("shaders/ の GLSL が多すぎます（${limits.maxShaderSources} 個まで）")
+                    shaderSourceBytes += bytes.size
+                    if (shaderSourceBytes > limits.maxShaderSourcesBytes) reject("shaders/ の GLSL の合計が大きすぎます（${limits.maxShaderSourcesBytes} バイトまで）")
+                    shaderSources += bytes
+                }
                 EntryName.TEXTURE -> if (n.alpha) alphas[n.number] = bytes else textures[n.number] = n.format!! to bytes
                 EntryName.ICON -> {
                     if (n.number != icons.size) reject("${n.path} の番号が飛んでいます（アイコンは 0 番から隙間なく並べる）")
@@ -89,9 +103,14 @@ object KeshinReader {
             val constraints = constraints?.let { ConstraintsReader.read(it, glb.nodeNames, limits) } ?: Constraints.EMPTY
             val motions = motions?.let { MotionsReader.read(it, humanoid, limits) } ?: AvatarMotions.EMPTY
             gimmick.poses?.items?.forEach { if (motions[it.motion] == null) reject("gimmick.json の寝姿勢の値 ${it.value} が指すモーション \"${it.motion}\" が motions.json にありません") }
+            val converted = when {
+                shaders != null -> ShadersReader.read(shaders!!, shaderSources, glb.materials.size, images.size, limits)
+                shaderSources.isNotEmpty() -> reject("shaders/ の GLSL があるのに shaders.json がありません")
+                else -> ConvertedShaders.EMPTY
+            }
             return Avatar(
                 manifest.meta, glb.nodes, glb.nodeOrder, glb.skins, glb.meshes, glb.materials,
-                images, icons, humanoid, gimmick, springs, constraints, motions,
+                images, icons, humanoid, gimmick, springs, constraints, motions, converted,
             )
         }
 
@@ -157,8 +176,10 @@ object KeshinReader {
             const val SPRINGS = 3
             const val CONSTRAINTS = 4
             const val MOTIONS = 5
-            const val TEXTURE = 6
-            const val ICON = 7
+            const val SHADERS = 6
+            const val SHADER_SOURCE = 7
+            const val TEXTURE = 8
+            const val ICON = 9
 
             fun parse(path: String): EntryName? {
                 when (path) {
@@ -168,6 +189,11 @@ object KeshinReader {
                     "springs.json" -> return EntryName(path, SPRINGS, 0, false, null)
                     "constraints.json" -> return EntryName(path, CONSTRAINTS, 0, false, null)
                     "motions.json" -> return EntryName(path, MOTIONS, 0, false, null)
+                    "shaders.json" -> return EntryName(path, SHADERS, 0, false, null)
+                }
+                if (path.startsWith("shaders/") && path.endsWith(".glsl")) {
+                    val number = number(path.removePrefix("shaders/").removeSuffix(".glsl")) ?: return null
+                    return EntryName(path, SHADER_SOURCE, number, false, null)
                 }
                 if (path.startsWith("textures/")) {
                     val rest = path.removePrefix("textures/")

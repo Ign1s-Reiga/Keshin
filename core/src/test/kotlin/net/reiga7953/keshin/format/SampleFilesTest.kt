@@ -37,6 +37,7 @@ class SampleFilesTest {
         GimmickReaderTest().checkSprings(a.springs)
         ConstraintsReaderTest().checkConstraints(a.constraints)
         MotionsReaderTest().checkMotions(a.motions)
+        ShadersReaderTest().checkShaders(a.shaders)
     }
 
     @Test

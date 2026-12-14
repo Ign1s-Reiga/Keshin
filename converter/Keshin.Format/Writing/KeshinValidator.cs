@@ -83,6 +83,7 @@ namespace Keshin.Format.Writing
                 Springs();
                 Constraints();
                 Motions();
+                Shaders();
             }
 
             // ------------------------------------------------------------ 共通
@@ -819,6 +820,97 @@ namespace Keshin.Format.Writing
             private void Frames(string what, int count, int frames)
             {
                 if (count != frames && count != 1) Problem($"{Sp(what)}の数 {count} がフレームの数（{frames}）でも 1 でもありません");
+            }
+
+            // ------------------------------------------------------------ shaders.json
+
+            /// <summary>uniform・テクスチャの欄・キーワード・パスの名前（読む側と同じ。英字か _ で始まる英数字と _、64 文字まで）</summary>
+            private static readonly System.Text.RegularExpressions.Regex ShaderName = new System.Text.RegularExpressions.Regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$");
+
+            private void GlslName(string what, string s)
+            {
+                if (!ShaderName.IsMatch(s)) Problem($"{Sp(what)}の「{s}」は名前として使えません（英字か _ で始まる英数字と _、64 文字まで）");
+            }
+
+            private void Shaders()
+            {
+                var set = a.Shaders;
+                if (set.IsEmpty)
+                {
+                    if (set.Materials.Count > 0) Problem("変換シェーダーのプログラムが無いのに、マテリアルの対応があります");
+                    return;
+                }
+                if (set.Notices.Count > 64) Problem($"配布の表示が多すぎます（{set.Notices.Count} 個。64 個まで）");
+                foreach (var n in set.Notices) if (n.Length > 4096) Problem("配布の表示が長すぎます（4096 文字まで）");
+                Count("変換シェーダーのプログラム", set.Programs.Count, l.MaxShaderPrograms, "個");
+                var sources = 0;
+                long sourceBytes = 0;
+                for (var i = 0; i < set.Programs.Count; i++)
+                {
+                    var p = set.Programs[i];
+                    var what = $"変換シェーダーのプログラム {i} 番（{p.Shader}）";
+                    if (p.Shader.Length == 0 || p.Shader.Length > 256) Problem($"{what}のシェーダーの名前の長さが 1〜256 文字ではありません");
+                    if (p.Keywords.Count > 256) Problem($"{what}のキーワードが多すぎます（256 個まで）");
+                    foreach (var k in p.Keywords) GlslName($"{what}のキーワード", k);
+                    Count($"{what}のテクスチャの欄", p.Defaults.Count, l.MaxShaderTextures, "個");
+                    var names = new HashSet<string>();
+                    foreach (var d in p.Defaults)
+                    {
+                        GlslName($"{what}のテクスチャの欄", d.Key);
+                        if (!names.Add(d.Key)) Problem($"{what}のテクスチャの欄「{d.Key}」が重なっています");
+                    }
+                    if (p.Passes.Count == 0) Problem($"{what}にパスがありません");
+                    Count($"{what}のパス", p.Passes.Count, l.MaxShaderPasses, "個");
+                    foreach (var s in p.Passes)
+                    {
+                        GlslName($"{what}のパス", s.Name);
+                        var pw = $"{what}のパス {s.Name} の GLSL";
+                        if (s.Source.Length == 0) Problem($"{pw}が空です");
+                        foreach (var c in s.Source)
+                        {
+                            if (c != '\t' && c != '\n' && c != '\r' && (c < 0x20 || c > 0x7E))
+                            {
+                                Problem($"{pw}に ASCII の印字できる文字とタブ・改行のほかの文字（U+{(int)c:X4}）があります");
+                                break;
+                            }
+                        }
+                        if (s.Source.Length > l.MaxShaderSourceBytes) OverLimit($"{pw}が大きすぎます（{N(s.Source.Length)} バイト。{N(l.MaxShaderSourceBytes)} バイトまで）");
+                        sources++;
+                        sourceBytes += s.Source.Length;
+                    }
+                }
+                Count("変換シェーダーの GLSL のファイル", sources, l.MaxShaderSources, "個");
+                if (sourceBytes > l.MaxShaderSourcesBytes) OverLimit($"変換シェーダーの GLSL の合計が大きすぎます（{N(sourceBytes)} バイト。{N(l.MaxShaderSourcesBytes)} バイトまで）");
+
+                foreach (var entry in set.Materials)
+                {
+                    var m = entry.Value;
+                    var what = $"マテリアル {entry.Key} 番の変換シェーダー";
+                    if (entry.Key < 0 || entry.Key >= a.Materials.Count) Problem($"{what}のマテリアルがありません");
+                    if (m.Program < 0 || m.Program >= set.Programs.Count)
+                    {
+                        Problem($"{what}のプログラム {m.Program} 番がありません");
+                        continue;
+                    }
+                    var p = set.Programs[m.Program];
+                    if (m.Passes.Count != p.Passes.Count) Problem($"{what}の描き方の数（{m.Passes.Count}）がプログラムのパスの数（{p.Passes.Count}）と違います");
+                    Count($"{what}の値", m.Values.Count, l.MaxShaderValues, "個");
+                    var names = new HashSet<string>();
+                    foreach (var v in m.Values)
+                    {
+                        GlslName($"{what}の値", v.Key);
+                        if (!names.Add(v.Key)) Problem($"{what}の値「{v.Key}」が重なっています");
+                        if (v.Value.Length < 1 || v.Value.Length > 4) Problem($"{what}の値「{v.Key}」の数（{v.Value.Length}）が 1〜4 ではありません");
+                        foreach (var f in v.Value) Number($"{what}の値「{v.Key}」", f);
+                    }
+                    var textures = new HashSet<string>();
+                    foreach (var t in m.Textures)
+                    {
+                        if (!p.Defaults.Exists(d => d.Key == t.Key)) Problem($"{what}のテクスチャ「{t.Key}」がプログラムの 2D テクスチャの欄にありません");
+                        if (!textures.Add(t.Key)) Problem($"{what}のテクスチャ「{t.Key}」が重なっています");
+                        if (t.Value.Image < 0 || t.Value.Image >= a.Images.Count) Problem($"{what}のテクスチャ「{t.Key}」の画像 {t.Value.Image} 番がありません");
+                    }
+                }
             }
         }
     }

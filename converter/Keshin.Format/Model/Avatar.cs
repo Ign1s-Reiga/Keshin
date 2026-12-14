@@ -37,6 +37,9 @@ namespace Keshin.Format.Model
 
         /// <summary>空なら motions.json を書かない</summary>
         public MotionSet Motions { get; } = new MotionSet();
+
+        /// <summary>空なら shaders.json と shaders/ を書かない</summary>
+        public ConvertedShaderSet Shaders { get; } = new ConvertedShaderSet();
     }
 
     public sealed class AvatarMeta
