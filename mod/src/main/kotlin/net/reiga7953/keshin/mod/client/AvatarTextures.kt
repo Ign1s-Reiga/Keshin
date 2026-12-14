@@ -1,6 +1,7 @@
 package net.reiga7953.keshin.mod.client
 
 import com.mojang.blaze3d.GpuFormat
+import com.mojang.blaze3d.buffers.GpuBuffer
 import com.mojang.blaze3d.platform.NativeImage
 import com.mojang.blaze3d.systems.RenderSystem
 import com.mojang.blaze3d.textures.AddressMode
@@ -15,7 +16,9 @@ import net.minecraft.client.renderer.texture.MipmapStrategy
 import net.minecraft.resources.Identifier
 import net.reiga7953.keshin.model.Image
 import net.reiga7953.keshin.model.ImageFormat
+import net.reiga7953.keshin.model.Material
 import net.reiga7953.keshin.model.Sampler
+import net.reiga7953.keshin.model.Shading
 import net.reiga7953.keshin.model.Wrap
 import net.reiga7953.keshin.texture.TextureScale
 import org.lwjgl.stb.STBImage
@@ -99,6 +102,81 @@ object AvatarTextures {
 
     /** 鏡写しの繰り返しは使えないので、ふつうの繰り返しにする */
     private fun address(wrap: Wrap): AddressMode = if (wrap == Wrap.CLAMP_TO_EDGE) AddressMode.CLAMP_TO_EDGE else AddressMode.REPEAT
+
+    /** マテリアルの値のテクスチャの横の画素数（1 画素が RGBA の浮動小数 4 つ） */
+    const val MATERIAL_TEXELS = 8
+
+    /** シェーダーでの描き方（avatar.fsh の param(2).w） */
+    private const val MODE_VANILLA = 0f
+    private const val MODE_TOON = 1f
+    private const val MODE_UNLIT = 2f
+
+    /**
+     * マテリアルの値を並べたテクスチャ（設計書「自前のシェーダー」）。1 行がマテリアル 1 つで、最後の行はマテリアルの無いプリミティブ用（白・バニラの光）。
+     * シェーダー keshin:core/avatar が、頂点の色に入れたマテリアルの番号の行を読む。中身は avatar.fsh の先頭に書いた並び
+     */
+    fun materials(avatar: LoadedAvatar): Identifier {
+        val key = "${avatar.hash}/materials"
+        byKey[key]?.let { return it }
+        val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/materials")
+        Minecraft.getInstance().textureManager.register(id, MaterialsTexture(avatar.avatar.materials))
+        registered.getOrPut(avatar.hash) { ArrayList() } += id
+        byKey[key] = id
+        return id
+    }
+
+    /** マテリアルの無いプリミティブが読む行（[materials] の最後の行） */
+    fun noMaterialRow(avatar: LoadedAvatar): Int = avatar.avatar.materials.size
+
+    private class MaterialsTexture(materials: List<Material>) : AbstractTexture() {
+        init {
+            val device = RenderSystem.getDevice()
+            val rows = materials.size + 1
+            val t = device.createTexture({ "keshin avatar materials" }, GpuTexture.USAGE_COPY_DST or GpuTexture.USAGE_TEXTURE_BINDING, GpuFormat.RGBA32_FLOAT, MATERIAL_TEXELS, rows, 1, 1)
+            texture = t
+            textureView = device.createTextureView(t)
+            sampler = RenderSystem.getSamplerCache().getSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE, FilterMode.NEAREST, FilterMode.NEAREST, false)
+            val buffer = MemoryUtil.memAlloc(MATERIAL_TEXELS * rows * 16)
+            try {
+                val f = buffer.asFloatBuffer()
+                for (row in 0 until rows) {
+                    val values = FloatArray(MATERIAL_TEXELS * 4)
+                    write(materials.getOrNull(row), values)
+                    f.put(values)
+                }
+                // writeToTexture は OpenGL でいつも 8 ビットの整数として送るので、浮動小数は一時バッファから写す（どちらの描画の仕組みも、形式に合った型で写す）
+                val encoder = device.createCommandEncoder()
+                val staging = encoder.transientMemory().uploadStaging(buffer, 16L, GpuBuffer.USAGE_COPY_SRC)
+                encoder.copyBufferToTexture(staging, 0, 0, MATERIAL_TEXELS, rows, t, 0, 0, MATERIAL_TEXELS, rows, 0, 0)
+            } finally {
+                MemoryUtil.memFree(buffer)
+            }
+        }
+
+        /** 1 行ぶん（avatar.fsh の先頭に書いた並び） */
+        private fun write(m: Material?, out: FloatArray) {
+            fun texel(i: Int, a: Float, b: Float, c: Float, d: Float) {
+                out[i * 4] = a; out[i * 4 + 1] = b; out[i * 4 + 2] = c; out[i * 4 + 3] = d
+            }
+            val base = m?.baseColor ?: floatArrayOf(1f, 1f, 1f, 1f)
+            texel(0, base[0], base[1], base[2], base[3])
+            val shadow = m?.shadow?.takeIf { m.shading == Shading.TOON }
+            val mode = when {
+                m?.shading == Shading.UNLIT -> MODE_UNLIT
+                shadow != null -> MODE_TOON
+                else -> MODE_VANILLA
+            }
+            if (shadow == null) {
+                texel(2, 0.5f, 0.1f, 0f, mode)
+                return
+            }
+            texel(1, shadow.color[0], shadow.color[1], shadow.color[2], shadow.strength)
+            texel(2, shadow.border, shadow.blur, shadow.borderRange, mode)
+            texel(3, shadow.secondColor[0], shadow.secondColor[1], shadow.secondColor[2], shadow.secondColor[3])
+            texel(4, shadow.secondBorder, shadow.secondBlur, 0f, 0f)
+            texel(5, shadow.borderColor[0], shadow.borderColor[1], shadow.borderColor[2], 0f)
+        }
+    }
 
     /**
      * 1×1 になるまでの縮小版（ミップマップ）を作る。アバターは画面では小さく、大きなテクスチャをそのまま縮めて

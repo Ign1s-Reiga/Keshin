@@ -12,10 +12,7 @@ import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.LoadedAvatar
 import net.reiga7953.keshin.model.AlphaMode
 import net.reiga7953.keshin.model.Material
-import net.reiga7953.keshin.model.Shading
 import net.reiga7953.keshin.scale.HeightScale
-import net.reiga7953.keshin.shading.ToonLight
-import net.reiga7953.keshin.shading.ToonTable
 import net.reiga7953.keshin.skin.VertexSink
 import net.reiga7953.keshin.spring.Placement
 import net.minecraft.client.Minecraft
@@ -23,8 +20,8 @@ import net.minecraft.client.renderer.SubmitNodeCollector
 import net.minecraft.client.renderer.entity.LivingEntityRenderer
 import net.minecraft.client.renderer.entity.state.AvatarRenderState
 import net.minecraft.client.renderer.rendertype.RenderType
-import net.minecraft.client.renderer.rendertype.RenderTypes
 import net.minecraft.client.renderer.texture.OverlayTexture
+import net.minecraft.resources.Identifier
 import net.minecraft.util.Mth
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.entity.HumanoidArm
@@ -42,8 +39,8 @@ import net.neoforged.neoforge.client.event.RenderPlayerEvent
  * バニラの体（isInvisible）と重ね描き（防具・持ち物・マント。isSpectator で止まる）だけを止める。
  * 名前タグ・紐・影はバニラがそのまま出す。
  * 一人称の素手の腕は、バニラの腕の代わりにアバターの腕を出す（[onRenderHand]）。
- * lilToon の影を付けるマテリアルは、面の向きの明るさを付けない描き方（[AvatarRenderTypes]）で、頂点ごとの影の色（[ToonTable]）を頂点の色に入れる。
- * 光らないマテリアルも同じ描き方で、基本の色だけを入れる。ほかのマテリアルはバニラの生き物の描き方のまま
+ * どのマテリアルも自前のシェーダー（[AvatarRenderTypes]）で描き、頂点の色にはマテリアルの番号を入れる。
+ * シェーダーがその番号でマテリアルの値（[AvatarTextures.materials]）を読み、lilToon の影・バニラの光・光らない、のどれかで画素ごとに色を付ける
  *
  * 今は持ち物を手の骨に付けること、泳ぐ・寝る・エリトラの姿勢、発光を扱わない。
  */
@@ -106,6 +103,7 @@ object AvatarRenderHook {
         val s = HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
         poseStack.scale(s, s, s)
         val light = e.packedLight
+        val materials = AvatarTextures.materials(avatar)
         for (part in arm.parts) {
             if (!avatar.driver.skinned.meshVisible[part.mesh]) continue
             val index = avatar.driver.materialOf(part.primitive)
@@ -114,10 +112,9 @@ object AvatarRenderHook {
                 material == null || material.image < 0 -> AvatarTextures.white()
                 else -> AvatarTextures.texture(avatar, material.image, material.sampler) ?: continue
             }
-            val color = material?.let { color(it) } ?: -0x1
-            val toon = avatar.toonTable(index)
-            e.submitNodeCollector.submitCustomGeometry(poseStack, renderType(material, toon, texture)) { pose, buffer ->
-                arm.emit(part, VertexConsumerSink(pose, buffer, light, OverlayTexture.NO_OVERLAY, color, toon, toon?.let { ToonLights.inModel(pose) }))
+            val row = if (material == null) AvatarTextures.noMaterialRow(avatar) else index
+            e.submitNodeCollector.submitCustomGeometry(poseStack, renderType(material, texture, materials)) { pose, buffer ->
+                arm.emit(part, VertexConsumerSink(pose, buffer, light, OverlayTexture.NO_OVERLAY, row))
             }
         }
         poseStack.popPose()
@@ -140,6 +137,7 @@ object AvatarRenderHook {
         val skinned = avatar.driver.skinned
         val light = state.lightCoords
         val overlay = LivingEntityRenderer.getOverlayCoords(state, 0f)
+        val materials = AvatarTextures.materials(avatar)
         poseStack.pushPose()
         applyModelTransform(poseStack, avatar, state.bodyRot, state.scale)
         for (primitive in 0 until a.primitiveCount) {
@@ -150,38 +148,28 @@ object AvatarRenderHook {
                 material == null || material.image < 0 -> AvatarTextures.white()
                 else -> AvatarTextures.texture(avatar, material.image, material.sampler) ?: continue
             }
-            val color = material?.let { color(it) } ?: -0x1
-            val toon = avatar.toonTable(index)
-            collector.submitCustomGeometry(poseStack, renderType(material, toon, texture)) { pose, buffer ->
-                skinned.emitPrimitive(primitive, VertexConsumerSink(pose, buffer, light, overlay, color, toon, toon?.let { ToonLights.inModel(pose) }))
+            val row = if (material == null) AvatarTextures.noMaterialRow(avatar) else index
+            collector.submitCustomGeometry(poseStack, renderType(material, texture, materials)) { pose, buffer ->
+                skinned.emitPrimitive(primitive, VertexConsumerSink(pose, buffer, light, overlay, row))
             }
         }
         poseStack.popPose()
     }
 
     /**
-     * 半透明は両面なら entityTranslucent・片面なら裏面を消す半透明（[AvatarRenderTypes.litTranslucentCull]）、切り抜きと不透明は両面なら entityCutout・片面なら entityCutoutCull。
+     * 半透明・切り抜き（不透明も含む）のそれぞれを、両面なら裏面も描き、片面なら裏面を消す。
      * 半透明でも片面なら裏面を消す（裏向きの面を重ねたメッシュ、たとえば外向きと内向きの 2 枚を重ねたサングラスのレンズを、Unity と同じく見ている側だけ描く）。
-     * 影の表（[toon]）があるか光らないマテリアルなら、それぞれを面の向きの明るさを付けない形（[AvatarRenderTypes]）にする。
-     * 切り抜きのしきい値はバニラの描画の種類に決まっている 0.1 になる（マテリアルの alphaCutoff は使えない）
+     * 切り抜きのしきい値はバニラと同じ 0.1（マテリアルの alphaCutoff は使わない）
      */
-    private fun renderType(material: Material?, toon: ToonTable?, texture: net.minecraft.resources.Identifier): RenderType {
-        val flat = toon != null || material?.shading == Shading.UNLIT
+    private fun renderType(material: Material?, texture: Identifier, materials: Identifier): RenderType {
         val doubleSided = material?.doubleSided == true
-        return when {
-            material?.alphaMode == AlphaMode.BLEND && doubleSided -> if (flat) AvatarRenderTypes.translucent(texture) else RenderTypes.entityTranslucent(texture)
-            material?.alphaMode == AlphaMode.BLEND -> if (flat) AvatarRenderTypes.translucentCull(texture) else AvatarRenderTypes.litTranslucentCull(texture)
-            doubleSided -> if (flat) AvatarRenderTypes.cutout(texture) else RenderTypes.entityCutout(texture)
-            else -> if (flat) AvatarRenderTypes.cutoutCull(texture) else RenderTypes.entityCutoutCull(texture)
+        val kind = when {
+            material?.alphaMode == AlphaMode.BLEND && doubleSided -> AvatarRenderTypes.Kind.TRANSLUCENT
+            material?.alphaMode == AlphaMode.BLEND -> AvatarRenderTypes.Kind.TRANSLUCENT_CULL
+            doubleSided -> AvatarRenderTypes.Kind.CUTOUT
+            else -> AvatarRenderTypes.Kind.CUTOUT_CULL
         }
-    }
-
-    /** 基本の色（線形）を頂点の色（ARGB、sRGB）にする。テクスチャに掛かる */
-    private fun color(material: Material): Int {
-        val c = material.baseColor
-        fun srgb(v: Float) = (Math.pow(v.coerceIn(0f, 1f).toDouble(), 1.0 / 2.2) * 255.0 + 0.5).toInt()
-        val alpha = (c[3].coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-        return (alpha shl 24) or (srgb(c[0]) shl 16) or (srgb(c[1]) shl 8) or srgb(c[2])
+        return AvatarRenderTypes.of(kind, texture, materials)
     }
 
     /**
@@ -266,26 +254,24 @@ object AvatarRenderHook {
 /**
  * core の [VertexSink] を Minecraft の [VertexConsumer] へ流す。
  * エンティティの描画は四角形単位なので、三角形ごとに 3 つ目の頂点をもう一度書いて四角形にする。
- * 影の表 [toon] と光 [toonLight] があれば、頂点の色を法線に当たる光の具合から表で引く（基本の色はもう表に入っている）
+ * 頂点の色には、シェーダー keshin:core/avatar が読むマテリアルの行 [material] を入れる（R が下の 8 ビット、G が上の 8 ビット）
  */
 class VertexConsumerSink(
     private val pose: PoseStack.Pose,
     private val consumer: VertexConsumer,
     private val light: Int,
-    private val overlay: Int = OverlayTexture.NO_OVERLAY,
-    private val argb: Int = -0x1,
-    private val toon: ToonTable? = null,
-    private val toonLight: ToonLight? = null,
+    private val overlay: Int,
+    material: Int,
 ) : VertexSink {
     private var count = 0
+    private val color = -0x1000000 or ((material and 0xFF) shl 16) or (((material shr 8) and 0xFF) shl 8)
 
     override fun vertex(x: Float, y: Float, z: Float, u: Float, v: Float, nx: Float, ny: Float, nz: Float) {
-        val color = if (toon != null && toonLight != null) toon.color(toonLight.amount(nx, ny, nz)) else argb
-        write(x, y, z, u, v, nx, ny, nz, color)
-        if (++count % 3 == 0) write(x, y, z, u, v, nx, ny, nz, color)
+        write(x, y, z, u, v, nx, ny, nz)
+        if (++count % 3 == 0) write(x, y, z, u, v, nx, ny, nz)
     }
 
-    private fun write(x: Float, y: Float, z: Float, u: Float, v: Float, nx: Float, ny: Float, nz: Float, color: Int) {
+    private fun write(x: Float, y: Float, z: Float, u: Float, v: Float, nx: Float, ny: Float, nz: Float) {
         consumer.addVertex(pose, x, y, z)
             .setColor(color)
             .setUv(u, v)
