@@ -116,6 +116,7 @@ namespace Keshin.Unity
                 PoseBaker.Bake(clone, reader, poses, warnings);
 
                 var shaders = settings.ConvertShaders ? ShaderConverter.Convert(reader, settings.Png, warnings) : null;
+                KeepTangentsForConvertedShaders(a);
                 Images(reader, settings.Png, settings.TextureMemoryMiB, warnings);
                 shaders?.FillTexelSizes();
                 var height = settings.Height ?? K.AvatarGeometry.RestHeight(a);
@@ -142,6 +143,38 @@ namespace Keshin.Unity
             catch (ImportException e)
             {
                 throw new ExportException(e.Message);
+            }
+        }
+
+        /// <summary>
+        /// 接線は変換シェーダーだけが使う（lilToon の法線マップは Unity の接線で計算する）。変換シェーダーのマテリアルを使うことのある
+        /// プリミティブ（最初のマテリアルか、ギミックで差し替えるマテリアルのどれかが変換シェーダー）にだけ残す
+        /// </summary>
+        private static void KeepTangentsForConvertedShaders(K.Avatar a)
+        {
+            var converted = new HashSet<int>(a.Shaders.Materials.Keys);
+            var keep = new HashSet<(int Mesh, int Primitive)>();
+            for (var m = 0; m < a.Meshes.Count; m++)
+            {
+                for (var p = 0; p < a.Meshes[m].Primitives.Count; p++) if (converted.Contains(a.Meshes[m].Primitives[p].Material)) keep.Add((m, p));
+            }
+            foreach (var clip in a.Gimmick.Clips)
+            {
+                foreach (var t in clip.Tracks)
+                {
+                    if (t.Kind != K.TrackKind.Material || t.Node < 0 || t.Node >= a.Nodes.Count || a.Nodes[t.Node].Mesh < 0) continue;
+                    if (t.Materials.Any(converted.Contains)) keep.Add((a.Nodes[t.Node].Mesh, t.Slot));
+                }
+            }
+            for (var m = 0; m < a.Meshes.Count; m++)
+            {
+                for (var p = 0; p < a.Meshes[m].Primitives.Count; p++)
+                {
+                    if (keep.Contains((m, p))) continue;
+                    var prim = a.Meshes[m].Primitives[p];
+                    prim.Tangents = null;
+                    foreach (var t in prim.Morphs) t.Tangents = null;
+                }
             }
         }
 

@@ -130,6 +130,9 @@ namespace Keshin.Unity
             }
             var uv0 = mesh.uv;
             if (uv0.Length != n) uv0 = new Vector2[n];
+            // 接線は変換シェーダーのためだけに読む（使わないプリミティブの分は書き出す前に外す。KeshinExporter）
+            var tangents = mesh.tangents;
+            var hasTangents = tangents.Length == n;
             var uv1 = mesh.uv2;
             var hasUv1 = uv1.Length == n;
             var colors = mesh.colors;
@@ -186,6 +189,7 @@ namespace Keshin.Unity
             var shapeCount = mesh.blendShapeCount;
             var shapePositions = new Vector3[shapeCount][];
             var shapeNormals = new Vector3[shapeCount][];
+            var shapeTangents = new Vector3[shapeCount][];
             var frameWeights = new float[shapeCount];
             var k = new K.Mesh();
             var multiFrame = 0;
@@ -195,7 +199,8 @@ namespace Keshin.Unity
                 if (last > 0) multiFrame++;
                 shapePositions[s] = new Vector3[n];
                 shapeNormals[s] = new Vector3[n];
-                mesh.GetBlendShapeFrameVertices(s, last, shapePositions[s], shapeNormals[s], new Vector3[n]);
+                shapeTangents[s] = new Vector3[n];
+                mesh.GetBlendShapeFrameVertices(s, last, shapePositions[s], shapeNormals[s], shapeTangents[s]);
                 k.MorphNames.Add(mesh.GetBlendShapeName(s));
                 var frameWeight = mesh.GetBlendShapeFrameWeight(s, last);
                 frameWeights[s] = frameWeight;
@@ -203,7 +208,12 @@ namespace Keshin.Unity
             }
             if (multiFrame > 0) warnings.Add($"メッシュ「{r.name}」のシェイプキー {multiFrame} 個は複数のフレームを持つので、最後のフレームだけを使います");
             var normalsUsed = new bool[shapeCount];
-            for (var s = 0; s < shapeCount; s++) normalsUsed[s] = shapeNormals[s].Any(v => v != Vector3.zero);
+            var tangentsUsed = new bool[shapeCount];
+            for (var s = 0; s < shapeCount; s++)
+            {
+                normalsUsed[s] = shapeNormals[s].Any(v => v != Vector3.zero);
+                tangentsUsed[s] = hasTangents && shapeTangents[s].Any(v => v != Vector3.zero);
+            }
 
             var mats = r.sharedMaterials;
             var skippedSubmeshes = 0;
@@ -250,6 +260,7 @@ namespace Keshin.Unity
                     Uv0 = new N.Vector2[m],
                     Uv1 = hasUv1 ? new N.Vector2[m] : null,
                     Colors = hasColors ? new N.Vector4[m] : null,
+                    Tangents = hasTangents ? new N.Vector4[m] : null,
                     Indices = indices,
                 };
                 for (var i = 0; i < m; i++)
@@ -261,6 +272,12 @@ namespace Keshin.Unity
                     p.Uv0[i] = new N.Vector2(uv.x, 1f - uv.y);
                     if (p.Uv1 != null) p.Uv1[i] = new N.Vector2(uv1[v].x, 1f - uv1[v].y);
                     if (p.Colors != null) p.Colors[i] = new N.Vector4(colors[v].r, colors[v].g, colors[v].b, colors[v].a);
+                    if (p.Tangents != null)
+                    {
+                        // X を反転し、V を (1 − v) にするので、glTF の決まり（従接線 = cross(法線, 接線) × w）では w はそのままになる
+                        var t = UnitySpace.Position(tangents[v]);
+                        p.Tangents[i] = new N.Vector4(t, tangents[v].w < 0f ? -1f : 1f);
+                    }
                 }
                 if (boneWeights != null && jointOf != null)
                 {
@@ -283,12 +300,14 @@ namespace Keshin.Unity
                 {
                     var dp = new N.Vector3[m];
                     var dn = normalsUsed[s] ? new N.Vector3[m] : null;
+                    var dt = tangentsUsed[s] ? new N.Vector3[m] : null;
                     for (var i = 0; i < m; i++)
                     {
                         dp[i] = UnitySpace.Position(shapePositions[s][used[i]]);
                         if (dn != null) dn[i] = UnitySpace.Position(shapeNormals[s][used[i]]);
+                        if (dt != null) dt[i] = UnitySpace.Position(shapeTangents[s][used[i]]);
                     }
-                    p.Morphs.Add(new K.MorphTarget(dp, dn));
+                    p.Morphs.Add(new K.MorphTarget(dp, dn, dt));
                 }
                 primitiveOf[sub] = k.Primitives.Count;
                 k.Primitives.Add(p);
