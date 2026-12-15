@@ -73,6 +73,8 @@ class CheckFileTest {
         println("ノード ${a.nodes.size}、スキン ${a.skins.size}、メッシュ ${a.meshes.size}、プリミティブ ${a.primitiveCount}")
         println("ポリゴン ${a.triangleCount}、頂点 ${a.vertexCount}、シェイプキー ${a.morphCount}、マテリアル ${a.materials.size}、画像 ${a.images.size}")
         println("ギミックのパラメーター ${a.gimmick.parameters.size}、揺れもの ${a.springs.springs.size}、コライダー ${a.springs.colliders.size}")
+        val shaders = a.shaders
+        println("変換シェーダー: プログラム ${shaders.programs.size}、GLSL ${shaders.programs.sumOf { it.passes.size }} 個、マテリアル ${shaders.materials.count { it != null }}、表示 ${shaders.notices.size}")
         checkShading(a)
         if (a.constraints.list.isNotEmpty()) checkConstraintsAtRest(a)
         if (a.motions.motions.isNotEmpty()) checkMotions(a)

@@ -18,5 +18,6 @@ tasks.test {
     // 手元の .keshin を読んで確かめる（CheckFileTest）:
     // ./gradlew :core:test --tests "*CheckFileTest*" -Dkeshin.check=<ファイル> [-Dkeshin.maxTriangles=<数> など]
     providers.systemPropertiesPrefixedBy("keshin.").get().forEach { (key, value) -> systemProperty(key, value) }
-    providers.systemProperty("keshin.check").orNull?.let { inputs.file(it) }
+    // 大きなアバター（SELESTIA は展開すると数百 MB）を読むので、確かめるときはメモリを広げる
+    providers.systemProperty("keshin.check").orNull?.let { inputs.file(it); maxHeapSize = "4g" }
 }
