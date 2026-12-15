@@ -40,6 +40,17 @@ public class ShadersWriterTest
     }
 
     [Fact]
+    public void CountsShaderOnlyTextureMemorySeparately()
+    {
+        // 画像 1（8×6。192 バイト）を変換シェーダーだけが使うようにする。Mod 独自が使うのは画像 0（4×2。32 バイト）
+        var a = TestAvatars.Sample();
+        foreach (var m in a.Materials) if (m.Image == 1) m.Image = 0;
+        Assert.Equal(new[] { 1 }, a.Shaders.OnlyImages(a.Materials.Select(m => m.Image)));
+        Assert.DoesNotContain(KeshinValidator.Inspect(a, new KeshinLimits { MaxTextureMemoryBytes = 200 }).OverLimits, o => o.Contains("メモリ"));
+        Assert.Contains(KeshinValidator.Inspect(a, new KeshinLimits { MaxTextureMemoryBytes = 100 }).OverLimits, o => o.StartsWith("変換シェーダーだけが使うテクスチャを展開したときのメモリが上限を超えています"));
+    }
+
+    [Fact]
     public void RejectsBrokenShaders()
     {
         static IReadOnlyList<string> Problems(Action<Avatar> edit)

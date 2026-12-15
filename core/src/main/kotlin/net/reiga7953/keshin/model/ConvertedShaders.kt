@@ -17,6 +17,12 @@ class ConvertedShaders(
     /** マテリアル（番号）の変換シェーダー。無ければ null */
     operator fun get(material: Int): MaterialShader? = materials.getOrNull(material)
 
+    /**
+     * 変換シェーダーが使う画像のうち、[used]（Mod 独自のマテリアルが使う画像）に無いもの。
+     * テクスチャのメモリの上限は、Mod 独自が使う画像とこれとで別に数える（Mod 独自で描くあいだは読み込まなくてよいため）
+     */
+    fun onlyImages(used: Set<Int>): Set<Int> = materials.asSequence().filterNotNull().flatMap { it.textures.values.asSequence() }.map { it.image }.filter { it !in used }.toSet()
+
     companion object {
         val EMPTY = ConvertedShaders(emptyList(), emptyList(), emptyList())
     }

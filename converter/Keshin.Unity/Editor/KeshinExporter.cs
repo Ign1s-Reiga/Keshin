@@ -147,26 +147,37 @@ namespace Keshin.Unity
 
         /// <summary>
         /// テクスチャの画素を読み、1 辺の上限とメモリの予算に収めて符号化する（CLI の ImageProcessing と同じ決まり）。
-        /// 衣装を全部入れると展開したテクスチャが数 GB になるので、大きさだけで縮め方を決め、画素は 1 枚ずつ読む
+        /// 衣装を全部入れると展開したテクスチャが数 GB になるので、大きさだけで縮め方を決め、画素は 1 枚ずつ読む。
+        /// 予算は、Mod 独自が使う画像と変換シェーダーだけが使う画像とで別に数える（受け取る側の上限も別に数える）
         /// </summary>
         private static void Images(AvatarReader reader, bool png, int budgetMiB, List<string> warnings)
         {
             var codec = new UnityImageCodec();
             var limits = KeshinLimits.Default;
-            var sizes = reader.Textures.Select(t => (t.Width, t.Height)).ToList();
-            var fitted = ImageBudget.Fit(sizes, limits.MaxTextureSize, Math.Max(1, budgetMiB) * 1024L * 1024L);
+            var a = reader.Avatar;
+            var shaderOnly = a.Shaders.OnlyImages(a.Materials.Select(m => m.Image).Where(i => i >= 0));
+            var fitted = new (int Width, int Height)[reader.Textures.Count];
+            foreach (var group in new[] { false, true })
+            {
+                var indices = Enumerable.Range(0, reader.Textures.Count).Where(i => shaderOnly.Contains(i) == group).ToList();
+                var sizes = indices.Select(i => (reader.Textures[i].Width, reader.Textures[i].Height)).ToList();
+                var fit = ImageBudget.Fit(sizes, limits.MaxTextureSize, Math.Max(1, budgetMiB) * 1024L * 1024L);
+                for (var k = 0; k < indices.Count; k++) fitted[indices[k]] = fit[k];
+            }
             var resized = new List<string>();
+            var resizedShader = new List<string>();
             for (var i = 0; i < reader.Textures.Count; i++)
             {
                 var image = reader.Textures[i].Read();
                 if (fitted[i] != (image.Width, image.Height))
                 {
-                    resized.Add($"「{reader.Textures[i].Name}」{image.Width}×{image.Height}→{fitted[i].Width}×{fitted[i].Height}");
+                    (shaderOnly.Contains(i) ? resizedShader : resized).Add($"「{reader.Textures[i].Name}」{image.Width}×{image.Height}→{fitted[i].Width}×{fitted[i].Height}");
                     image = ImageResize.Downscale(image, fitted[i].Width, fitted[i].Height);
                 }
                 reader.Avatar.Images.Add(ImageEncoder.Encode(codec, image, png || reader.PngImages.Contains(i) ? K.ImageFormat.Png : K.ImageFormat.Jpeg));
             }
             if (resized.Count > 0) warnings.Add($"テクスチャ {resized.Count} 枚を縮めました（{string.Join("、", resized.Take(3))}{(resized.Count > 3 ? " など" : "")}）");
+            if (resizedShader.Count > 0) warnings.Add($"変換シェーダーだけが使うテクスチャ {resizedShader.Count} 枚を縮めました（{string.Join("、", resizedShader.Take(3))}{(resizedShader.Count > 3 ? " など" : "")}）");
         }
     }
 

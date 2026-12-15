@@ -78,6 +78,17 @@ class ShadersReaderTest {
     }
 
     @Test
+    fun countsShaderOnlyTextureMemorySeparately() {
+        // 画像 1（8×6。192 バイト）を変換シェーダーだけが使うようにする。Mod 独自が使うのは画像 0（4×2。32 バイト）
+        val file = TestKeshin().apply { glb.json.a("materials").at(2).o("pbrMetallicRoughness").o("baseColorTexture")["index"] = 0 }.build()
+        val a = KeshinReader.read(file, KeshinLimits.DEFAULT.copy(maxTextureMemoryBytes = 200))
+        assertEquals(setOf(1), a.shaders.onlyImages(a.materials.map { it.image }.toSet()))
+        assertRejectsFile("変換シェーダーだけが使うテクスチャを展開したときのメモリが上限を超えています", file, KeshinLimits.DEFAULT.copy(maxTextureMemoryBytes = 100))
+        // Mod 独自が使う画像は今までどおり数える
+        assertRejectsFile("テクスチャを展開したときのメモリが上限を超えています（0 MB", TestKeshin().build(), KeshinLimits.DEFAULT.copy(maxTextureMemoryBytes = 100))
+    }
+
+    @Test
     fun noFileMeansNoShaders() {
         val a = KeshinReader.read(TestKeshin().apply { shaders = null; shaderSources.clear() }.build())
         assertSame(ConvertedShaders.EMPTY, a.shaders)

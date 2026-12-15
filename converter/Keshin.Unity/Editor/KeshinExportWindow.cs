@@ -109,7 +109,7 @@ namespace Keshin.Unity
             using (new EditorGUI.DisabledScope(autoHeight)) height = EditorGUILayout.FloatField("基準身長（m）", height);
             png = EditorGUILayout.Toggle("テクスチャを PNG で書く", png);
             textureMiB = Mathf.Clamp(EditorGUILayout.IntField("テクスチャのメモリの予算（MiB）", textureMiB), 16, 4096);
-            EditorGUILayout.LabelField(" ", "全部のテクスチャを広げたときの合計。超えると大きい画像から縮めます", EditorStyles.miniLabel);
+            EditorGUILayout.LabelField(" ", "テクスチャを広げたときの合計。超えると大きい画像から縮めます（変換シェーダーだけが使うものは別に数えます）", EditorStyles.miniLabel);
             gimmick = EditorGUILayout.Toggle("ギミックを入れる", gimmick);
             EditorGUILayout.LabelField(" ", "FX レイヤー・表情メニューと、FX で出せる隠れた衣装", EditorStyles.miniLabel);
             convertShaders = EditorGUILayout.Toggle("シェーダーを変換して入れる", convertShaders);

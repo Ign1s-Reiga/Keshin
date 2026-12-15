@@ -318,7 +318,9 @@ namespace Keshin.Format.Writing
             private void Images()
             {
                 Count("テクスチャの画像", a.Images.Count, l.MaxTextures, "枚");
-                long memory = 0;
+                // Mod 独自が使う画像と、変換シェーダーだけが使う画像とで、メモリを別に数える
+                var shaderOnly = a.Shaders.OnlyImages(a.Materials.Select(m => m.Image).Where(i => i >= 0));
+                long memory = 0, shaderMemory = 0;
                 for (var i = 0; i < a.Images.Count; i++)
                 {
                     var im = a.Images[i];
@@ -331,7 +333,8 @@ namespace Keshin.Format.Writing
                         {
                             OverLimit($"{path} の大きさ {w}×{h} が上限を超えています（1 辺 {N(l.MaxTextureSize)} px まで）");
                         }
-                        memory += (long)w * h * 4;
+                        if (shaderOnly.Contains(i)) shaderMemory += (long)w * h * 4;
+                        else memory += (long)w * h * 4;
                     }
                     if (im.Alpha == null) continue;
                     var alphaPath = $"textures/{i}.alpha.png";
@@ -349,6 +352,10 @@ namespace Keshin.Format.Writing
                 if (memory > l.MaxTextureMemoryBytes)
                 {
                     OverLimit($"テクスチャを展開したときのメモリが上限を超えています（{N(memory / (1024 * 1024))} MB。{N(l.MaxTextureMemoryBytes / (1024 * 1024))} MB まで）");
+                }
+                if (shaderMemory > l.MaxTextureMemoryBytes)
+                {
+                    OverLimit($"変換シェーダーだけが使うテクスチャを展開したときのメモリが上限を超えています（{N(shaderMemory / (1024 * 1024))} MB。{N(l.MaxTextureMemoryBytes / (1024 * 1024))} MB まで）");
                 }
             }
 

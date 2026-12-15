@@ -18,6 +18,21 @@ namespace Keshin.Format.Model
         public List<string> Notices { get; } = new List<string>();
 
         public bool IsEmpty => Programs.Count == 0;
+
+        /// <summary>
+        /// 変換シェーダーが使う画像のうち、<paramref name="used"/>（Mod 独自のマテリアルが使う画像）に無いもの。
+        /// テクスチャのメモリの上限は、Mod 独自が使う画像とこれとで別に数える（Mod 独自で描くあいだは読み込まなくてよいため）
+        /// </summary>
+        public HashSet<int> OnlyImages(IEnumerable<int> used)
+        {
+            var set = new HashSet<int>(used);
+            var only = new HashSet<int>();
+            foreach (var m in Materials.Values)
+            {
+                foreach (var t in m.Textures) if (!set.Contains(t.Value.Image)) only.Add(t.Value.Image);
+            }
+            return only;
+        }
     }
 
     /// <summary>シェーダーとキーワードの組 1 つ。マテリアルの値の違うものは同じプログラムを使う</summary>

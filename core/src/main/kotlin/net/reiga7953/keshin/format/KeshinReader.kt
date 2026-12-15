@@ -108,6 +108,7 @@ object KeshinReader {
                 shaderSources.isNotEmpty() -> reject("shaders/ の GLSL があるのに shaders.json がありません")
                 else -> ConvertedShaders.EMPTY
             }
+            checkTextureMemory(images, converted.onlyImages(glb.materials.map { it.image }.filter { it >= 0 }.toSet()), limits)
             return Avatar(
                 manifest.meta, glb.nodes, glb.nodeOrder, glb.skins, glb.meshes, glb.materials,
                 images, icons, humanoid, gimmick, springs, constraints, motions, converted,
@@ -120,7 +121,6 @@ object KeshinReader {
             for (n in alphas.keys) {
                 if (n >= glb.images.size || !glb.images[n].alpha) reject("textures/$n.alpha.png を指す glTF の画像がありません")
             }
-            var memory = 0L
             val images = glb.images.mapIndexed { i, decl ->
                 val ext = if (decl.format == ImageFormat.PNG) "png" else "jpg"
                 val path = "textures/$i.$ext"
@@ -142,14 +142,19 @@ object KeshinReader {
                 } else {
                     null
                 }
-                val image = Image(format, bytes, w, h, alpha)
-                memory += image.memoryBytes
-                image
-            }
-            if (memory > limits.maxTextureMemoryBytes) {
-                reject("テクスチャを展開したときのメモリが上限を超えています（${memory / (1024 * 1024)} MB。${limits.maxTextureMemoryBytes / (1024 * 1024)} MB まで）")
+                Image(format, bytes, w, h, alpha)
             }
             return images
+        }
+
+        /** テクスチャを展開したときのメモリ。Mod 独自が使う画像と、変換シェーダーだけが使う画像（[shaderOnly]）とで、別々に上限を見る */
+        private fun checkTextureMemory(images: List<Image>, shaderOnly: Set<Int>, limits: KeshinLimits) {
+            var main = 0L
+            var shader = 0L
+            images.forEachIndexed { i, image -> if (i in shaderOnly) shader += image.memoryBytes else main += image.memoryBytes }
+            val max = limits.maxTextureMemoryBytes / (1024 * 1024)
+            if (main > limits.maxTextureMemoryBytes) reject("テクスチャを展開したときのメモリが上限を超えています（${main / (1024 * 1024)} MB。$max MB まで）")
+            if (shader > limits.maxTextureMemoryBytes) reject("変換シェーダーだけが使うテクスチャを展開したときのメモリが上限を超えています（${shader / (1024 * 1024)} MB。$max MB まで）")
         }
 
         private fun icon(path: String, bytes: ByteArray, limits: KeshinLimits): Image {
