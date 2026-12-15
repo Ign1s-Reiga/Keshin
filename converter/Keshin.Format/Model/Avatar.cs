@@ -105,6 +105,11 @@ namespace Keshin.Format.Model
         public Vector3[] Positions { get; set; } = new Vector3[0];
         public Vector3[] Normals { get; set; } = new Vector3[0];
 
+        /// <summary>
+        /// 接線（glTF の TANGENT。xyz は法線と同じ空間の単位ベクトル、w は従接線の向きで ±1）。変換シェーダーのマテリアルのプリミティブだけが持つ。無ければ null
+        /// </summary>
+        public Vector4[]? Tangents { get; set; }
+
         /// <summary>左上が原点</summary>
         public Vector2[] Uv0 { get; set; } = new Vector2[0];
         public Vector2[]? Uv1 { get; set; }
@@ -129,14 +134,18 @@ namespace Keshin.Format.Model
     /// <summary>シェイプキー 1 つぶんの頂点ごとの差分</summary>
     public sealed class MorphTarget
     {
-        public MorphTarget(Vector3[] positions, Vector3[]? normals = null)
+        public MorphTarget(Vector3[] positions, Vector3[]? normals = null, Vector3[]? tangents = null)
         {
             Positions = positions;
             Normals = normals;
+            Tangents = tangents;
         }
 
         public Vector3[] Positions { get; }
         public Vector3[]? Normals { get; }
+
+        /// <summary>接線の xyz の差分。プリミティブが接線を持つときだけ</summary>
+        public Vector3[]? Tangents { get; set; }
     }
 
     public enum Shading

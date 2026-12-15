@@ -224,6 +224,7 @@ namespace Keshin.Format.Writing
                 if (n == 0) throw new KeshinWriteException($"{where} に頂点がありません");
                 if (p.Normals.Length != n || p.Uv0.Length != n) throw new KeshinWriteException($"{where} の法線か UV の数が頂点数と違います");
                 if (p.Uv1 != null && p.Uv1.Length != n) throw new KeshinWriteException($"{where} の 2 つ目の UV の数が頂点数と違います");
+                if (p.Tangents != null && p.Tangents.Length != n) throw new KeshinWriteException($"{where} の接線の数が頂点数と違います");
                 if (p.Colors != null && p.Colors.Length != n) throw new KeshinWriteException($"{where} の頂点カラーの数が頂点数と違います");
                 if (p.Indices.Length == 0 || p.Indices.Length % 3 != 0) throw new KeshinWriteException($"{where} の三角形の頂点の数が 3 の倍数ではありません");
                 foreach (var i in p.Indices) if (i < 0 || i >= n) throw new KeshinWriteException($"{where} の三角形の頂点の番号 {i} が範囲外です");
@@ -236,6 +237,7 @@ namespace Keshin.Format.Writing
                     { "NORMAL", Vec3(p.Normals, withBounds: false) },
                     { "TEXCOORD_0", Vec2(p.Uv0) },
                 };
+                if (p.Tangents != null) attrs.Add("TANGENT", Vec4(p.Tangents));
                 if (p.Uv1 != null) attrs.Add("TEXCOORD_1", Vec2(p.Uv1));
                 if (p.Colors != null) attrs.Add("COLOR_0", Colors(p.Colors));
                 if (skin >= 0)
@@ -258,12 +260,14 @@ namespace Keshin.Format.Writing
                     var targets = new List<object?>();
                     foreach (var t in p.Morphs)
                     {
-                        if (t.Positions.Length != n || (t.Normals != null && t.Normals.Length != n))
+                        if (t.Positions.Length != n || (t.Normals != null && t.Normals.Length != n) || (t.Tangents != null && t.Tangents.Length != n))
                         {
                             throw new KeshinWriteException($"{where} のシェイプキーの頂点数がメッシュと違います");
                         }
+                        if (t.Tangents != null && p.Tangents == null) throw new KeshinWriteException($"{where} は接線を持たないので、シェイプキーに接線の差分は書けません");
                         var target = new JsonObject { { "POSITION", Vec3(t.Positions, withBounds: true) } };
                         if (t.Normals != null) target.Add("NORMAL", Vec3(t.Normals, withBounds: false));
+                        if (t.Tangents != null) target.Add("TANGENT", Vec3(t.Tangents, withBounds: false));
                         targets.Add(target);
                     }
                     o.Add("targets", targets);
@@ -460,6 +464,13 @@ namespace Keshin.Format.Writing
                 var data = new BinaryData();
                 foreach (var p in v) data.Floats(p.X, p.Y);
                 return Accessor(data.ToArray(), Float, "VEC2", v.Length);
+            }
+
+            private int Vec4(Vector4[] v)
+            {
+                var data = new BinaryData();
+                foreach (var p in v) data.Floats(p.X, p.Y, p.Z, p.W);
+                return Accessor(data.ToArray(), Float, "VEC4", v.Length);
             }
 
             private int Colors(Vector4[] v)

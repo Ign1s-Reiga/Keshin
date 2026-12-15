@@ -467,6 +467,11 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
 
         val positions = floats(position, attrs.at("POSITION"), "VEC3")
         val normals = floats(required("NORMAL"), attrs.at("NORMAL"), "VEC3")
+        val tangents = attribute("TANGENT")?.let { a ->
+            val t = floats(a, attrs.at("TANGENT"), "VEC4")
+            for (v in 0 until vertexCount) if (t[v * 4 + 3] != 1f && t[v * 4 + 3] != -1f) reject("${attrs.at("TANGENT")} の $v 番の頂点の w が ±1 ではありません")
+            t
+        }
         val uv0 = floats(required("TEXCOORD_0"), attrs.at("TEXCOORD_0"), "VEC2")
         val uv1 = attribute("TEXCOORD_1")?.let { floats(it, attrs.at("TEXCOORD_1"), "VEC2") }
         val colors = attribute("COLOR_0")?.let { unitBytes(it, attrs.at("COLOR_0")) }
@@ -486,7 +491,8 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
         if (triangleTotal > limits.maxTriangles) reject("$SOURCE のポリゴンが多すぎます（${limits.maxTriangles} まで）")
 
         val morphs = (p.arrayOrNull("targets")?.objects() ?: emptyList()).map { t ->
-            for (k in t.keys) if (k != "POSITION" && k != "NORMAL") reject("${t.at(k)} は使えません（シェイプキーは POSITION と NORMAL だけ）")
+            for (k in t.keys) if (k != "POSITION" && k != "NORMAL" && k != "TANGENT") reject("${t.at(k)} は使えません（シェイプキーは POSITION・NORMAL・TANGENT だけ）")
+            if (t["TANGENT"] != null && tangents == null) reject("${t.at("TANGENT")} は、プリミティブに TANGENT が無いので使えません")
             fun target(key: String): Accessor? {
                 if (t[key] == null) return null
                 val a = accessor(t, key)
@@ -494,9 +500,13 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
                 return a
             }
             val dp = target("POSITION") ?: reject("${t.at("POSITION")} がありません")
-            MorphTarget(floats(dp, t.at("POSITION"), "VEC3"), target("NORMAL")?.let { floats(it, t.at("NORMAL"), "VEC3") })
+            MorphTarget(
+                floats(dp, t.at("POSITION"), "VEC3"),
+                target("NORMAL")?.let { floats(it, t.at("NORMAL"), "VEC3") },
+                target("TANGENT")?.let { floats(it, t.at("TANGENT"), "VEC3") },
+            )
         }
-        return Primitive(material, positions, normals, uv0, uv1, colors, joints, weights, indices, morphs)
+        return Primitive(material, positions, normals, uv0, uv1, colors, joints, weights, indices, morphs, tangents)
     }
 
     /** 頂点ごとに重みの合計を 1 にする。全部 0 なら 1 本目を 1 にする */
@@ -532,9 +542,9 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
         val ALLOWED = setOf(
             "SCALAR" to UNSIGNED_SHORT, "SCALAR" to UNSIGNED_INT,
             "VEC2" to FLOAT, "VEC3" to FLOAT, "MAT4" to FLOAT,
-            "VEC4" to UNSIGNED_BYTE, "VEC4" to UNSIGNED_SHORT,
+            "VEC4" to UNSIGNED_BYTE, "VEC4" to UNSIGNED_SHORT, "VEC4" to FLOAT,
         )
-        val ATTRIBUTES = setOf("POSITION", "NORMAL", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0", "JOINTS_0", "WEIGHTS_0")
+        val ATTRIBUTES = setOf("POSITION", "NORMAL", "TANGENT", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0", "JOINTS_0", "WEIGHTS_0")
         val ALPHA_MODES = mapOf("OPAQUE" to AlphaMode.OPAQUE, "MASK" to AlphaMode.CUTOUT, "BLEND" to AlphaMode.BLEND)
     }
 }

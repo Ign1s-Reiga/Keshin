@@ -259,6 +259,7 @@ namespace Keshin.Format.Writing
                     {
                         vertices += p.Positions.Length;
                         triangles += p.Indices.Length / 3;
+                        if (p.Tangents != null && p.Tangents.Any(t => t.W != 1f && t.W != -1f)) Problem($"メッシュ {m} の接線の w が ±1 ではありません");
                     }
                 }
                 Count("プリミティブ（マテリアル枠）", primitives, l.MaxMeshes, "個");

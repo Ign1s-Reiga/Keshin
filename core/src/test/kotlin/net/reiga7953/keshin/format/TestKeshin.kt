@@ -60,6 +60,8 @@ class TestKeshin {
         bodyWeights = glb.bytes4(true, 255, 0, 0, 0, 128, 127, 0, 0, 0, 0, 0, 0, 100, 100, 0, 0)
         val bodyIndices = glb.indices16(0, 1, 2, 0, 2, 3)
         val smile = glb.floats("VEC3", 0f, 0.01f, 0f, 0f, 0.01f, 0f, 0f, 0.01f, 0f, 0f, 0.01f, 0f)
+        val bodyTangents = glb.floats("VEC4", *BODY_TANGENTS)
+        val smileTangents = glb.floats("VEC3", *SMILE_TANGENTS)
         // 帽子: スキンのない三角形。2 つ目の UV と頂点カラー、unsigned int の三角形
         val hatPositions = glb.floats("VEC3", 0f, 0f, 0f, 0.1f, 0f, 0f, 0f, 0.1f, 0f)
         val hatNormals = glb.floats("VEC3", 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f, 0f)
@@ -85,11 +87,11 @@ class TestKeshin {
                 "primitives" to arr(
                     obj(
                         "attributes" to obj(
-                            "POSITION" to bodyPositions, "NORMAL" to bodyNormals, "TEXCOORD_0" to bodyUv,
+                            "POSITION" to bodyPositions, "NORMAL" to bodyNormals, "TANGENT" to bodyTangents, "TEXCOORD_0" to bodyUv,
                             "JOINTS_0" to bodyJoints, "WEIGHTS_0" to bodyWeights,
                         ),
                         "indices" to bodyIndices, "material" to 0, "mode" to 4,
-                        "targets" to arr(obj("POSITION" to smile)),
+                        "targets" to arr(obj("POSITION" to smile, "TANGENT" to smileTangents)),
                     ),
                 ),
                 "weights" to arr(0.25f),
@@ -317,6 +319,10 @@ class TestKeshin {
     fun build(): ByteArray = pack(entries())
 
     companion object {
+        /** 体の接線（xyzw を 4 頂点）と、笑顔のシェイプキーの接線の差分（C# の TestAvatars.Sample と同じ） */
+        val BODY_TANGENTS = floatArrayOf(1f, 0f, 0f, 1f, 1f, 0f, 0f, 1f, 0f, 1f, 0f, -1f, 0f, 1f, 0f, -1f)
+        val SMILE_TANGENTS = floatArrayOf(0f, 0.1f, 0f, 0f, 0.1f, 0f, 0f, 0f, 0.2f, 0f, 0f, 0.2f)
+
         const val SHADER_FORWARD = "#ifdef VERTEX\n#version 330\nvoid main() {}\n#endif\n#ifdef FRAGMENT\n#version 330\nvoid main() {}\n#endif\n"
         const val SHADER_OUTLINE = "#ifdef VERTEX\n#version 330\nvoid main() { gl_Position = vec4(0.0); }\n#endif\n#ifdef FRAGMENT\n#version 330\nvoid main() {}\n#endif\n"
 

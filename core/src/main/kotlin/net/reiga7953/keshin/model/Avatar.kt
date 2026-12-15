@@ -106,12 +106,17 @@ class Primitive(
     val indices: IntArray,
     /** メッシュのシェイプキーと同じ数・同じ順 */
     val morphs: List<MorphTarget>,
+    /**
+     * 接線 xyzw を頂点数ぶん（glTF の TANGENT。xyz は法線と同じ空間、w は従接線の向きで ±1。従接線は cross(法線, 接線) × w）。
+     * 変換シェーダーのマテリアルのプリミティブだけが持つ。無ければ null
+     */
+    val tangents: FloatArray? = null,
 ) {
     val vertexCount: Int get() = positions.size / 3
 }
 
 /** シェイプキー 1 つぶんの、頂点ごとの差分 */
-class MorphTarget(val positions: FloatArray, val normals: FloatArray?)
+class MorphTarget(val positions: FloatArray, val normals: FloatArray?, val tangents: FloatArray? = null)
 
 enum class Shading { UNLIT, TOON }
 

@@ -111,7 +111,9 @@ internal static class TestAvatars
             Indices = new[] { 0, 1, 2, 0, 2, 3 },
         };
         var smile = new Vector3(0, 0.01f, 0);
-        body.Morphs.Add(new MorphTarget(new[] { smile, smile, smile, smile }));
+        // 接線（Kotlin の TestKeshin.BODY_TANGENTS・SMILE_TANGENTS と同じ）
+        body.Tangents = new[] { new Vector4(1, 0, 0, 1), new Vector4(1, 0, 0, 1), new Vector4(0, 1, 0, -1), new Vector4(0, 1, 0, -1) };
+        body.Morphs.Add(new MorphTarget(new[] { smile, smile, smile, smile }, tangents: new[] { new Vector3(0, 0.1f, 0), new Vector3(0, 0.1f, 0), new Vector3(0, 0, 0.2f), new Vector3(0, 0, 0.2f) }));
         var bodyMesh = new Mesh();
         bodyMesh.Primitives.Add(body);
         bodyMesh.MorphNames.Add("Smile");

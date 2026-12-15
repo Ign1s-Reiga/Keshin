@@ -96,7 +96,11 @@ class GlbReaderTest {
     @Test
     fun rejectsBrokenMeshes() {
         assertRejects("mode は 4（三角形）だけです") { primitive(this)["mode"] = 1 }
-        assertRejects("TANGENT は使えません") { primitive(this).o("attributes")["TANGENT"] = 0 }
+        assertRejects("TANGENT の 1 番の頂点の w が ±1 ではありません") {
+            primitive(this).o("attributes")["TANGENT"] = glb.floats("VEC4", 1f, 0f, 0f, 1f, 1f, 0f, 0f, 0.5f, 1f, 0f, 0f, 1f, 1f, 0f, 0f, -1f)
+        }
+        assertRejects("TANGENT の数（1）が POSITION の数（4）と違います") { primitive(this).o("attributes")["TANGENT"] = glb.floats("VEC4", 1f, 0f, 0f, 1f) }
+        assertRejects("TANGENT は、プリミティブに TANGENT が無いので使えません") { primitive(this).o("attributes").remove("TANGENT") }
         assertRejects("NORMAL がありません") { primitive(this).o("attributes").remove("NORMAL") }
         assertRejects("indices がありません") { primitive(this).remove("indices") }
         assertRejects("の数（3）が POSITION の数（4）と違います") { primitive(this).o("attributes")["NORMAL"] = glb.floats("VEC3", 0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f) }
@@ -108,7 +112,7 @@ class GlbReaderTest {
         assertRejects("スキンの骨の数 15 を超えています") { primitive(this).o("attributes")["JOINTS_0"] = glb.shorts4(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 0) }
         assertRejects("JOINTS_0 がありません") { primitive(this).o("attributes").remove("JOINTS_0") }
         assertRejects("JOINTS_0 は書けません（スキンのないメッシュ）") { nodes(this).at(17).remove("skin") }
-        assertRejects("シェイプキーは POSITION と NORMAL だけ") { primitive(this).a("targets").at(0)["TANGENT"] = 0 }
+        assertRejects("シェイプキーは POSITION・NORMAL・TANGENT だけ") { primitive(this).a("targets").at(0)["COLOR_0"] = 0 }
         assertRejects("targets[0].POSITION がありません") { primitive(this).a("targets").at(0).remove("POSITION") }
         assertRejects("targetNames の数（2）がシェイプキーの数（1）と合いません") { glb.json.a("meshes").at(0).o("extras")["targetNames"] = arr("A", "B") }
         assertRejects("extras.targetNames がありません") { glb.json.a("meshes").at(0).remove("extras") }
@@ -158,5 +162,19 @@ class GlbReaderTest {
         assertRejectsFile("プリミティブ（マテリアル枠）が多すぎます", k, KeshinLimits.DEFAULT.copy(maxMeshes = 1))
         assertRejectsFile("シェイプキーが多すぎます", k, KeshinLimits.DEFAULT.copy(maxMorphs = 0))
         assertRejectsFile("画像が多すぎます", k, KeshinLimits.DEFAULT.copy(maxTextures = 1))
+    }
+
+    @Test
+    fun readsTangents() {
+        val tangents = floatArrayOf(1f, 0f, 0f, 1f, 0f, 1f, 0f, -1f, 0f, 0f, 1f, 1f, 1f, 0f, 0f, -1f)
+        val delta = FloatArray(12) { it * 0.1f }
+        val a = KeshinReader.read(TestKeshin().apply {
+            primitive(this).o("attributes")["TANGENT"] = glb.floats("VEC4", *tangents)
+            primitive(this).a("targets").at(0)["TANGENT"] = glb.floats("VEC3", *delta)
+        }.build())
+        val p = a.meshes[0].primitives[0]
+        kotlin.test.assertContentEquals(tangents, p.tangents)
+        kotlin.test.assertContentEquals(delta, p.morphs[0].tangents)
+        kotlin.test.assertNull(KeshinReader.read(TestKeshin().build()).meshes[1].primitives[0].tangents)
     }
 }

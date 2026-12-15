@@ -90,6 +90,8 @@ class KeshinReaderTest {
         assertNull(p.colors)
         assertEquals(0.01f, p.morphs.single().positions[1])
         assertNull(p.morphs.single().normals)
+        assertContentEquals(TestKeshin.BODY_TANGENTS, p.tangents)
+        assertContentEquals(TestKeshin.SMILE_TANGENTS, p.morphs.single().tangents)
 
         val hat = a.meshes[1]
         assertEquals(0, hat.node)
