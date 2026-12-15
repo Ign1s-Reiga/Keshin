@@ -10,7 +10,7 @@ namespace Keshin.Unity
 {
     /// <summary>
     /// メニュー「ConvertVRCAtoKeshin / 書き出し」の画面（設計書「Unity アドオンの作り方」）。
-    /// アバター・名前・作者・基準身長・利用規約の申告・状態ごとのモーション・書き出し先を選び、結果（大きさ・注意・上限超え）を見せる。
+    /// アバター・名前・作者・基準身長・変換シェーダー・利用規約の申告・状態ごとのモーション・書き出し先を選び、結果（大きさ・注意・上限超え）を見せる。
     /// 書き出す中身を先に作り、上限を超えていれば保存先を聞く前に書き出すかを聞く。結果はダイアログとコンソールにも出す
     /// </summary>
     public sealed class KeshinExportWindow : EditorWindow
@@ -27,6 +27,8 @@ namespace Keshin.Unity
         private bool png;
         private bool allowOverLimits;
         private bool gimmick = true;
+        private bool convertShaders = true;
+        private List<string> convertible = new List<string>();
         private int textureMiB = (int)(KeshinLimits.Default.MaxTextureMemoryBytes / (1024 * 1024));
         private bool showMotions = true;
         private RuntimeAnimatorController? motionSource;
@@ -67,6 +69,9 @@ namespace Keshin.Unity
             details.Clear();
             if (go == null) return;
             avatarName = go.name;
+            // 組み立て処理（NDMF）の前のマテリアルで数える。書き出しでは組み立てたあとのマテリアルを変換する
+            convertible = go.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(m => m != null && ShaderConverter.CanConvert(m.shader))
+                .Select(m => m.shader.name).Distinct().OrderBy(n => n, StringComparer.Ordinal).ToList();
             FillMotions();
         }
 
@@ -107,11 +112,21 @@ namespace Keshin.Unity
             EditorGUILayout.LabelField(" ", "全部のテクスチャを広げたときの合計。超えると大きい画像から縮めます", EditorStyles.miniLabel);
             gimmick = EditorGUILayout.Toggle("ギミックを入れる", gimmick);
             EditorGUILayout.LabelField(" ", "FX レイヤー・表情メニューと、FX で出せる隠れた衣装", EditorStyles.miniLabel);
+            convertShaders = EditorGUILayout.Toggle("シェーダーを変換して入れる", convertShaders);
+            EditorGUILayout.LabelField(" ", "lilToon 本体のマテリアルを、ゲームでも同じ計算で描けるようにします（変換できないものは Mod 独自で描きます）", EditorStyles.miniLabel);
+            if (convertShaders)
+            {
+                EditorGUILayout.HelpBox(convertible.Count > 0
+                        ? $"変換するシェーダー: {string.Join("、", convertible)}\nlilToon は MIT ライセンスです。著作権と許諾の表示（LICENSE の全文）を .keshin に入れます"
+                        : "変換できるシェーダーのマテリアルがありません",
+                    MessageType.None);
+            }
             allowOverLimits = EditorGUILayout.Toggle("上限を超えても聞かずに書き出す", allowOverLimits);
             if (allowOverLimits) EditorGUILayout.HelpBox("上限を超えたアバターは、受け取る側のサーバーが上限を上げていないと読めません", MessageType.None);
 
             EditorGUILayout.Space();
-            licenseConfirmed = EditorGUILayout.ToggleLeft("元アバターの利用規約で、このような使い方が認められていることを確認しました", licenseConfirmed);
+            var shaders = convertShaders && convertible.Count > 0;
+            licenseConfirmed = EditorGUILayout.ToggleLeft(shaders ? "元アバターと変換するシェーダーの利用規約で、このような使い方が認められていることを確認しました" : "元アバターの利用規約で、このような使い方が認められていることを確認しました", licenseConfirmed);
 
             EditorGUILayout.Space();
             showMotions = EditorGUILayout.Foldout(showMotions, "アバター自身のモーション", true);
@@ -157,6 +172,7 @@ namespace Keshin.Unity
                 Png = png,
                 TextureMemoryMiB = textureMiB,
                 Gimmick = gimmick,
+                ConvertShaders = convertShaders,
                 // 上限超えは止めずに集め、保存先を聞く前に知らせる
                 AllowOverLimits = true,
                 Motions = (AnimationClip?[])motions.Clone(),
@@ -210,7 +226,7 @@ namespace Keshin.Unity
 
             var a = result.Avatar;
             Report($"書き出しました: {path}\n{result.File.Length / (1024f * 1024f):0.0} MB、ポリゴン {result.Triangles:N0}、頂点 {result.Vertices:N0}、" +
-                 $"マテリアル {a.Materials.Count}、テクスチャ {a.Images.Count}、揺れもの {a.Springs.Springs.Count}、" +
+                 $"マテリアル {a.Materials.Count}（変換シェーダー {a.Shaders.Materials.Count}）、テクスチャ {a.Images.Count}、揺れもの {a.Springs.Springs.Count}、" +
                  $"コンストレイント {a.Constraints.Constraints.Count}、モーション {a.Motions.Motions.Count}、基準身長 {a.Meta.BaseHeight:0.00} m", MessageType.Info);
             foreach (var d in details) Debug.LogWarning($"{Title}: {d}");
             var done = $"書き出しました。\n\n{path}\n{result.File.Length / (1024f * 1024f):0.0} MB" + (result.OverLimits.Count > 0 ? $"（上限超え {result.OverLimits.Count} 件）" : "");

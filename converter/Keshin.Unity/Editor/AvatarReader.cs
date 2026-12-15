@@ -42,6 +42,12 @@ namespace Keshin.Unity
         /// <summary>画像の番号順の、画像のもと（<see cref="K.Avatar.Images"/> はこの順に入れる）</summary>
         public List<TextureSource> Textures { get; } = new List<TextureSource>();
 
+        /// <summary>設定によらず PNG で書く画像の番号（変換シェーダーの法線マップなど）</summary>
+        public HashSet<int> PngImages { get; } = new HashSet<int>();
+
+        /// <summary>入れたマテリアルの、番号順の Unity のマテリアルと読んだもの</summary>
+        public List<(Material Unity, int Index, MaterialInfo Info)> MaterialList => materials.Select(e => (e.Key, e.Value.Index, e.Value.Info)).OrderBy(e => e.Index).ToList();
+
         /// <summary>骨の道筋（<see cref="TransformPaths"/>）からノードの番号</summary>
         public Dictionary<string, int> NodeByPath { get; } = new Dictionary<string, int>();
 
@@ -305,21 +311,23 @@ namespace Keshin.Unity
             if (m == null) return (-1, null);
             if (materials.TryGetValue(m, out var known)) return known;
             var info = MaterialReader.Read(m);
-            if (info.MainTexture != null || info.AlphaMask != null)
-            {
-                var source = new TextureSource(info.MainTexture, info.AlphaMaskTexture, info.AlphaMask);
-                if (!textureIndex.TryGetValue(source.Key, out var image))
-                {
-                    image = Textures.Count;
-                    Textures.Add(source);
-                    textureIndex[source.Key] = image;
-                }
-                info.Material.Image = image;
-            }
+            if (info.MainTexture != null || info.AlphaMask != null) info.Material.Image = ImageOf(new TextureSource(info.MainTexture, info.AlphaMaskTexture, info.AlphaMask));
             Avatar.Materials.Add(info.Material);
             var entry = (Avatar.Materials.Count - 1, info);
             materials[m] = entry;
             return entry;
+        }
+
+        /// <summary>画像の番号。同じ画像になるものは 1 つにまとめ、初めてなら足す</summary>
+        public int ImageOf(TextureSource source)
+        {
+            if (!textureIndex.TryGetValue(source.Key, out var image))
+            {
+                image = Textures.Count;
+                Textures.Add(source);
+                textureIndex[source.Key] = image;
+            }
+            return image;
         }
 
         // ------------------------------------------------------------ Humanoid

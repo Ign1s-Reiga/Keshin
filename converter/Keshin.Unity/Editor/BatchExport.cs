@@ -11,7 +11,7 @@ namespace Keshin.Unity
     /// Unity -batchmode -quit -projectPath &lt;プロジェクト&gt; -executeMethod Keshin.Unity.BatchExport.Run
     ///   -keshinPrefab &lt;Assets/...prefab&gt; -keshinOut &lt;出力.keshin&gt;
     ///   [-keshinName 名前] [-keshinAuthor 作者] [-keshinLicenseConfirmed] [-keshinHeight 1.5] [-keshinPng] [-keshinOverLimits]
-    ///   [-keshinTextureMiB 256] [-keshinNoGimmick]
+    ///   [-keshinTextureMiB 256] [-keshinNoGimmick] [-keshinNoShaders]
     ///   [-keshinAutoMotions] [-keshinMotionsFrom Assets/...controller] [-keshinMotion walk=Assets/...anim]...
     /// -keshinAutoMotions で Base レイヤーから、-keshinMotionsFrom で指定したアニメーターから枠を埋め、
     /// -keshinMotion で枠ごとに差し替える（状態の名前は motions.json と同じ。パスを空にすると枠を空ける）。
@@ -52,6 +52,7 @@ namespace Keshin.Unity
                 Png = Flag("-keshinPng"),
                 AllowOverLimits = Flag("-keshinOverLimits"),
                 Gimmick = !Flag("-keshinNoGimmick"),
+                ConvertShaders = !Flag("-keshinNoShaders"),
             };
             if (Arg("-keshinHeight") is string h) settings.Height = float.Parse(h, System.Globalization.CultureInfo.InvariantCulture);
             if (Arg("-keshinTextureMiB") is string mib) settings.TextureMemoryMiB = int.Parse(mib, System.Globalization.CultureInfo.InvariantCulture);
@@ -92,7 +93,7 @@ namespace Keshin.Unity
                 var result = KeshinExporter.Export(instance, settings);
                 File.WriteAllBytes(output, result.File);
                 Debug.Log($"KESHIN: 書き出しました {output}（{result.File.Length} バイト、ポリゴン {result.Triangles}、頂点 {result.Vertices}、" +
-                          $"ノード {result.Avatar.Nodes.Count}、マテリアル {result.Avatar.Materials.Count}、テクスチャ {result.Avatar.Images.Count}、" +
+                          $"ノード {result.Avatar.Nodes.Count}、マテリアル {result.Avatar.Materials.Count}（変換シェーダー {result.Avatar.Shaders.Materials.Count}）、テクスチャ {result.Avatar.Images.Count}、" +
                           $"揺れもの {result.Avatar.Springs.Springs.Count}、コンストレイント {result.Avatar.Constraints.Constraints.Count}、モーション {result.Avatar.Motions.Motions.Count}、" +
                           $"アイコン {result.Avatar.Icons.Count}、パラメーター {result.Avatar.Gimmick.Parameters.Count}、レイヤー {result.Avatar.Gimmick.Layers.Count}）");
                 foreach (var w in result.Warnings) Debug.LogWarning("KESHIN: 注意: " + w);

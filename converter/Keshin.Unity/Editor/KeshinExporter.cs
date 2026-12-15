@@ -45,6 +45,9 @@ namespace Keshin.Unity
 
         /// <summary>枠ごとのモーション（<see cref="MotionSlots"/> の番号）。null の枠は Mod に同梱したものを使う</summary>
         public AnimationClip?[] Motions { get; set; } = new AnimationClip?[MotionSlots.Count];
+
+        /// <summary>真ならマテリアルのシェーダーを変換して入れる（設計書「変換シェーダー」。変換できないマテリアルは Mod 独自で描く）</summary>
+        public bool ConvertShaders { get; set; } = true;
     }
 
     public sealed class ExportResult
@@ -112,7 +115,9 @@ namespace Keshin.Unity
                 if (fx != null) HandShapeBaker.Bake(clone, reader, fx, warnings);
                 PoseBaker.Bake(clone, reader, poses, warnings);
 
+                var shaders = settings.ConvertShaders ? ShaderConverter.Convert(reader, settings.Png, warnings) : null;
                 Images(reader, settings.Png, settings.TextureMemoryMiB, warnings);
+                shaders?.FillTexelSizes();
                 var height = settings.Height ?? K.AvatarGeometry.RestHeight(a);
                 if (!(height > 0f)) throw new ExportException("初期姿勢でのメッシュの高さが 0 なので、基準身長を決められません。基準身長を入れてください");
                 a.Meta.BaseHeight = height;
@@ -159,7 +164,7 @@ namespace Keshin.Unity
                     resized.Add($"「{reader.Textures[i].Name}」{image.Width}×{image.Height}→{fitted[i].Width}×{fitted[i].Height}");
                     image = ImageResize.Downscale(image, fitted[i].Width, fitted[i].Height);
                 }
-                reader.Avatar.Images.Add(ImageEncoder.Encode(codec, image, png ? K.ImageFormat.Png : K.ImageFormat.Jpeg));
+                reader.Avatar.Images.Add(ImageEncoder.Encode(codec, image, png || reader.PngImages.Contains(i) ? K.ImageFormat.Png : K.ImageFormat.Jpeg));
             }
             if (resized.Count > 0) warnings.Add($"テクスチャ {resized.Count} 枚を縮めました（{string.Join("、", resized.Take(3))}{(resized.Count > 3 ? " など" : "")}）");
         }
