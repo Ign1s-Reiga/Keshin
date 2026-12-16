@@ -54,6 +54,7 @@
   "keshin.configuration.display.button": "Open",
   "keshin.configuration.maxTextureSize": "Texture size limit for others' avatars (px)",
   "keshin.configuration.fxaa": "Smooth jagged edges (FXAA)",
+  "keshin.configuration.convertedShadersForOthers": "Use converted shaders on others' avatars",
   "item.keshin.wall_mirror_small": "Wall Mirror (1x2)",
   "item.keshin.wall_mirror_large": "Wall Mirror (2x3)",
   "entity.keshin.wall_mirror": "Wall Mirror",

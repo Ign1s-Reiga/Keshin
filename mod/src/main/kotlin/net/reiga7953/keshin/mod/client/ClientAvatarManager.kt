@@ -75,8 +75,11 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
      */
     var useConverted: Boolean = true
 
-    /** 変換シェーダーで描こうとしているか（用意しているあいだも含む。接線の変形はこのときだけ行う） */
-    val wantsConverted: Boolean get() = useConverted && converted != null
+    /**
+     * 変換シェーダーで描こうとしているか（用意しているあいだも含む。接線の変形はこのときだけ行う）。
+     * ほかの人のアバターは、クライアント設定「ほかの人の変換シェーダーを使う」がオンのときだけ
+     */
+    val wantsConverted: Boolean get() = useConverted && converted != null && (own || KeshinClientConfig.convertedForOthers())
 
     /** テクスチャは描画スレッドで初めて使うときに作る（AvatarTextures）。外すときに消し、変換シェーダーのパイプラインも返す */
     fun close() {

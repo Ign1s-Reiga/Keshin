@@ -61,6 +61,13 @@ object KeshinClientConfig {
         )
         .define("fxaa", true)
 
+    val CONVERTED_FOR_OTHERS: ModConfigSpec.BooleanValue = BUILDER
+        .comment(
+            "ほかの人のアバターを、持ち主が選んでいれば変換シェーダー（書き出しのときにアバターのシェーダーを変換したもの）で描く。",
+            "オフにすると、ほかの人のアバターはいつも Mod 独自のシェーダーで描く。変換シェーダーはパイプラインとテクスチャが増えるぶん重い。",
+        )
+        .define("convertedShadersForOthers", false)
+
     init { BUILDER.pop() }
 
     val SPEC: ModConfigSpec = BUILDER.build()
@@ -82,4 +89,7 @@ object KeshinClientConfig {
 
     /** 画面に FXAA を掛けるか。設定を読めないときは初期値 */
     fun fxaa(): Boolean = runCatching { FXAA.get() }.getOrDefault(true)
+
+    /** ほかの人のアバターを変換シェーダーで描いてよいか。設定を読めないときは初期値 */
+    fun convertedForOthers(): Boolean = runCatching { CONVERTED_FOR_OTHERS.get() }.getOrDefault(false)
 }
