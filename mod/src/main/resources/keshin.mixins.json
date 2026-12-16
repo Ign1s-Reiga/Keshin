@@ -4,8 +4,10 @@
   "package": "net.reiga7953.keshin.mod.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "BufferBuilderAccessor",
     "CameraMixin",
-    "GameRendererMixin"
+    "GameRendererMixin",
+    "GpuDeviceMixin"
   ],
   "injectors": {
     "defaultRequire": 1

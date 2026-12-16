@@ -65,9 +65,20 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
     /** 一人称で描く腕。上腕か手の骨が無ければ null */
     fun firstPersonArm(right: Boolean): net.reiga7953.keshin.anim.FirstPersonArm? = if (right) rightArm else leftArm
 
-    /** テクスチャは描画スレッドで初めて使うときに作る（AvatarTextures）。外すときに消す */
+    /** 変換シェーダー（設計書「変換シェーダーの本番の作り」）。入っていなければ null */
+    val converted: net.reiga7953.keshin.mod.client.render.ConvertedAvatar? =
+        if (avatar.shaders.isEmpty) null else net.reiga7953.keshin.mod.client.render.ConvertedAvatar(this)
+
+    /** 変換シェーダーで描くか（入っていれば）。選んで送る仕組みができるまでは、自分のアバターだけ変換シェーダーで描く */
+    var useConverted: Boolean = own
+
+    /** 変換シェーダーで描こうとしているか（用意しているあいだも含む。接線の変形はこのときだけ行う） */
+    val wantsConverted: Boolean get() = useConverted && converted != null
+
+    /** テクスチャは描画スレッドで初めて使うときに作る（AvatarTextures）。外すときに消し、変換シェーダーのパイプラインも返す */
     fun close() {
         AvatarTextures.release(hash)
+        converted?.release()
     }
 }
 

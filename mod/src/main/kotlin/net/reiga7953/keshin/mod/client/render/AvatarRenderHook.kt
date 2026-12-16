@@ -39,7 +39,7 @@ import net.neoforged.neoforge.client.event.RenderPlayerEvent
  * バニラの体（isInvisible）と重ね描き（防具・持ち物・マント。isSpectator で止まる）だけを止める。
  * 名前タグ・紐・影はバニラがそのまま出す。
  * 一人称の素手の腕は、バニラの腕の代わりにアバターの腕を出す（[onRenderHand]）。
- * どのマテリアルも自前のシェーダー（[AvatarRenderTypes]）で描き、頂点の色にはマテリアルの番号を入れる。
+ * 変換シェーダー（[ConvertedAvatar]）で描かないマテリアルは自前のシェーダー（[AvatarRenderTypes]）で描き、頂点の色にはマテリアルの番号を入れる。
  * シェーダーがその番号でマテリアルの値（[AvatarTextures.materials]）を読み、lilToon の影・バニラの光・光らない、のどれかで画素ごとに色を付ける
  *
  * 今は持ち物を手の骨に付けること、泳ぐ・寝る・エリトラの姿勢、発光を扱わない。
@@ -59,6 +59,7 @@ object AvatarRenderHook {
     fun beginFrame() {
         frame++
         AvatarTextures.beginFrame()
+        ConvertedPipelines.compileNext()
     }
 
     private fun onRenderPlayer(e: RenderPlayerEvent.Pre<*>) {
@@ -71,6 +72,8 @@ object AvatarRenderHook {
         state.isInvisibleToPlayer = true
         state.isSpectator = true
         if (invisible) return
+        // 変換シェーダーは接線を使う（用意しているあいだから変形しておく）
+        avatar.driver.skinned.skinTangents = avatar.wantsConverted
         pose(avatar, player, e.partialTick)
         // アバターの高さは自分のモーション（しゃがみ・寝姿勢）で決まるので、AvatarRenderer.getRenderOffset が体に足すずれ（しゃがむと 2/16 ブロック下げる）を打ち消す。
         // 乗り物に乗っているときのずれ（passengerOffset）はそのまま使う
@@ -131,6 +134,7 @@ object AvatarRenderHook {
     /**
      * 変形した頂点を、プリミティブ（通し番号）ごとにマテリアルの描画の種類で出す。
      * ギミックで隠れているプリミティブは飛ばし、そのテクスチャも作らない（見えたときに初めて広げる）
+     * 変換シェーダーで描くアバターは、用意ができていれば変換シェーダーのあるマテリアルをそれで出し（[ConvertedAvatar]）、ほかは Mod 独自で出す
      */
     private fun submit(avatar: LoadedAvatar, state: AvatarRenderState, poseStack: PoseStack, collector: SubmitNodeCollector) {
         val a = avatar.avatar
@@ -138,11 +142,13 @@ object AvatarRenderHook {
         val light = state.lightCoords
         val overlay = LivingEntityRenderer.getOverlayCoords(state, 0f)
         val materials = AvatarTextures.materials(avatar)
+        val converted = avatar.converted?.takeIf { avatar.useConverted && it.prepare() }
         poseStack.pushPose()
         applyModelTransform(poseStack, avatar, state.bodyRot, state.scale)
         for (primitive in 0 until a.primitiveCount) {
             if (!skinned.primitiveVisible(primitive)) continue
             val index = avatar.driver.materialOf(primitive)
+            if (converted != null && converted.submit(primitive, index, poseStack, collector, light, overlay)) continue
             val material = a.materials.getOrNull(index)
             val texture = when {
                 material == null || material.image < 0 -> AvatarTextures.white()
@@ -153,6 +159,7 @@ object AvatarRenderHook {
                 skinned.emitPrimitive(primitive, VertexConsumerSink(pose, buffer, light, overlay, row))
             }
         }
+        converted?.submitOrdered(poseStack, collector, light, overlay)
         poseStack.popPose()
     }
 

@@ -14,6 +14,7 @@ import net.minecraft.client.renderer.texture.DynamicTexture
 import net.minecraft.client.renderer.texture.MipmapGenerator
 import net.minecraft.client.renderer.texture.MipmapStrategy
 import net.minecraft.resources.Identifier
+import net.minecraft.util.ARGB
 import net.reiga7953.keshin.model.Image
 import net.reiga7953.keshin.model.ImageFormat
 import net.reiga7953.keshin.model.Material
@@ -82,21 +83,38 @@ object AvatarTextures {
      * このフレームではもう作れなければ null。読めなかった画像は白を返す
      */
     fun texture(avatar: LoadedAvatar, index: Int, sampler: Sampler = Sampler.DEFAULT): Identifier? {
-        val image = avatar.avatar.images.getOrNull(index) ?: return white()
-        val limit = if (avatar.own) Int.MAX_VALUE else KeshinClientConfig.maxTextureSize()
         val u = address(sampler.wrapS)
         val v = address(sampler.wrapT)
-        val key = "${avatar.hash}/texture/$index/$limit/$u/$v"
-        if (key in byKey) return byKey[key] ?: white()
+        return create(avatar, "texture/$index/$u/$v", "texture_${index}_${u.ordinal}${v.ordinal}", index, u, v) { id, base -> mipmaps(id, base) }
+    }
+
+    /**
+     * 変換シェーダーのテクスチャ（glTF の images の [index]）。繰り返しと補間は描き方のほうで決める（RenderSetup のサンプラー）。
+     * ミップマップは Unity と同じく 4 画素の平均で作る（[srgb] の画像は線形にしてから平均する）。Mod 独自のテクスチャのように
+     * 透明なところの色を埋めたり、切り抜きの見え方を保つために透明度を変えたりはしない（マスクなどの値をそのまま読むため）。
+     * このフレームではもう作れなければ null。読めなかった画像は白を返す
+     */
+    fun shaderTexture(avatar: LoadedAvatar, index: Int, mipmaps: Boolean, srgb: Boolean): Identifier? {
+        val kind = if (!mipmaps) "flat" else if (srgb) "srgb" else "linear"
+        return create(avatar, "shader/$index/$kind", "shader_${index}_$kind", index, AddressMode.REPEAT, AddressMode.REPEAT) { _, base ->
+            if (mipmaps) boxMipmaps(base, srgb) else arrayOf(base)
+        }
+    }
+
+    private fun create(avatar: LoadedAvatar, key: String, name: String, index: Int, u: AddressMode, v: AddressMode, levels: (Identifier, NativeImage) -> Array<NativeImage>): Identifier? {
+        val image = avatar.avatar.images.getOrNull(index) ?: return white()
+        val limit = if (avatar.own) Int.MAX_VALUE else KeshinClientConfig.maxTextureSize()
+        val fullKey = "${avatar.hash}/$key/$limit"
+        if (fullKey in byKey) return byKey[fullKey] ?: white()
         if (createdThisFrame >= PER_FRAME) return null
         createdThisFrame++
         val id = runCatching {
-            val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/texture_${index}_${limit}_${u.ordinal}${v.ordinal}")
-            Minecraft.getInstance().textureManager.register(id, AvatarTexture(mipmaps(id, decode(image, limit)), u, v))
+            val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/${name}_$limit")
+            Minecraft.getInstance().textureManager.register(id, AvatarTexture(levels(id, decode(image, limit)), u, v))
             registered.getOrPut(avatar.hash) { ArrayList() } += id
             id
         }.onFailure { e -> KeshinMod.LOGGER.warn("テクスチャを登録できません: {}", e.toString()) }.getOrNull()
-        byKey[key] = id
+        byKey[fullKey] = id
         return id ?: white()
     }
 
@@ -186,6 +204,38 @@ object AvatarTextures {
     private fun mipmaps(name: Identifier, base: NativeImage): Array<NativeImage> {
         val levels = 31 - Integer.numberOfLeadingZeros(minOf(base.width, base.height))
         return MipmapGenerator.generateMipLevels(name, arrayOf(base), levels, MipmapStrategy.AUTO, 0f, base.computeTransparency())
+    }
+
+    /** 4 画素の平均で作るミップマップ（段の数は [mipmaps] と同じ。core の ConvertedPasses.mipLevels もこの数） */
+    private fun boxMipmaps(base: NativeImage, srgb: Boolean): Array<NativeImage> {
+        val levels = 31 - Integer.numberOfLeadingZeros(minOf(base.width, base.height))
+        val out = ArrayList<NativeImage>(levels + 1)
+        out += base
+        for (level in 1..levels) {
+            val last = out[level - 1]
+            val next = NativeImage(last.width shr 1, last.height shr 1, false)
+            for (y in 0 until next.height) {
+                for (x in 0 until next.width) {
+                    val c1 = last.getPixel(x * 2, y * 2)
+                    val c2 = last.getPixel(x * 2 + 1, y * 2)
+                    val c3 = last.getPixel(x * 2, y * 2 + 1)
+                    val c4 = last.getPixel(x * 2 + 1, y * 2 + 1)
+                    next.setPixel(x, y, if (srgb) ARGB.meanLinear(c1, c2, c3, c4) else mean(c1, c2, c3, c4))
+                }
+            }
+            out += next
+        }
+        return out.toTypedArray()
+    }
+
+    /** 4 つの色を、成分ごとにそのまま平均する（線形の値の画像） */
+    private fun mean(c1: Int, c2: Int, c3: Int, c4: Int): Int {
+        var result = 0
+        for (shift in 0 until 32 step 8) {
+            val sum = ((c1 ushr shift) and 0xFF) + ((c2 ushr shift) and 0xFF) + ((c3 ushr shift) and 0xFF) + ((c4 ushr shift) and 0xFF)
+            result = result or (((sum + 2) / 4) shl shift)
+        }
+        return result
     }
 
     /**

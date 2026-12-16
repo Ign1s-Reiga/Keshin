@@ -163,6 +163,26 @@ class SkinnedAvatar(val avatar: Avatar) {
     /** プリミティブ（通し番号）を持つメッシュを描くか。描かないプリミティブのテクスチャは作らなくてよい */
     fun primitiveVisible(primitive: Int): Boolean = meshVisible[meshOfPrimitive[primitive]]
 
+    /** プリミティブ（通し番号）を持つメッシュの番号 */
+    fun meshOf(primitive: Int): Int = meshOfPrimitive[primitive]
+
+    /**
+     * [skinAll] の結果のうち、プリミティブ 1 つの頂点を囲む箱を [out] に広げる（最小 xyz、最大 xyz の 6 つ。初めは +∞ と −∞ にしておく）。
+     * 変換シェーダーの半透明のものを、Unity と同じくメッシュの中心までの距離で並べるのに使う
+     */
+    fun extendBounds(primitive: Int, out: FloatArray) {
+        val pos = posBuf[primitive]
+        var o = 0
+        while (o < pos.size) {
+            for (c in 0 until 3) {
+                val x = pos[o + c]
+                if (x < out[c]) out[c] = x
+                if (x > out[c + 3]) out[c + 3] = x
+            }
+            o += 3
+        }
+    }
+
     fun setMorph(name: String, weight: Float) {
         for (m in avatar.meshes) m.morphNames.forEachIndexed { k, n -> if (n == name) morphWeights[m.firstMorph + k] = weight }
     }
