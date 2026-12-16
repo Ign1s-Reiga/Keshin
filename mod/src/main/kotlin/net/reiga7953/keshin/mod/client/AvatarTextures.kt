@@ -26,51 +26,56 @@ import org.lwjgl.stb.STBImage
 import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil
 import java.nio.ByteBuffer
+import java.util.concurrent.CompletableFuture
 
 /**
  * アバターに入っている画像（テクスチャとメニューのアイコン）を Minecraft のテクスチャとして登録する。
  * 描画スレッドから呼ぶこと。アバターを外したら [release] で消す。
  *
- * テクスチャは描画の途中で初めて使うときに作る。大きなアバターで描画が長く止まらないよう、
- * 1 フレームに作る数を [PER_FRAME] までにし、間に合わないものはそのフレームでは描かない。
+ * テクスチャは描画の途中で初めて使うときに作り始める。展開とミップマップは裏のスレッド（[PrepareExecutor]）で作り、
+ * できたものを描画スレッドで GPU へ写す。大きなアバターで描画が長く止まらないよう、写すのは 1 フレームに [UPLOAD_BUDGET_NANOS] まで
+ * （1 枚は必ず写す）にし、作りかけと写していないものは合わせて [MAX_PENDING] 枚までにする。間に合わないものはそのフレームでは描かない。
  * 描画はギミックで隠れているプリミティブを飛ばすので、隠れた衣装だけが使う画像は、
  * 見えるまで符号化したまま（[net.reiga7953.keshin.model.Avatar.images]）持っておくことになる。
  * 一度作ったテクスチャは、アバターを外すまで残す（隠すたびに作り直すと、切り替えのたびに止まるため）。
  */
 object AvatarTextures {
-    /** 1 フレームに作るテクスチャの数 */
-    private const val PER_FRAME = 2
+    /** 1 フレームに GPU へ写す時間（ナノ秒）。これを超えたら、残りは次のフレームに回す */
+    private const val UPLOAD_BUDGET_NANOS = 8_000_000L
+
+    /** 作りかけと、できて写していないテクスチャの数の上限（2048×2048 はミップマップ込みで 21 MB なので、170 MB ほど） */
+    private const val MAX_PENDING = 8
 
     private val registered = HashMap<String, MutableList<Identifier>>()
     private val byKey = HashMap<String, Identifier?>()
-    private var createdThisFrame = 0
     private var white: Identifier? = null
 
-    /** テクスチャを作るのにかかった時間（ナノ秒）。展開・ミップマップ・GPU への転送（作って写すまで）に分ける */
+    /** 裏のスレッドで作っているテクスチャ（[hash] はアバターの識別子） */
+    private class Pending(val hash: String, val levels: CompletableFuture<Array<NativeImage>>)
+
+    private val pending = HashMap<String, Pending>()
+    private var uploadNanosThisFrame = 0L
+    private var uploadedThisFrame = 0
+
+    /** テクスチャを作るのにかかった時間（ナノ秒）。展開とミップマップは裏のスレッドでの合計、GPU への転送（作って写すまで）は描画スレッドでの時間 */
     class Timing {
         var count = 0
         var decodeNanos = 0L
         var mipmapNanos = 0L
         var uploadNanos = 0L
-        var slowestNanos = 0L
-
-        fun add(decode: Long, mipmap: Long, upload: Long) {
-            count++
-            decodeNanos += decode
-            mipmapNanos += mipmap
-            uploadNanos += upload
-            slowestNanos = maxOf(slowestNanos, decode + mipmap + upload)
-        }
+        var slowestUploadNanos = 0L
     }
 
-    /** 変換シェーダーのテクスチャの時間（前に [takeShaderTiming] してから。ConvertedAvatar が用意できたときにログに出す） */
+    /** 変換シェーダーのテクスチャの時間（前に [takeShaderTiming] してから。ConvertedAvatar が用意できたときにログに出す）。裏のスレッドからも足すので [timingLock] で守る */
     private var shaderTiming = Timing()
+    private val timingLock = Any()
 
-    fun takeShaderTiming(): Timing = shaderTiming.also { shaderTiming = Timing() }
+    fun takeShaderTiming(): Timing = synchronized(timingLock) { shaderTiming.also { shaderTiming = Timing() } }
 
     /** フレームの初めに呼ぶ（RenderFrameEvent.Pre） */
     fun beginFrame() {
-        createdThisFrame = 0
+        uploadNanosThisFrame = 0
+        uploadedThisFrame = 0
     }
 
     /** マテリアルや画像のないところに使う 1×1 の白 */
@@ -128,22 +133,50 @@ object AvatarTextures {
         val limit = if (avatar.own) Int.MAX_VALUE else KeshinClientConfig.maxTextureSize()
         val fullKey = "${avatar.hash}/$key/$limit"
         if (fullKey in byKey) return byKey[fullKey] ?: white()
-        if (createdThisFrame >= PER_FRAME) return null
-        createdThisFrame++
-        val id = runCatching {
-            val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/${name}_$limit")
-            val t0 = System.nanoTime()
-            val decoded = decode(image, limit)
-            val t1 = System.nanoTime()
-            val mips = levels(id, decoded)
-            val t2 = System.nanoTime()
+        val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/${name}_$limit")
+        val shader = key.startsWith("shader/")
+        val job = pending[fullKey]
+        if (job == null) {
+            // 裏のスレッドで展開とミップマップを作り始める。作りかけと写していないものが多いときは、次のフレームに回す
+            if (pending.size >= MAX_PENDING) return null
+            pending[fullKey] = Pending(avatar.hash, CompletableFuture.supplyAsync({
+                val t0 = System.nanoTime()
+                val decoded = decode(image, limit)
+                val t1 = System.nanoTime()
+                val mips = try {
+                    levels(id, decoded)
+                } catch (e: Throwable) {
+                    decoded.close()
+                    throw e
+                }
+                if (shader) {
+                    val t2 = System.nanoTime()
+                    synchronized(timingLock) { shaderTiming.decodeNanos += t1 - t0; shaderTiming.mipmapNanos += t2 - t1 }
+                }
+                mips
+            }, PrepareExecutor.executor))
+            return null
+        }
+        if (!job.levels.isDone) return null
+        if (uploadedThisFrame > 0 && uploadNanosThisFrame >= UPLOAD_BUDGET_NANOS) return null
+        pending.remove(fullKey)
+        val start = System.nanoTime()
+        val created = runCatching {
+            val mips = job.levels.join()
             Minecraft.getInstance().textureManager.register(id, AvatarTexture(mips, u, v))
-            if (key.startsWith("shader/")) shaderTiming.add(t1 - t0, t2 - t1, System.nanoTime() - t2)
             registered.getOrPut(avatar.hash) { ArrayList() } += id
             id
-        }.onFailure { e -> KeshinMod.LOGGER.warn("テクスチャを登録できません: {}", e.toString()) }.getOrNull()
-        byKey[fullKey] = id
-        return id ?: white()
+        }.onFailure { e -> KeshinMod.LOGGER.warn("テクスチャを登録できません: {}", (e.cause ?: e).toString()) }.getOrNull()
+        val nanos = System.nanoTime() - start
+        uploadNanosThisFrame += nanos
+        uploadedThisFrame++
+        if (shader) synchronized(timingLock) {
+            shaderTiming.count++
+            shaderTiming.uploadNanos += nanos
+            shaderTiming.slowestUploadNanos = maxOf(shaderTiming.slowestUploadNanos, nanos)
+        }
+        byKey[fullKey] = created
+        return created ?: white()
     }
 
     /** 鏡写しの繰り返しは使えないので、ふつうの繰り返しにする */
@@ -297,7 +330,7 @@ object AvatarTextures {
 
     /**
      * 符号化された画像を展開する。PNG は NativeImage.read、JPEG は LWJGL の stb_image で読み、
-     * 透明度の PNG があれば合わせる。描画スレッドで呼び、使い終わったら close する。
+     * 透明度の PNG があれば合わせる。どのスレッドから呼んでもよく、使い終わったら close する。
      * 長い辺が [maxSize] を超えるときは、縦横比を保って縮める（[TextureScale]）。
      */
     fun decode(image: Image, maxSize: Int = Int.MAX_VALUE): NativeImage {
@@ -343,6 +376,14 @@ object AvatarTextures {
     }
 
     fun release(hash: String) {
+        // 裏のスレッドで作りかけのものは、できたあとで捨てる
+        val it = pending.entries.iterator()
+        while (it.hasNext()) {
+            val p = it.next().value
+            if (p.hash != hash) continue
+            it.remove()
+            p.levels.whenComplete { levels, _ -> levels?.forEach { image -> image.close() } }
+        }
         val ids = registered.remove(hash) ?: return
         val tm = Minecraft.getInstance().textureManager
         ids.forEach { runCatching { tm.release(it) } }

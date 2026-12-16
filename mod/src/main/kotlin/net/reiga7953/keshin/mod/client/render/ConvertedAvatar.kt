@@ -94,9 +94,9 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
             val frames = (frame - prepStartFrame).coerceAtLeast(1)
             val t = AvatarTextures.takeShaderTiming()
             KeshinMod.LOGGER.info(
-                "アバター「{}」の変換シェーダーの用意: {} 秒・{} フレーム（1 フレーム平均 {} ms）。書き換えの元 {} ms（裏のスレッド）。テクスチャ {} 枚: 展開 {} ms・ミップマップ {} ms・転送 {} ms（いちばん長いもの {} ms）",
+                "アバター「{}」の変換シェーダーの用意: {} 秒・{} フレーム（1 フレーム平均 {} ms）。書き換えの元 {} ms（裏のスレッド）。テクスチャ {} 枚: 展開 {} ms・ミップマップ {} ms（裏のスレッドの合計）・転送 {} ms（いちばん長いもの {} ms）",
                 avatar.meta.name, decimal((now - prepStartNanos) / 1e9), frames, decimal((now - prepStartNanos) / 1e6 / frames), planNanos / 1_000_000,
-                t.count, t.decodeNanos / 1_000_000, t.mipmapNanos / 1_000_000, t.uploadNanos / 1_000_000, t.slowestNanos / 1_000_000,
+                t.count, t.decodeNanos / 1_000_000, t.mipmapNanos / 1_000_000, t.uploadNanos / 1_000_000, t.slowestUploadNanos / 1_000_000,
             )
         } else if (now - readyNanos >= 5_000_000_000L) {
             reportStep = 2
