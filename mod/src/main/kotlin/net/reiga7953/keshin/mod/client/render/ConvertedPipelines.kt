@@ -86,6 +86,11 @@ object ConvertedPipelines {
     private var builtCount = 0
     private var slowestNanos = 0L
 
+    // 作る時間の内訳（ナノ秒）: GLSL の書き換え・バニラの include の展開・OpenGL か Vulkan でのコンパイル
+    private var rewriteNanos = 0L
+    private var preprocessNanos = 0L
+    private var precompileNanos = 0L
+
     /** [pass] のパイプライン。無ければ作る順番に並べる。使わなくなったら [release] する */
     fun acquire(pass: ConvertedPass, ordered: Boolean): Entry {
         val key = pass.digest + "|" + stateKey(pass, ordered)
@@ -120,22 +125,31 @@ object ConvertedPipelines {
             builtCount++
             slowestNanos = maxOf(slowestNanos, nanos)
             if (queue.isEmpty()) {
-                KeshinMod.LOGGER.info("変換シェーダーのパイプラインを {} 個作りました（合計 {} ms、いちばん長いもの {} ms）", builtCount, builtNanos / 1_000_000, slowestNanos / 1_000_000)
+                KeshinMod.LOGGER.info(
+                    "変換シェーダーのパイプラインを {} 個作りました（合計 {} ms: 書き換え {} ms・include の展開 {} ms・コンパイル {} ms。いちばん長いもの {} ms）",
+                    builtCount, builtNanos / 1_000_000, rewriteNanos / 1_000_000, preprocessNanos / 1_000_000, precompileNanos / 1_000_000, slowestNanos / 1_000_000,
+                )
                 builtNanos = 0
                 builtCount = 0
                 slowestNanos = 0
+                rewriteNanos = 0
+                preprocessNanos = 0
+                precompileNanos = 0
             }
             return
         }
     }
 
     private fun compile(e: Entry) {
+        val t0 = System.nanoTime()
         val rewritten = try {
             e.pass.rewrite()
         } catch (ex: ShaderRewriteException) {
             fail(e, ex.message ?: ex.toString())
             return
         }
+        val t1 = System.nanoTime()
+        rewriteNanos += t1 - t0
         val shader = KeshinMod.id("converted/" + e.pass.digest.take(32))
         val pipeline = e.pipeline ?: build(e, shader, rewritten.samplers).also {
             e.pipeline = it
@@ -150,8 +164,11 @@ object ConvertedPipelines {
             fail(e, "バニラの include を読めません: $ex")
             return
         }
+        val t2 = System.nanoTime()
+        preprocessNanos += t2 - t1
         val source = ShaderSource { id, type -> if (id == shader) (if (type == ShaderType.VERTEX) vertex else fragment) else null }
         val compiled = RenderSystem.getDevice().precompilePipeline(pipeline, source)
+        precompileNanos += System.nanoTime() - t2
         if (compiled.isValid) e.compiledGeneration = generation else fail(e, "パイプラインを作れませんでした（ログの GLSL のエラーを見る）")
     }
 

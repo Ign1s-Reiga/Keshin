@@ -46,6 +46,28 @@ object AvatarTextures {
     private var createdThisFrame = 0
     private var white: Identifier? = null
 
+    /** テクスチャを作るのにかかった時間（ナノ秒）。展開・ミップマップ・GPU への転送（作って写すまで）に分ける */
+    class Timing {
+        var count = 0
+        var decodeNanos = 0L
+        var mipmapNanos = 0L
+        var uploadNanos = 0L
+        var slowestNanos = 0L
+
+        fun add(decode: Long, mipmap: Long, upload: Long) {
+            count++
+            decodeNanos += decode
+            mipmapNanos += mipmap
+            uploadNanos += upload
+            slowestNanos = maxOf(slowestNanos, decode + mipmap + upload)
+        }
+    }
+
+    /** 変換シェーダーのテクスチャの時間（前に [takeShaderTiming] してから。ConvertedAvatar が用意できたときにログに出す） */
+    private var shaderTiming = Timing()
+
+    fun takeShaderTiming(): Timing = shaderTiming.also { shaderTiming = Timing() }
+
     /** フレームの初めに呼ぶ（RenderFrameEvent.Pre） */
     fun beginFrame() {
         createdThisFrame = 0
@@ -110,7 +132,13 @@ object AvatarTextures {
         createdThisFrame++
         val id = runCatching {
             val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/${name}_$limit")
-            Minecraft.getInstance().textureManager.register(id, AvatarTexture(levels(id, decode(image, limit)), u, v))
+            val t0 = System.nanoTime()
+            val decoded = decode(image, limit)
+            val t1 = System.nanoTime()
+            val mips = levels(id, decoded)
+            val t2 = System.nanoTime()
+            Minecraft.getInstance().textureManager.register(id, AvatarTexture(mips, u, v))
+            if (key.startsWith("shader/")) shaderTiming.add(t1 - t0, t2 - t1, System.nanoTime() - t2)
             registered.getOrPut(avatar.hash) { ArrayList() } += id
             id
         }.onFailure { e -> KeshinMod.LOGGER.warn("テクスチャを登録できません: {}", e.toString()) }.getOrNull()

@@ -59,11 +59,53 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
     var isReady = false
         private set
 
+    // 用意にかかった時間を測る（[report]）。テクスチャの時間は全員ぶんを合わせて数えるので、2 体を同時に用意すると混ざる
+    private var prepStartNanos = 0L
+    private var prepStartFrame = 0L
+    @Volatile
+    private var planNanos = 0L
+    private var readyNanos = 0L
+    private var readyFrame = 0L
+    private var reportStep = 0
+
     /** 用意を進める。変換シェーダーで描けるようになったら真（描画スレッドで、描くたびに呼ぶ） */
     fun prepare(): Boolean {
+        if (prepStartNanos == 0L) {
+            prepStartNanos = System.nanoTime()
+            prepStartFrame = AvatarRenderHook.frame
+            AvatarTextures.takeShaderTiming()
+        }
         isReady = prepareNow()
+        if (isReady && reportStep < 2) report()
         return isReady
     }
+
+    /**
+     * 用意にかかった時間（秒・フレーム数・内訳）を、用意ができたときに 1 回ログに出す。
+     * そのあと 5 秒たったら、用意ができてからの 1 フレームの平均の時間を出す（用意しているあいだと比べるため）
+     */
+    private fun report() {
+        val now = System.nanoTime()
+        val frame = AvatarRenderHook.frame
+        if (reportStep == 0) {
+            reportStep = 1
+            readyNanos = now
+            readyFrame = frame
+            val frames = (frame - prepStartFrame).coerceAtLeast(1)
+            val t = AvatarTextures.takeShaderTiming()
+            KeshinMod.LOGGER.info(
+                "アバター「{}」の変換シェーダーの用意: {} 秒・{} フレーム（1 フレーム平均 {} ms）。書き換えの元 {} ms（裏のスレッド）。テクスチャ {} 枚: 展開 {} ms・ミップマップ {} ms・転送 {} ms（いちばん長いもの {} ms）",
+                avatar.meta.name, decimal((now - prepStartNanos) / 1e9), frames, decimal((now - prepStartNanos) / 1e6 / frames), planNanos / 1_000_000,
+                t.count, t.decodeNanos / 1_000_000, t.mipmapNanos / 1_000_000, t.uploadNanos / 1_000_000, t.slowestNanos / 1_000_000,
+            )
+        } else if (now - readyNanos >= 5_000_000_000L) {
+            reportStep = 2
+            val frames = (frame - readyFrame).coerceAtLeast(1)
+            KeshinMod.LOGGER.info("アバター「{}」の変換シェーダーの用意ができてからの 1 フレーム平均: {} ms（{} フレーム）", avatar.meta.name, decimal((now - readyNanos) / 1e6 / frames), frames)
+        }
+    }
+
+    private fun decimal(v: Double): String = String.format(java.util.Locale.ROOT, "%.1f", v)
 
     private fun prepareNow(): Boolean {
         if (released) return false
@@ -95,8 +137,9 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
     }
 
     private fun plan(): List<List<ConvertedPass>?> {
+        val start = System.nanoTime()
         val passes = ConvertedPasses(avatar, limit)
-        return avatar.materials.indices.map { m ->
+        val out = avatar.materials.indices.map { m ->
             try {
                 // 名前（SHA-256）もここで出しておく（大きな GLSL を読むので描画スレッドでは出さない）
                 passes.of(m)?.onEach { it.digest }
@@ -105,6 +148,8 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
                 null
             }
         }
+        planNanos = System.nanoTime() - start
+        return out
     }
 
     private fun acquire(passes: List<List<ConvertedPass>?>): Array<List<Draw>?> {
