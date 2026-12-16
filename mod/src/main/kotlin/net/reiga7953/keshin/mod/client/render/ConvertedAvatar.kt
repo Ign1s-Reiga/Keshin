@@ -10,6 +10,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer
 import net.minecraft.client.renderer.SubmitNodeCollector
 import net.minecraft.client.renderer.rendertype.RenderSetup
 import net.minecraft.client.renderer.rendertype.RenderType
+import net.minecraft.resources.Identifier
 import net.reiga7953.keshin.mod.KeshinMod
 import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.KeshinClientConfig
@@ -42,6 +43,9 @@ import kotlin.math.sqrt
 class ConvertedAvatar(private val loaded: LoadedAvatar) {
     private class Draw(val pass: ConvertedPass, val entry: ConvertedPipelines.Entry, val uvBake: FloatArray?) {
         var renderType: RenderType? = null
+
+        /** [renderType] が結んだテクスチャ（描くたびに使ったことを AvatarTextures へ知らせる） */
+        var textures: List<Identifier> = emptyList()
     }
 
     private val avatar = loaded.avatar
@@ -82,7 +86,8 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
 
     /**
      * 用意にかかった時間（秒・フレーム数・内訳）を、用意ができたときに 1 回ログに出す。
-     * そのあと 5 秒たったら、用意ができてからの 1 フレームの平均の時間を出す（用意しているあいだと比べるため）
+     * そのあと 10 秒たったら、用意ができてからの 1 フレームの平均の時間（用意しているあいだと比べるため）と、
+     * そのとき描くのに使っているテクスチャと作ってあるテクスチャの量を出す
      */
     private fun report() {
         val now = System.nanoTime()
@@ -98,10 +103,16 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
                 avatar.meta.name, decimal((now - prepStartNanos) / 1e9), frames, decimal((now - prepStartNanos) / 1e6 / frames), planNanos / 1_000_000,
                 t.count, t.decodeNanos / 1_000_000, t.mipmapNanos / 1_000_000, t.uploadNanos / 1_000_000, t.slowestUploadNanos / 1_000_000,
             )
-        } else if (now - readyNanos >= 5_000_000_000L) {
+        } else if (now - readyNanos >= 10_000_000_000L) {
             reportStep = 2
             val frames = (frame - readyFrame).coerceAtLeast(1)
-            KeshinMod.LOGGER.info("アバター「{}」の変換シェーダーの用意ができてからの 1 フレーム平均: {} ms（{} フレーム）", avatar.meta.name, decimal((now - readyNanos) / 1e6 / frames), frames)
+            val u = AvatarTextures.usage(loaded.hash)
+            KeshinMod.LOGGER.info(
+                "アバター「{}」の変換シェーダーの用意ができてからの 1 フレーム平均: {} ms（{} フレーム）。描くのに使っているテクスチャ: 変換シェーダー {} 枚・{} MB、Mod 独自 {} 枚・{} MB。作ってあるテクスチャ: 変換シェーダー {} 枚・{} MB、Mod 独自 {} 枚・{} MB",
+                avatar.meta.name, decimal((now - readyNanos) / 1e6 / frames), frames,
+                u.shaderUsed, u.shaderUsedBytes / 1_048_576, u.modUsed, u.modUsedBytes / 1_048_576,
+                u.shaderMade, u.shaderMadeBytes / 1_048_576, u.modMade, u.modMadeBytes / 1_048_576,
+            )
         }
     }
 
@@ -163,11 +174,14 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
     private fun renderType(draw: Draw): RenderType? {
         val pipeline = draw.entry.pipeline ?: return null
         var b = RenderSetup.builder(pipeline)
+        val ids = ArrayList<Identifier>()
         for (s in draw.entry.samplers) {
             val t = draw.pass.textures[s] ?: return null
             val id = AvatarTextures.shaderTexture(loaded, t.image, t.mipmaps, t.srgb) ?: return null
             b = b.withTexture(s, id, sampler(t))
+            ids += id
         }
+        draw.textures = ids
         b = b.useLightmap().useOverlay()
         return RenderType.create("keshin_converted", b.setOutline(RenderSetup.OutlineProperty.NONE).createRenderSetup())
     }
@@ -191,6 +205,7 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
     fun submit(primitive: Int, material: Int, poseStack: PoseStack, collector: SubmitNodeCollector, light: Int, overlay: Int): Boolean {
         val list = usable(material) ?: return false
         if (list.any { it.renderType == null }) return false
+        for (draw in list) AvatarTextures.markUsed(draw.textures)
         for (draw in list) {
             if (draw.entry.ordered) {
                 ordered += primitive to draw

@@ -57,6 +57,28 @@ object AvatarTextures {
     private var uploadNanosThisFrame = 0L
     private var uploadedThisFrame = 0
 
+    /** 作ったテクスチャ 1 枚（[bytes] はミップマップ込みの大きさ、[lastUsedFrame] は最後に描くのに使ったフレーム） */
+    private class Info(val hash: String, val shader: Boolean, val bytes: Long) {
+        var lastUsedFrame = 0L
+    }
+
+    private val infos = HashMap<Identifier, Info>()
+
+    /** フレームの番号（[beginFrame] で 1 つ進める） */
+    private var frame = 0L
+
+    /** アバター 1 体のテクスチャの量。「使った」は前のフレームか今のフレームで描くのに使ったもの、「作った」は GPU に置いてあるもの */
+    class Usage {
+        var shaderUsed = 0
+        var shaderUsedBytes = 0L
+        var shaderMade = 0
+        var shaderMadeBytes = 0L
+        var modUsed = 0
+        var modUsedBytes = 0L
+        var modMade = 0
+        var modMadeBytes = 0L
+    }
+
     /** テクスチャを作るのにかかった時間（ナノ秒）。展開とミップマップは裏のスレッドでの合計、GPU への転送（作って写すまで）は描画スレッドでの時間 */
     class Timing {
         var count = 0
@@ -74,8 +96,39 @@ object AvatarTextures {
 
     /** フレームの初めに呼ぶ（RenderFrameEvent.Pre） */
     fun beginFrame() {
+        frame++
         uploadNanosThisFrame = 0
         uploadedThisFrame = 0
+    }
+
+    /** 描くのに使ったテクスチャを記録する（変換シェーダーは描き方を作り置きするので、描くたびにここへ知らせる） */
+    fun markUsed(ids: List<Identifier>) {
+        for (id in ids) infos[id]?.lastUsedFrame = frame
+    }
+
+    /** アバター [hash] のテクスチャの量 */
+    fun usage(hash: String): Usage {
+        val u = Usage()
+        for (info in infos.values) {
+            if (info.hash != hash) continue
+            val used = info.lastUsedFrame >= frame - 1
+            if (info.shader) {
+                u.shaderMade++
+                u.shaderMadeBytes += info.bytes
+                if (used) {
+                    u.shaderUsed++
+                    u.shaderUsedBytes += info.bytes
+                }
+            } else {
+                u.modMade++
+                u.modMadeBytes += info.bytes
+                if (used) {
+                    u.modUsed++
+                    u.modUsedBytes += info.bytes
+                }
+            }
+        }
+        return u
     }
 
     /** マテリアルや画像のないところに使う 1×1 の白 */
@@ -132,7 +185,7 @@ object AvatarTextures {
         val image = avatar.avatar.images.getOrNull(index) ?: return white()
         val limit = if (avatar.own) Int.MAX_VALUE else KeshinClientConfig.maxTextureSize()
         val fullKey = "${avatar.hash}/$key/$limit"
-        if (fullKey in byKey) return byKey[fullKey] ?: white()
+        if (fullKey in byKey) return byKey[fullKey]?.also { infos[it]?.lastUsedFrame = frame } ?: white()
         val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/${name}_$limit")
         val shader = key.startsWith("shader/")
         val job = pending[fullKey]
@@ -163,8 +216,10 @@ object AvatarTextures {
         val start = System.nanoTime()
         val created = runCatching {
             val mips = job.levels.join()
+            val bytes = mips.sumOf { it.width.toLong() * it.height * 4 }
             Minecraft.getInstance().textureManager.register(id, AvatarTexture(mips, u, v))
             registered.getOrPut(avatar.hash) { ArrayList() } += id
+            infos[id] = Info(avatar.hash, shader, bytes).also { it.lastUsedFrame = frame }
             id
         }.onFailure { e -> KeshinMod.LOGGER.warn("テクスチャを登録できません: {}", (e.cause ?: e).toString()) }.getOrNull()
         val nanos = System.nanoTime() - start
@@ -384,6 +439,7 @@ object AvatarTextures {
             it.remove()
             p.levels.whenComplete { levels, _ -> levels?.forEach { image -> image.close() } }
         }
+        infos.entries.removeIf { it.value.hash == hash }
         val ids = registered.remove(hash) ?: return
         val tm = Minecraft.getInstance().textureManager
         ids.forEach { runCatching { tm.release(it) } }
