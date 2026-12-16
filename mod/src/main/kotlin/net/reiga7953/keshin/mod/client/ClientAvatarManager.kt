@@ -69,8 +69,11 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
     val converted: net.reiga7953.keshin.mod.client.render.ConvertedAvatar? =
         if (avatar.shaders.isEmpty) null else net.reiga7953.keshin.mod.client.render.ConvertedAvatar(this)
 
-    /** 変換シェーダーで描くか（入っていれば）。選んで送る仕組みができるまでは、自分のアバターだけ変換シェーダーで描く */
-    var useConverted: Boolean = own
+    /**
+     * 持ち主が選んだ描き方（変換シェーダーか）。自分のアバターはアバター選択画面で選んで保存し、ほかの人のアバターは持ち主から届いた値を使う。
+     * 何も届いていなければ変換シェーダー
+     */
+    var useConverted: Boolean = true
 
     /** 変換シェーダーで描こうとしているか（用意しているあいだも含む。接線の変形はこのときだけ行う） */
     val wantsConverted: Boolean get() = useConverted && converted != null
@@ -89,7 +92,7 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
  * - `<ゲームフォルダ>/keshin/cache/` … アバターのキャッシュ（ファイルの SHA-256 名）
  * - `<ゲームフォルダ>/keshin/cache/partial/` … P2P で受け取り途中のもの
  * - `<ゲームフォルダ>/keshin/params/<識別子>.properties` … 保存するパラメーター（ギミックのオン・オフなど）
- * - `<ゲームフォルダ>/keshin/settings/<識別子>.properties` … アバターごとの設定（目の高さ）
+ * - `<ゲームフォルダ>/keshin/settings/<識別子>.properties` … アバターごとの設定（目の高さ・描き方）
  *
  * 他人のアバターは、まずキャッシュ、なければ P2P で集め、届くまではバニラのスキンで表示する。
  * サーバーが本体を中継していれば、10 秒たっても持っている人とつながらないときにサーバーから受け取る。
@@ -130,10 +133,11 @@ object ClientAvatarManager {
     @Volatile
     private var rules = AvatarRulesS2C.DEFAULT
 
-    /** 読み込みが終わる前に届いたパラメーター・表情・目の高さ */
+    /** 読み込みが終わる前に届いたパラメーター・表情・目の高さ・描き方 */
     private val pendingParams = HashMap<UUID, HashMap<Int, Float>>()
     private val pendingExpression = HashMap<UUID, Pair<Int, Int>>()
     private val pendingEyeHeight = HashMap<UUID, Float>()
+    private val pendingConverted = HashMap<UUID, Boolean>()
 
     /** 自分のアバターの目録 */
     private class Mine(val manifest: AvatarManifest)
@@ -239,7 +243,7 @@ object ClientAvatarManager {
         val selfId = Minecraft.getInstance().player?.uuid
         loaded.entries.removeIf { (id, a) -> (id != selfId).also { if (it) a.close() } }
         wanted.clear(); fetching.clear(); downloads.clear(); requested.clear(); rejected.clear(); uploadQueue.clear(); uploadBytes = null
-        pendingParams.clear(); pendingExpression.clear(); pendingEyeHeight.clear()
+        pendingParams.clear(); pendingExpression.clear(); pendingEyeHeight.clear(); pendingConverted.clear()
         rules = AvatarRulesS2C.DEFAULT
     }
 
@@ -361,6 +365,17 @@ object ClientAvatarManager {
         toast("message.keshin.eye_height", String.format(java.util.Locale.ROOT, "%.3f", eyeHeight))
     }
 
+    /** 自分のアバターを変換シェーダーで描くか（アバター選択画面の「見た目」）。保存して、ほかの人にも知らせる */
+    fun setUseConverted(value: Boolean) {
+        val me = self ?: return
+        if (me.useConverted == value) return
+        me.useConverted = value
+        saveSettings(me)
+        ClientNetwork.sendToServer(AvatarActionC2S(ActionKind.SHADER, shaderValue(value)))
+    }
+
+    private fun shaderValue(useConverted: Boolean): Int = if (useConverted) ActionKind.SHADER_CONVERTED else ActionKind.SHADER_MOD
+
     // ------------------------------------------------------------------ アバターごとの設定
 
     private fun settingsFile(hash: String): Path = root.resolve("settings").resolve("$hash.properties")
@@ -374,11 +389,16 @@ object ClientAvatarManager {
             val base = la.avatar.meta.baseHeight
             la.eyeHeight = v.coerceIn(base * 0.3f, base * 1.2f)
         }
+        when (props.getProperty(SHADER_KEY)) {
+            SHADER_CONVERTED -> la.useConverted = true
+            SHADER_MOD -> la.useConverted = false
+        }
     }
 
     private fun saveSettings(la: LoadedAvatar) {
         val props = Properties()
         props.setProperty(EYE_HEIGHT_KEY, la.eyeHeight.toString())
+        props.setProperty(SHADER_KEY, if (la.useConverted) SHADER_CONVERTED else SHADER_MOD)
         runCatching {
             val file = settingsFile(la.hash)
             Files.createDirectories(file.parent)
@@ -387,6 +407,11 @@ object ClientAvatarManager {
     }
 
     private const val EYE_HEIGHT_KEY = "eyeHeight"
+
+    /** 描き方の欄。値は [SHADER_CONVERTED] か [SHADER_MOD]（無ければ変換シェーダー） */
+    private const val SHADER_KEY = "shader"
+    private const val SHADER_CONVERTED = "converted"
+    private const val SHADER_MOD = "mod"
 
     // ------------------------------------------------------------------ 保存するパラメーター
 
@@ -418,6 +443,7 @@ object ClientAvatarManager {
     /** 今のパラメーターをすべて送る（サーバーがアバターを受け付けた直後に、ほかの人へ伝えるため） */
     private fun sendFullSnapshot(me: LoadedAvatar) {
         ClientNetwork.sendToServer(AvatarActionC2S(ActionKind.EYE_HEIGHT, ActionKind.encodeEyeHeight(me.eyeHeight)))
+        ClientNetwork.sendToServer(AvatarActionC2S(ActionKind.SHADER, shaderValue(me.useConverted)))
         val idx = me.avatar.gimmick.parameters.indices.filter { me.avatar.gimmick.parameters[it].synced }
         if (idx.isEmpty()) return
         ClientNetwork.sendToServer(AvatarParamsC2S(me.hash, idx.toIntArray(), FloatArray(idx.size) { me.driver.gimmicks.params[idx[it]] }))
@@ -451,7 +477,7 @@ object ClientAvatarManager {
         // 前のアバターは外し、新しいものが届くまではバニラのスキンにする
         if (current != null) {
             loaded.remove(p.player)?.close()
-            pendingParams.remove(p.player); pendingExpression.remove(p.player); pendingEyeHeight.remove(p.player)
+            pendingParams.remove(p.player); pendingExpression.remove(p.player); pendingEyeHeight.remove(p.player); pendingConverted.remove(p.player)
         }
         if (p.avatarId in rejected) return
         val fileHash = manifest.fileHashHex
@@ -488,6 +514,13 @@ object ClientAvatarManager {
             val eyeHeight = ActionKind.decodeEyeHeight(p.value)
             pendingEyeHeight[p.player] = eyeHeight
             loaded[p.player]?.let { applyEyeHeight(it, eyeHeight) }
+            return
+        }
+        if (p.kind == ActionKind.SHADER) {
+            if (p.value != ActionKind.SHADER_MOD && p.value != ActionKind.SHADER_CONVERTED) return
+            val converted = p.value == ActionKind.SHADER_CONVERTED
+            pendingConverted[p.player] = converted
+            loaded[p.player]?.useConverted = converted
             return
         }
         val target = loaded[p.player]
@@ -562,6 +595,7 @@ object ClientAvatarManager {
                     pendingParams.remove(id)?.forEach { (i, v) -> la.driver.gimmicks.setParam(i, v) }
                     pendingExpression[id]?.let { (kind, value) -> applyAction(la, kind, value) }
                     pendingEyeHeight[id]?.let { applyEyeHeight(la, it) }
+                    pendingConverted[id]?.let { la.useConverted = it }
                     replace(id, la)
                 }
             }

@@ -277,6 +277,15 @@ object ActionKind {
     fun encodeEyeHeight(meters: Float): Int = Math.round(meters * 10_000f).coerceIn(EYE_HEIGHT_RANGE)
 
     fun decodeEyeHeight(value: Int): Float = value / 10_000f
+
+    /** どちらのシェーダーで描くか。値は [SHADER_MOD] か [SHADER_CONVERTED]（設計書「変換シェーダーの本番の作り」の手順 5） */
+    const val SHADER = 4
+
+    /** Mod 独自のシェーダー */
+    const val SHADER_MOD = 0
+
+    /** 変換シェーダー（書き出しのときにアバターのマテリアルのシェーダーを変換したもの）。届いていなければこちら */
+    const val SHADER_CONVERTED = 1
 }
 
 /** 自分がエモートや表情を出した。 */

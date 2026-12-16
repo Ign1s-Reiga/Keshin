@@ -142,7 +142,7 @@ object AvatarRenderHook {
         val light = state.lightCoords
         val overlay = LivingEntityRenderer.getOverlayCoords(state, 0f)
         val materials = AvatarTextures.materials(avatar)
-        val converted = avatar.converted?.takeIf { avatar.useConverted && it.prepare() }
+        val converted = avatar.converted?.takeIf { avatar.wantsConverted && it.prepare() }
         poseStack.pushPose()
         applyModelTransform(poseStack, avatar, state.bodyRot, state.scale)
         for (primitive in 0 until a.primitiveCount) {
