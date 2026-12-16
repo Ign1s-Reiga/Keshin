@@ -64,6 +64,9 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
     private val wanted = HashSet<Int>()
     private var noted = false
 
+    /** 使っていない Mod 独自のテクスチャを最後に手放そうとした時刻（[releaseIdleModTextures]） */
+    private var lastReleaseNanos = 0L
+
     /** 最後の [prepare] で、変換シェーダーで描けるようになっていたか（アバター選択画面で「用意中」を出すのに使う） */
     var isReady = false
         private set
@@ -86,7 +89,25 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
         }
         isReady = prepareNow()
         if (isReady && reportStep < 2) report()
+        if (isReady) {
+            val now = System.nanoTime()
+            if (now - lastReleaseNanos >= 1_000_000_000L) {
+                lastReleaseNanos = now
+                releaseIdleModTextures()
+            }
+        }
         return isReady
+    }
+
+    /**
+     * 変換シェーダーで描いているあいだ、[IDLE_NANOS] より長く使っていない Mod 独自のテクスチャを手放す。Mod 独自で描くマテリアル
+     * （変換シェーダーの無いもの・作れなかったもの）の画像は残す。一人称の腕は Mod 独自で描くので、使っているあいだは残る
+     */
+    private fun releaseIdleModTextures() {
+        if (draws == null) return
+        val keep = HashSet<Int>()
+        for ((m, material) in avatar.materials.withIndex()) if (usable(m) == null && material.image >= 0) keep += material.image
+        AvatarTextures.releaseIdle(loaded.hash, IDLE_NANOS) { it !in keep }
     }
 
     /** マテリアル [material] のプリミティブが見えている（描くたびに、変換シェーダーで描くかどうかにかかわらず呼ぶ） */
@@ -291,6 +312,9 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
     companion object {
         /** 半透明の段で順に描くものの、最初の `order`（バニラの生き物の重ね描きより後ろ） */
         const val ORDER_BASE = 100
+
+        /** 変換シェーダーで描いているあいだ、Mod 独自のテクスチャをこれより長く使っていなければ手放す（ナノ秒） */
+        private const val IDLE_NANOS = 5_000_000_000L
 
         private var warnedConsumer = false
     }

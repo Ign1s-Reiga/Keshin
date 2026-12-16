@@ -38,6 +38,7 @@ import java.util.concurrent.CompletableFuture
  * 描画はギミックで隠れているプリミティブを飛ばすので、隠れた衣装だけが使う画像は、
  * 見えるまで符号化したまま（[net.reiga7953.keshin.model.Avatar.images]）持っておくことになる。
  * 一度作ったテクスチャは、アバターを外すまで残す（隠すたびに作り直すと、切り替えのたびに止まるため）。
+ * ただし変換シェーダーで描いているあいだは、そのマテリアルの Mod 独自のテクスチャのうち使っていないものを手放す（[releaseIdle]）。
  */
 object AvatarTextures {
     /** 1 フレームに GPU へ写す時間（ナノ秒）。これを超えたら、残りは次のフレームに回す */
@@ -57,15 +58,17 @@ object AvatarTextures {
     private var uploadNanosThisFrame = 0L
     private var uploadedThisFrame = 0
 
-    /** 作ったテクスチャ 1 枚（[bytes] はミップマップ込みの大きさ、[lastUsedFrame] は最後に描くのに使ったフレーム） */
-    private class Info(val hash: String, val shader: Boolean, val bytes: Long) {
+    /** 作ったテクスチャ 1 枚（[key] は byKey の鍵、[image] は glTF の images の番号、[bytes] はミップマップ込みの大きさ。最後に描くのに使ったフレームと時刻を持つ） */
+    private class Info(val hash: String, val key: String, val image: Int, val shader: Boolean, val bytes: Long) {
         var lastUsedFrame = 0L
+        var lastUsedNanos = 0L
     }
 
     private val infos = HashMap<Identifier, Info>()
 
-    /** フレームの番号（[beginFrame] で 1 つ進める） */
+    /** フレームの番号と、フレームの初めの時刻（[beginFrame] で進める） */
     private var frame = 0L
+    private var frameNanos = 0L
 
     /** アバター 1 体のテクスチャの量。「使った」は前のフレームか今のフレームで描くのに使ったもの、「作った」は GPU に置いてあるもの */
     class Usage {
@@ -97,13 +100,41 @@ object AvatarTextures {
     /** フレームの初めに呼ぶ（RenderFrameEvent.Pre） */
     fun beginFrame() {
         frame++
+        frameNanos = System.nanoTime()
         uploadNanosThisFrame = 0
         uploadedThisFrame = 0
     }
 
     /** 描くのに使ったテクスチャを記録する（変換シェーダーは描き方を作り置きするので、描くたびにここへ知らせる） */
     fun markUsed(ids: List<Identifier>) {
-        for (id in ids) infos[id]?.lastUsedFrame = frame
+        for (id in ids) infos[id]?.let { used(it) }
+    }
+
+    private fun used(info: Info) {
+        info.lastUsedFrame = frame
+        info.lastUsedNanos = frameNanos
+    }
+
+    /**
+     * アバター [hash] の Mod 独自のテクスチャのうち、[idleNanos] より長く描くのに使っておらず、画像の番号が [releasable] なものを手放す。
+     * 変換シェーダーで描いているあいだに呼ぶ（Mod 独自に戻したら、要るときに作り直す）
+     */
+    fun releaseIdle(hash: String, idleNanos: Long, releasable: (Int) -> Boolean) {
+        val tm = Minecraft.getInstance().textureManager
+        var count = 0
+        var bytes = 0L
+        val it = infos.entries.iterator()
+        while (it.hasNext()) {
+            val (id, info) = it.next()
+            if (info.hash != hash || info.shader || frameNanos - info.lastUsedNanos < idleNanos || !releasable(info.image)) continue
+            it.remove()
+            byKey.remove(info.key)
+            registered[hash]?.remove(id)
+            runCatching { tm.release(id) }
+            count++
+            bytes += info.bytes
+        }
+        if (count > 0) KeshinMod.LOGGER.info("変換シェーダーで描いているので、使っていない Mod 独自のテクスチャを {} 枚（{} MB）手放しました", count, bytes / 1_048_576)
     }
 
     /** アバター [hash] のテクスチャの量 */
@@ -185,7 +216,7 @@ object AvatarTextures {
         val image = avatar.avatar.images.getOrNull(index) ?: return white()
         val limit = if (avatar.own) Int.MAX_VALUE else KeshinClientConfig.maxTextureSize()
         val fullKey = "${avatar.hash}/$key/$limit"
-        if (fullKey in byKey) return byKey[fullKey]?.also { infos[it]?.lastUsedFrame = frame } ?: white()
+        if (fullKey in byKey) return byKey[fullKey]?.also { id -> infos[id]?.let { used(it) } } ?: white()
         val id = KeshinMod.id("avatar/${avatar.hash.take(16)}/${name}_$limit")
         val shader = key.startsWith("shader/")
         val job = pending[fullKey]
@@ -219,7 +250,7 @@ object AvatarTextures {
             val bytes = mips.sumOf { it.width.toLong() * it.height * 4 }
             Minecraft.getInstance().textureManager.register(id, AvatarTexture(mips, u, v))
             registered.getOrPut(avatar.hash) { ArrayList() } += id
-            infos[id] = Info(avatar.hash, shader, bytes).also { it.lastUsedFrame = frame }
+            infos[id] = Info(avatar.hash, fullKey, index, shader, bytes).also { used(it) }
             id
         }.onFailure { e -> KeshinMod.LOGGER.warn("テクスチャを登録できません: {}", (e.cause ?: e).toString()) }.getOrNull()
         val nanos = System.nanoTime() - start
