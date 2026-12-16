@@ -35,7 +35,8 @@ import kotlin.math.sqrt
  * アバター 1 体の変換シェーダー（設計書「変換シェーダーの本番の作り」）。
  *
  * - 書き換えの元（[ConvertedPasses]）をバックグラウンドで作り、パイプライン（[ConvertedPipelines]）とテクスチャを用意する。
- *   全部そろうまでは Mod 独自で描く（[prepare]）。作れなかったパスのあるマテリアルは、そろってからも Mod 独自で描く
+ *   パイプラインは全部、テクスチャは見えているマテリアルの分だけそろうまで Mod 独自で描く（[prepare]）。あとから見えたマテリアルは、
+ *   テクスチャができるまで描かない。作れなかったパスのあるマテリアルは、そろってからも Mod 独自で描く
  * - 混ぜるパスのうちいちばん小さい描く順番（renderQueue）以上のパスは、半透明の段で `order` を 1 つずつ変えて Unity の順に描く
  *   （描く順番 → メッシュの中心までの距離（2500 以下は近い順、それより大きいものは遠い順）→ マテリアルの順 → パスの順）。
  *   それより小さいものは不透明の段で描く
@@ -58,6 +59,10 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
 
     /** このフレームに半透明の段で順に描くもの（プリミティブとパス） */
     private val ordered = ArrayList<Pair<Int, Draw>>()
+
+    /** 見えたことのあるマテリアル（[noteVisible]）。テクスチャはこれの分だけ作る（隠れている衣装のテクスチャは、見えるまで作らない） */
+    private val wanted = HashSet<Int>()
+    private var noted = false
 
     /** 最後の [prepare] で、変換シェーダーで描けるようになっていたか（アバター選択画面で「用意中」を出すのに使う） */
     var isReady = false
@@ -82,6 +87,12 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
         isReady = prepareNow()
         if (isReady && reportStep < 2) report()
         return isReady
+    }
+
+    /** マテリアル [material] のプリミティブが見えている（描くたびに、変換シェーダーで描くかどうかにかかわらず呼ぶ） */
+    fun noteVisible(material: Int) {
+        wanted += material
+        noted = true
     }
 
     /**
@@ -131,20 +142,30 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
             }
             acquire(passes).also { draws = it }
         }
-        var ready = true
+        // パイプラインは全部、テクスチャは見えたことのあるマテリアルの分だけそろったら切り替える
+        var ready = noted
         for (list in d) {
             if (list == null) continue
-            for (draw in list) {
-                if (!draw.entry.done) {
-                    ready = false
-                    continue
-                }
-                if (draw.entry.failed || draw.renderType != null) continue
-                draw.renderType = renderType(draw)
-                if (draw.renderType == null) ready = false
-            }
+            for (draw in list) if (!draw.entry.done) ready = false
         }
+        for (m in wanted) if (!ensureRenderTypes(d.getOrNull(m))) ready = false
         return ready
+    }
+
+    /** [list] の描き方（パイプラインとテクスチャ）をそろえる。そろったら真。作れなかったパスは飛ばす */
+    private fun ensureRenderTypes(list: List<Draw>?): Boolean {
+        if (list == null) return true
+        var ok = true
+        for (draw in list) {
+            if (!draw.entry.done) {
+                ok = false
+                continue
+            }
+            if (draw.entry.failed || draw.renderType != null) continue
+            draw.renderType = renderType(draw)
+            if (draw.renderType == null) ok = false
+        }
+        return ok
     }
 
     private fun plan(): List<List<ConvertedPass>?> {
@@ -204,7 +225,8 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
      */
     fun submit(primitive: Int, material: Int, poseStack: PoseStack, collector: SubmitNodeCollector, light: Int, overlay: Int): Boolean {
         val list = usable(material) ?: return false
-        if (list.any { it.renderType == null }) return false
+        // あとから見えたマテリアル（ギミックで出した衣装など）は、テクスチャができるまで描かない（Mod 独自のテクスチャと同じ）
+        if (!ensureRenderTypes(list)) return true
         for (draw in list) AvatarTextures.markUsed(draw.textures)
         for (draw in list) {
             if (draw.entry.ordered) {
