@@ -231,9 +231,9 @@ class ConvertedVertexSink(
         buffer.setLight(light)
         val at = (buffer as BufferBuilderAccessor).`keshin$vertexPointer`()
         direction(nx, ny, nz)
-        putSnorm(at + ConvertedPipelines.NORMAL_OFFSET, v.x, v.y, v.z, 0f)
+        putHalf(at + ConvertedPipelines.NORMAL_OFFSET, v.x, v.y, v.z, 0f)
         direction(tx, ty, tz)
-        putSnorm(at + ConvertedPipelines.TANGENT_OFFSET, v.x, v.y, v.z, tw)
+        putHalf(at + ConvertedPipelines.TANGENT_OFFSET, v.x, v.y, v.z, tw)
         MemoryUtil.memPutFloat(at + ConvertedPipelines.UV1_OFFSET, u1)
         MemoryUtil.memPutFloat(at + ConvertedPipelines.UV1_OFFSET + 4, v1)
     }
@@ -245,14 +245,13 @@ class ConvertedVertexSink(
         if (len > 1e-8f) v.div(len)
     }
 
-    private fun putSnorm(at: Long, x: Float, y: Float, z: Float, w: Float) {
-        MemoryUtil.memPutShort(at, snorm(x))
-        MemoryUtil.memPutShort(at + 2, snorm(y))
-        MemoryUtil.memPutShort(at + 4, snorm(z))
-        MemoryUtil.memPutShort(at + 6, snorm(w))
+    /** 16 ビットの浮動小数 4 つ（[ConvertedPipelines.FORMAT] の法線と接線） */
+    private fun putHalf(at: Long, x: Float, y: Float, z: Float, w: Float) {
+        MemoryUtil.memPutShort(at, java.lang.Float.floatToFloat16(x))
+        MemoryUtil.memPutShort(at + 2, java.lang.Float.floatToFloat16(y))
+        MemoryUtil.memPutShort(at + 4, java.lang.Float.floatToFloat16(z))
+        MemoryUtil.memPutShort(at + 6, java.lang.Float.floatToFloat16(w))
     }
-
-    private fun snorm(c: Float): Short = (c.coerceIn(-1f, 1f) * 32767f).roundToInt().toShort()
 
     private fun byte(c: Float): Int = (c.coerceIn(0f, 1f) * 255f).roundToInt()
 }

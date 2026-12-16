@@ -34,15 +34,19 @@ import com.mojang.blaze3d.platform.BlendFactor as GlBlendFactor
  * - パイプラインの置き場が空になったら（[onPipelineCacheCleared]。リソースの再読み込み）、全部を作り直すまで描かない
  */
 object ConvertedPipelines {
-    /** 変換シェーダーの頂点の形（[MinecraftShaderTarget.FORMAT_ELEMENTS] と同じ並び。法線と接線は 16 ビット、2 つ目の UV は浮動小数） */
+    /**
+     * 変換シェーダーの頂点の形（[MinecraftShaderTarget.FORMAT_ELEMENTS] と同じ並び。法線と接線は 16 ビットの浮動小数、2 つ目の UV は 32 ビットの浮動小数）。
+     * 法線と接線を RGBA16_SNORM にすると、26.2 の OpenGL の描き方は正規化しない（GlConst.isFormatNormalized に RGBA16_SNORM が無い）ので、
+     * 値が 32767 倍になって輪郭線が画面いっぱいに広がる。浮動小数ならどちらの描き方でもそのまま読める
+     */
     val FORMAT: VertexFormat = VertexFormat.builder(0)
         .addAttribute(MinecraftShaderTarget.POSITION, GpuFormat.RGB32_FLOAT)
         .addAttribute(MinecraftShaderTarget.COLOR, GpuFormat.RGBA8_UNORM)
         .addAttribute(MinecraftShaderTarget.UV0, GpuFormat.RG32_FLOAT)
         .addAttribute(MinecraftShaderTarget.OVERLAY, GpuFormat.RG16_SINT)
         .addAttribute(MinecraftShaderTarget.LIGHT, GpuFormat.RG16_SINT)
-        .addAttribute(MinecraftShaderTarget.NORMAL, GpuFormat.RGBA16_SNORM)
-        .addAttribute(MinecraftShaderTarget.TANGENT, GpuFormat.RGBA16_SNORM)
+        .addAttribute(MinecraftShaderTarget.NORMAL, GpuFormat.RGBA16_FLOAT)
+        .addAttribute(MinecraftShaderTarget.TANGENT, GpuFormat.RGBA16_FLOAT)
         .addAttribute(MinecraftShaderTarget.UV1, GpuFormat.RG32_FLOAT)
         .build()
 
