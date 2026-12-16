@@ -25,7 +25,7 @@ import java.util.Locale
  * アバターを選ぶ画面（専用のキーで開く。同じキーか Esc で閉じる）。
  *
  * 左に avatars フォルダーの `.keshin` を 1 行 1 件で並べ、選ぶとそのアバターに着替える（いちばん上は元のスキン）。
- * 右に、着ているアバターの 3D プレビュー（ドラッグで回す）と詳しい情報、その下に身長と目の高さの調整を出す。
+ * 右に、着ているアバターの 3D プレビュー（ドラッグで回す）と詳しい情報、その下に見た目（変換シェーダーか Mod 独自か）・身長・目の高さの調整を出す。
  * ゲームは止めないので、プレビューのアバターも動き続ける。
  */
 class AvatarScreen : Screen(Component.translatable("screen.keshin.avatars")) {
@@ -46,12 +46,19 @@ class AvatarScreen : Screen(Component.translatable("screen.keshin.avatars")) {
     private var infoW = 0
     private var heightRowY = 0
     private var eyeRowY = 0
+    private var shaderRowY = 0
+    private var shaderStatusX = 0
     private var messageX0 = 0
     private var messageX1 = 0
     private var footerY = 0
 
     /** アバターを着ていないと押せないボタン（目の高さ） */
     private val eyeButtons = ArrayList<Button>()
+
+    /** 見た目の切り替え。変換シェーダーの入ったアバターを着ているときだけ押せる */
+    private lateinit var shaderButton: Button
+    private val shaderTip = Tooltip.create(Component.translatable("screen.keshin.avatars.shader.tip"))
+    private val shaderNoneTip = Tooltip.create(Component.translatable("screen.keshin.avatars.shader.none"))
 
     override fun init() {
         footerY = height - 26
@@ -66,7 +73,8 @@ class AvatarScreen : Screen(Component.translatable("screen.keshin.avatars")) {
         val rightW = width - MARGIN - rightX
         eyeRowY = bottom - 20
         heightRowY = eyeRowY - 24
-        val areaBottom = heightRowY - 6
+        shaderRowY = heightRowY - 24
+        val areaBottom = shaderRowY - 6
         val previewW = (rightW * 0.38f).toInt().coerceAtMost(((areaBottom - TOP) * 0.8f).toInt())
         previewX0 = rightX
         previewY0 = TOP
@@ -76,6 +84,8 @@ class AvatarScreen : Screen(Component.translatable("screen.keshin.avatars")) {
         infoW = width - MARGIN - infoX
 
         val valueX = rightX + LABEL_W + 20
+        shaderButton = addRenderableWidget(Button.builder(shaderLabel()) { toggleShader() }.bounds(valueX - 20, shaderRowY, VALUE_W + 40, 20).tooltip(shaderTip).build())
+        shaderStatusX = valueX + VALUE_W + 24
         addRenderableWidget(Button.builder(Component.literal("-")) { stepHeight(-1) }.bounds(valueX - 20, heightRowY, 20, 20).build())
         addRenderableWidget(Button.builder(Component.literal("+")) { stepHeight(1) }.bounds(valueX + VALUE_W, heightRowY, 20, 20).build())
         val eyeTip = Tooltip.create(Component.translatable("screen.keshin.avatars.eye_step"))
@@ -101,6 +111,23 @@ class AvatarScreen : Screen(Component.translatable("screen.keshin.avatars")) {
     private fun updateButtons() {
         val wearing = ClientAvatarManager.self != null
         for (b in eyeButtons) b.active = wearing
+        val me = ClientAvatarManager.self
+        shaderButton.active = me?.converted != null
+        shaderButton.message = shaderLabel()
+        shaderButton.setTooltip(if (me != null && me.converted == null) shaderNoneTip else shaderTip)
+    }
+
+    /** 見た目を切り替える。保存して、ほかの人にも送る */
+    private fun toggleShader() {
+        val me = ClientAvatarManager.self ?: return
+        ClientAvatarManager.setUseConverted(!me.useConverted)
+        updateButtons()
+    }
+
+    private fun shaderLabel(): Component {
+        val me = ClientAvatarManager.self ?: return Component.literal("-")
+        val converted = me.converted != null && me.useConverted
+        return Component.translatable(if (converted) "screen.keshin.avatars.shader.converted" else "screen.keshin.avatars.shader.mod")
     }
 
     override fun isPauseScreen(): Boolean = false
@@ -132,6 +159,11 @@ class AvatarScreen : Screen(Component.translatable("screen.keshin.avatars")) {
         }
 
         val valueCenter = rightX + LABEL_W + 20 + VALUE_W / 2
+        g.text(font, Component.translatable("screen.keshin.avatars.shader"), rightX, shaderRowY + 6, WHITE)
+        ClientAvatarManager.self?.let { me ->
+            // 変換シェーダーを選んでいて、パイプラインとテクスチャがまだそろっていない（そろうまでは Mod 独自で描いている）
+            if (me.wantsConverted && me.converted?.isReady == false) g.text(font, Component.translatable("screen.keshin.avatars.shader.preparing"), shaderStatusX, shaderRowY + 6, YELLOW)
+        }
         g.text(font, Component.translatable("screen.keshin.avatars.height"), rightX, heightRowY + 6, WHITE)
         val heightText = minecraft.player?.let { meters(it.scale * HeightScale.VANILLA_HEIGHT_M, 2) } ?: "-"
         g.centeredText(font, heightText, valueCenter, heightRowY + 6, WHITE)

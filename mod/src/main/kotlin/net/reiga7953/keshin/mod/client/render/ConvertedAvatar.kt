@@ -55,8 +55,17 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
     /** このフレームに半透明の段で順に描くもの（プリミティブとパス） */
     private val ordered = ArrayList<Pair<Int, Draw>>()
 
+    /** 最後の [prepare] で、変換シェーダーで描けるようになっていたか（アバター選択画面で「用意中」を出すのに使う） */
+    var isReady = false
+        private set
+
     /** 用意を進める。変換シェーダーで描けるようになったら真（描画スレッドで、描くたびに呼ぶ） */
     fun prepare(): Boolean {
+        isReady = prepareNow()
+        return isReady
+    }
+
+    private fun prepareNow(): Boolean {
         if (released) return false
         val d = draws ?: run {
             val f = plan ?: CompletableFuture.supplyAsync({ plan() }, Util.backgroundExecutor()).also { plan = it }
