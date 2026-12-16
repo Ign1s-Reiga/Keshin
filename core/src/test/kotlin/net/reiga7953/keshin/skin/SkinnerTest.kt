@@ -7,8 +7,10 @@ import net.reiga7953.keshin.math.Mat4
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Transform
 import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.model.MorphTarget
 import net.reiga7953.keshin.model.Primitive
 import kotlin.math.PI
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -107,5 +109,60 @@ class SkinnerTest {
     fun matrixInverseRoundTrips() {
         val m = Mat4.fromTRS(Vec3(1f, 2f, 3f), Quat.axisAngle(Vec3(1f, 1f, 0f), 0.7f), Vec3(2f, 2f, 2f))
         assertTrue((m * m.inverse()).approxEquals(Mat4.identity()))
+    }
+
+    /** 変換シェーダー向けの頂点: 接線はシェイプキーの差分を足して骨で回し、w の符号を反転して、UV は Unity の向きに戻す */
+    @Test
+    fun emitsUnityVerticesWithSkinnedTangents() {
+        val primitive = Primitive(
+            material = 0,
+            positions = floatArrayOf(0f, 0f, 0f, 0f, 2f, 0f, 1f, 0f, 0f),
+            normals = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 1f),
+            uv0 = floatArrayOf(0f, 0f, 0f, 1f, 1f, 0f),
+            uv1 = floatArrayOf(0.25f, 0.75f, 0.25f, 0.75f, 0.25f, 0.75f),
+            colors = floatArrayOf(1f, 0.5f, 0.25f, 1f, 1f, 0.5f, 0.25f, 1f, 1f, 0.5f, 0.25f, 1f),
+            joints = intArrayOf(0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0),
+            weights = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f),
+            indices = intArrayOf(0, 1, 2),
+            morphs = listOf(MorphTarget(floatArrayOf(0f, 0f, 0f, 0f, 0.5f, 0f, 0f, 0f, 0f), null, floatArrayOf(0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f))),
+            tangents = floatArrayOf(1f, 0f, 0f, 1f, 1f, 0f, 0f, -1f, 0f, 1f, 0f, 1f),
+        )
+        val a = TestAvatars.build(
+            "tangents", 2f,
+            listOf(TestAvatars.NodeSpec("root", -1, Transform.IDENTITY), TestAvatars.NodeSpec("tip", 0, Transform(Vec3(0f, 1f, 0f))), TestAvatars.NodeSpec("plate", 1, Transform.IDENTITY)),
+            meshNode = 2, joints = intArrayOf(0, 1), primitive = primitive, morphNames = listOf("stretch"),
+        )
+        val sk = SkinnedAvatar(a)
+        sk.skinTangents = true
+        sk.setMorph("stretch", 1f)
+        sk.skinner.pose[1] = Transform(a.nodes[1].rest.t, Quat.axisAngle(Vec3(0f, 0f, 1f), (PI / 2).toFloat()))
+        sk.skinAll()
+        val out = ArrayList<FloatArray>()
+        sk.emitUnity(0, flipWinding = true, uvBake = floatArrayOf(2f, 1f, 0.5f, 0f)) { x, y, z, nx, ny, nz, tx, ty, tz, tw, u0, v0, u1, v1, r, g, b, alpha ->
+            out += floatArrayOf(x, y, z, nx, ny, nz, tx, ty, tz, tw, u0, v0, u1, v1, r, g, b, alpha)
+        }
+        // 向きを逆にしたので 0・2・1 の順
+        for ((v, x) in out.zip(listOf(0f, 1f, -1.5f))) assertEquals(x, v[0], 1e-5f)
+        val h = 1f / sqrt(2f)
+        val expected = listOf(
+            // 根元: 接線はそのまま、w は反転。UV は (0, 1) を拡大 2・ずらし 0.5 から戻す
+            floatArrayOf(1f, 0f, 0f, -1f, -0.25f, 1f),
+            floatArrayOf(0f, 1f, 0f, -1f, 0.25f, 1f),
+            // 先: シェイプキーで (1, 1, 0) になった接線を Z のまわりに 90° 回す
+            floatArrayOf(-h, h, 0f, 1f, -0.25f, 0f),
+        )
+        for ((v, e) in out.zip(expected)) {
+            for (i in 0 until 4) assertEquals(e[i], v[6 + i], 1e-5f)
+            assertEquals(e[4], v[10], 1e-5f)
+            assertEquals(e[5], v[11], 1e-5f)
+            assertEquals(0.25f, v[12], 1e-6f)
+            assertEquals(0.25f, v[13], 1e-6f)
+            assertEquals(listOf(1f, 0.5f, 0.25f, 1f), v.slice(14..17))
+        }
+        // 接線を変形しないときは (1, 0, 0, 1)
+        sk.skinTangents = false
+        sk.emitUnity(0, flipWinding = false, uvBake = null) { _, _, _, _, _, _, tx, ty, tz, tw, _, _, _, _, _, _, _, _ ->
+            assertEquals(listOf(1f, 0f, 0f, 1f), listOf(tx, ty, tz, tw))
+        }
     }
 }
