@@ -10,11 +10,11 @@ import com.mojang.blaze3d.vertex.VertexConsumer
 import net.minecraft.client.renderer.SubmitNodeCollector
 import net.minecraft.client.renderer.rendertype.RenderSetup
 import net.minecraft.client.renderer.rendertype.RenderType
-import net.minecraft.util.Util
 import net.reiga7953.keshin.mod.KeshinMod
 import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.KeshinClientConfig
 import net.reiga7953.keshin.mod.client.LoadedAvatar
+import net.reiga7953.keshin.mod.client.PrepareExecutor
 import net.reiga7953.keshin.mod.mixin.BufferBuilderAccessor
 import net.reiga7953.keshin.model.ShaderTexture
 import net.reiga7953.keshin.model.TextureFilter
@@ -110,7 +110,7 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
     private fun prepareNow(): Boolean {
         if (released) return false
         val d = draws ?: run {
-            val f = plan ?: CompletableFuture.supplyAsync({ plan() }, Util.backgroundExecutor()).also { plan = it }
+            val f = plan ?: CompletableFuture.supplyAsync({ plan() }, PrepareExecutor.executor).also { plan = it }
             if (!f.isDone) return false
             val passes = try {
                 f.join()
