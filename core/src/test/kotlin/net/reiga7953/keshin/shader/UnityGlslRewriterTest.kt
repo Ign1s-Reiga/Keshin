@@ -82,7 +82,7 @@ class UnityGlslRewriterTest {
         assertContains(f, "vec4 keshin_srgb(vec4 c)")
         assertContains(f, "vec4 keshin_texture(sampler2D s, vec2 p, float bias)")
         // テクスチャの無い欄は既定の色、キューブマップは環境の色、整数のテクスチャは 0
-        assertContains(f, "u_xlat1 = u_xlat1 + vec4(0.5, 0.5, 0.5, 1.0) + vec4(0.4, 0.4, 0.4, 1.0);")
+        assertContains(f, "u_xlat1 = u_xlat1 + vec4(0.21223076, 0.21223076, 0.21223076, 0.49803922) + vec4(0.4, 0.4, 0.4, 1.0);")
         assertContains(f, "u_xlati2 = ivec4(0);")
         assertContains(f, "u_xlat1.w = float(1) + float(textureSize(_MainTex, 0).x) + float(9);")
         for (name in listOf("_RimMask", "unity_SpecCube0", "_UdonClusterMask")) assertFalse(Regex("""\b$name\b""").containsMatchIn(f), name)
@@ -122,6 +122,18 @@ class UnityGlslRewriterTest {
         assertNotEquals(a, input().digest(MinecraftShaderTarget(true)))
         assertNotEquals(a, RewriteInput(UnityPass(PASS), values + ("_Color" to floatArrayOf(1f, 1f, 1f, 1f)), textures, defaults, false).digest(target))
         assertNotEquals(a, RewriteInput(UnityPass(PASS), values, textures - "_BumpMap", defaults, false).digest(target))
+        assertNotEquals(a, RewriteInput(UnityPass(PASS), values, textures, defaults + ("_RimMask" to DefaultTexture.BLACK), false).digest(target))
+    }
+
+    @Test
+    fun defaultTexturesAreWhatUnityShadersRead() {
+        // Unity 2022.3（リニア色空間、Direct3D 11）で、既定のテクスチャをシェーダーで読んで測った値。gray は GPU の sRGB の戻し方の違いで 0.2119 だった
+        fun rgba(d: DefaultTexture) = listOf(d.r, d.g, d.b, d.a)
+        assertEquals(listOf(1f, 1f, 1f, 1f), rgba(DefaultTexture.WHITE))
+        assertEquals(listOf(0f, 0f, 0f, 0f), rgba(DefaultTexture.BLACK))
+        assertEquals(listOf(1f, 0f, 0f, 0f), rgba(DefaultTexture.RED))
+        val measured = mapOf(DefaultTexture.GRAY to listOf(0.2119f, 0.2119f, 0.2119f, 0.4980f), DefaultTexture.BUMP to listOf(0.4980f, 0.4980f, 1f, 1f))
+        for ((d, m) in measured) for ((v, e) in rgba(d).zip(m)) assertTrue(kotlin.math.abs(v - e) < 0.001f, "$d: $v（測った値 $e）")
     }
 
     @Test

@@ -42,13 +42,24 @@ class ShaderProgram(
 /** パス 1 つの GLSL（Unity が OpenGL 向けに変換したもの。頂点と画素の段が `#ifdef VERTEX`・`#ifdef FRAGMENT` で分かれている） */
 class ShaderPassSource(val name: String, val source: String)
 
-/** Unity の既定のテクスチャ（説明書の値。知らない名前は gray） */
+/**
+ * Unity の既定のテクスチャを、シェーダーが読んだときの値。
+ * Unity 2022.3（リニア色空間、Direct3D 11）で測った値で、説明書の値とは違う（black と red のアルファは 0、gray は sRGB の 127、bump のアルファは 1）。
+ * sRGB のテクスチャは 8 ビットの画素の色だけをリニアに戻している（アルファは戻さない）。
+ * 知らない名前と空の名前は、Unity では sRGB の 128 の灰色になる。ここでは gray と同じに扱う（差はリニアで 0.004）
+ */
 enum class DefaultTexture(val json: String, val r: Float, val g: Float, val b: Float, val a: Float) {
     WHITE("white", 1f, 1f, 1f, 1f),
-    BLACK("black", 0f, 0f, 0f, 1f),
-    GRAY("gray", 0.5f, 0.5f, 0.5f, 1f),
-    BUMP("bump", 0.5f, 0.5f, 1f, 0.5f),
-    RED("red", 1f, 0f, 0f, 1f),
+    BLACK("black", 0f, 0f, 0f, 0f),
+    GRAY("gray", srgbToLinear(127), srgbToLinear(127), srgbToLinear(127), 127f / 255f),
+    BUMP("bump", 127f / 255f, 127f / 255f, 1f, 1f),
+    RED("red", 1f, 0f, 0f, 0f),
+}
+
+/** 8 ビットの sRGB の値をリニアに戻す */
+private fun srgbToLinear(v: Int): Float {
+    val c = v / 255.0
+    return (if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)).toFloat()
 }
 
 /** マテリアル 1 つの変換シェーダー */

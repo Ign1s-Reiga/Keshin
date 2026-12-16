@@ -30,7 +30,7 @@ class RewriteInput(
         put(flipFacing.toString())
         for ((name, v) in values.toSortedMap()) put(name + "=" + v.joinToString(",") { java.lang.Float.floatToIntBits(it).toString() })
         for ((name, t) in textures.toSortedMap()) put(name + ":" + t.srgb + ":" + t.levels)
-        for ((name, d) in defaults.toSortedMap()) put(name + "~" + d.json)
+        for ((name, d) in defaults.toSortedMap()) put(name + "~" + floatArrayOf(d.r, d.g, d.b, d.a).joinToString(",") { java.lang.Float.floatToIntBits(it).toString() })
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 }
