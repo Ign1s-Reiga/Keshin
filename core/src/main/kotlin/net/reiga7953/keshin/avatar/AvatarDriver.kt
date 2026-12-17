@@ -100,7 +100,10 @@ class AvatarDriver(val avatar: Avatar) {
         BodyEmote.byId(id)?.let { emotes.play(it) }
     }
 
-    /** [placement] はアバターの世界での置き場所。揺れものが、アバターが動いた分だけ遅れてついてくるのに使う */
+    /**
+     * [placement] はアバターの世界での置き場所。揺れものが、アバターが動いた分だけ遅れてついてくるのと、
+     * Freeze To World のコンストレイントが世界の同じところにとどまるのに使う
+     */
     fun update(motion: MotionInput, builtins: BuiltinInput, dt: Float, placement: Placement = Placement.ORIGIN) {
         val g = gimmicks
         g.setParam(IS_LOCAL, if (builtins.isLocal) 1f else 0f)
@@ -125,7 +128,7 @@ class AvatarDriver(val avatar: Avatar) {
         val physics = !springs.isEmpty
         val constrained = !constraints.isEmpty
         if (physics || constrained) skinned.skinner.update()
-        if (constrained) constraints.solveBeforeSprings(dt, constraintActive)
+        if (constrained) constraints.solveBeforeSprings(dt, placement, constraintActive)
         if (physics) springs.update(placement, dt, springActive)
         if (physics && constrained) {
             skinned.skinner.update()

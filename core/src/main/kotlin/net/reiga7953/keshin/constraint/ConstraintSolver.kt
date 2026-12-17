@@ -10,6 +10,7 @@ import net.reiga7953.keshin.model.Constraint
 import net.reiga7953.keshin.model.ConstraintType
 import net.reiga7953.keshin.model.WorldUp
 import net.reiga7953.keshin.skin.Skinner
+import net.reiga7953.keshin.spring.Placement
 import kotlin.math.exp
 
 /**
@@ -25,6 +26,8 @@ import kotlin.math.exp
  *   解かないコンストレイントのノードは、最後に解いた姿勢のまま（アニメーションが書いた成分はその値）
  * - なめらかさ（smoothing、秒）があれば、今の姿勢から求めた値へ 1 − exp(−経過秒 ÷ smoothing) の割合だけ寄せる
  *   （位置と拡大率は線形、回転は球面で補間。VRChat で測った決まり）。止めた成分はそのあと今の値に戻す
+ * - freezeToWorld のものは、初めて解いたときのノードの世界の姿勢を覚え、その後はずっとそこに置く（隠れて出直しても覚え直さない）。
+ *   source・weight・rest は使わず、なめらかさと止めた成分は効く（VRChat で測った決まり）。世界の姿勢は [Placement] で求める
  */
 class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner) {
     private val list: List<Constraint> = avatar.constraints.list
@@ -51,6 +54,15 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     /** 解いているコンストレイントの、今の値から求めた値へ寄せる割合（なめらかさが無ければ 1） */
     private var blend = 1f
 
+    /** このフレームのアバターの世界での置き場所 */
+    private var placement = Placement.ORIGIN
+
+    /** freezeToWorld のコンストレイント（番号は [list] の中の番号）が覚えた、動かすノードの世界の姿勢 */
+    private val frozen = arrayOfNulls<WorldPose>(list.size)
+
+    /** 世界の姿勢。位置は大きな座標でも精度が落ちないよう Double で持つ */
+    private class WorldPose(val x: Double, val y: Double, val z: Double, val rotation: Quat, val scale: Vec3)
+
     init {
         val rank = IntArray(avatar.nodes.size)
         avatar.nodeOrder.forEachIndexed { i, n -> rank[n] = i }
@@ -74,11 +86,12 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
 
     /**
      * 1 回目。[Skinner.pose] はアニメーションを当てたあと、[Skinner.globals] はその姿勢で計算したあとに呼ぶ。
-     * [dt] は前のフレームからの秒（なめらかさに使う）
+     * [dt] は前のフレームからの秒（なめらかさに使う）、[placement] はアバターの世界での置き場所（freezeToWorld に使う）
      */
-    fun solveBeforeSprings(dt: Float = 0f, active: (Int) -> Boolean = ALL_ACTIVE) {
+    fun solveBeforeSprings(dt: Float = 0f, placement: Placement = Placement.ORIGIN, active: (Int) -> Boolean = ALL_ACTIVE) {
         if (list.isEmpty()) return
         this.dt = dt
+        this.placement = placement
         for (n in targets) {
             val held = held(n)
             if (held !== skinner.pose[n]) {
@@ -128,7 +141,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             val c = list[i]
             val pose = skinner.pose[c.node]
             blend = if (c.smoothing > 0f) 1f - exp(-dt / c.smoothing) else 1f
-            val solved = when (c.type) {
+            val solved = if (c.freezeToWorld) freeze(i, c, pose) else when (c.type) {
                 ConstraintType.POSITION -> position(c, pose)
                 ConstraintType.ROTATION -> rotation(c, pose)
                 ConstraintType.SCALE -> scale(c, pose)
@@ -156,6 +169,30 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     // localSpace（VRChat の Solve In Local Space）では、source・上のノード・自分の局所の値（親の局所空間の値）を
     // 世界の値の代わりに使い、求めた値をそのまま自分の局所の値にする。ただし aim の nodeRotation の上の向きは、
     // 上のノードの世界の向きを使う（VRChat で測った決まり）
+
+    /** freezeToWorld。覚えた世界の姿勢を、このフレームの置き場所と親から局所の値に直す */
+    private fun freeze(i: Int, c: Constraint, pose: Transform): Transform {
+        val g = skinner.globals[c.node]
+        val where = placement
+        val world = frozen[i] ?: run {
+            val p = where.rotation.rotate(g.translation() * where.scale)
+            WorldPose(where.x + p.x, where.y + p.y, where.z + p.z, (where.rotation * g.rotation()).normalized(), g.scale() * where.scale)
+        }.also { frozen[i] = it }
+        val back = where.rotation.conjugate()
+        val model = back.rotate(Vec3((world.x - where.x).toFloat(), (world.y - where.y).toFloat(), (world.z - where.z).toFloat())) * (1f / where.scale)
+        val t = toLocal(c.node, model)
+        val r = (parentRotation(c.node).conjugate() * (back * world.rotation)).normalized()
+        val parent = parentWorld(c.node).scale()
+        fun div(w: Float, p: Float, cur: Float) = if (p < EPS) cur else w / where.scale / p
+        val s = Vec3(div(world.scale.x, parent.x, pose.s.x), div(world.scale.y, parent.y, pose.s.y), div(world.scale.z, parent.z, pose.s.z))
+        return when (c.type) {
+            ConstraintType.POSITION -> Transform(finish(pose.t, t, c.positionAxes), pose.r, pose.s)
+            ConstraintType.ROTATION, ConstraintType.AIM -> Transform(pose.t, finish(pose.r, r, c.rotationAxes), pose.s)
+            ConstraintType.LOOK_AT -> Transform(pose.t, finish(pose.r, r, ALL), pose.s)
+            ConstraintType.SCALE -> Transform(pose.t, pose.r, finish(pose.s, s, c.scaleAxes))
+            ConstraintType.PARENT -> Transform(finish(pose.t, t, c.positionAxes), finish(pose.r, r, c.rotationAxes), pose.s)
+        }
+    }
 
     private fun position(c: Constraint, pose: Transform): Transform {
         val target = when {

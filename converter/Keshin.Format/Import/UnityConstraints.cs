@@ -103,6 +103,7 @@ namespace Keshin.Format.Import
                 IsActive = Bool(o, "isActive", what),
             };
             c.LocalSpace = OptBool(o, "solveInLocalSpace", what);
+            c.FreezeToWorld = OptBool(o, "freezeToWorld", what);
             // 負の値はなめらかにしないもの（0）とし、長すぎる値は constraints.json の上限に収める
             c.Smoothing = Math.Clamp(OptFloat(o, "smoothing", what, 0f), 0f, 3600f);
             foreach (var item in Arr(o, "sources", what))
@@ -215,7 +216,8 @@ namespace Keshin.Format.Import
                     s.Source.Node = node;
                     c.Sources.Add(s.Source);
                 }
-                if (c.Sources.Count == 0)
+                // Freeze To World は source を使わないので、無くてもよい
+                if (c.Sources.Count == 0 && !c.FreezeToWorld)
                 {
                     noSource.Add(label);
                     continue;

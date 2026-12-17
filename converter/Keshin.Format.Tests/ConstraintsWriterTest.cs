@@ -71,14 +71,15 @@ public class ConstraintsWriterTest
         var plain = new Constraint("Plain", ConstraintType.Rotation, 1);
         plain.Sources.Add(new ConstraintSource(0, 1f));
         a.Constraints.Constraints.Add(plain);
-        var local = new Constraint("Local", ConstraintType.Rotation, 1) { LocalSpace = true, Smoothing = 0.5f };
-        local.Sources.Add(new ConstraintSource(0, 1f));
+        var local = new Constraint("Local", ConstraintType.Rotation, 1) { LocalSpace = true, FreezeToWorld = true, Smoothing = 0.5f };
         a.Constraints.Constraints.Add(local);
         var c = JsonDocument.Parse(ConstraintsWriter.Write(a)).RootElement.GetProperty("constraints");
         string[] Keys(JsonElement e) => e.EnumerateObject().Select(p => p.Name).ToArray();
         Assert.Equal(new[] { "name", "type", "node", "weight", "sources", "axes", "rest", "offset" }, Keys(c[0]));
-        Assert.Equal(new[] { "name", "type", "node", "weight", "sources", "localSpace", "smoothing", "axes", "rest", "offset" }, Keys(c[1]));
+        Assert.Equal(new[] { "name", "type", "node", "weight", "sources", "localSpace", "freezeToWorld", "smoothing", "axes", "rest", "offset" }, Keys(c[1]));
         Assert.True(c[1].GetProperty("localSpace").GetBoolean());
+        Assert.True(c[1].GetProperty("freezeToWorld").GetBoolean());
+        Assert.Equal(0, c[1].GetProperty("sources").GetArrayLength());
         Assert.Equal(0.5f, c[1].GetProperty("smoothing").GetSingle());
     }
 }

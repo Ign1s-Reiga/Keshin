@@ -230,6 +230,18 @@ public class ConstraintsImportTest
         Assert.Equal(new[] { "Plain", "Local" }, avatar.Constraints.Constraints.Select(c => c.Name));
         Assert.Contains(warnings, w => w.Contains("ローカルで解く、World Up が None の Aim Constraint 1 個は入れませんでした"));
 
+        // Freeze To World は source が無くても入れる
+        var frozen = Rotation("Frozen", "Hat");
+        frozen["freezeToWorld"] = true;
+        var lonely = Rotation("Lonely", "Hat");
+        avatar.Constraints.Constraints.Clear();
+        warnings.Clear();
+        UnityConstraints.Apply(Parse(frozen, lonely), avatar, path => path == "Head" ? 0 : path == "Hat" ? 1 : -1, warnings);
+        var stay = Assert.Single(avatar.Constraints.Constraints);
+        Assert.True(stay.FreezeToWorld);
+        Assert.Empty(stay.Sources);
+        Assert.Contains(warnings, w => w.Contains("source が残らなかったコンストレイント 1 個"));
+
         var wrong = Rotation("Wrong", "Hat", "Head");
         wrong["solveInLocalSpace"] = 1;
         Assert.Contains("solveInLocalSpace の型が違います", Assert.Throws<ConvertException>(() => Parse(wrong)).Message);

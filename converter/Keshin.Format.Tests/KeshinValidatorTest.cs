@@ -15,6 +15,15 @@ public class KeshinValidatorTest
         Assert.True(problems.Any(p => p.Contains(expected)), $"「{expected}」がありません:\n{string.Join("\n", problems)}");
     }
 
+    /// <summary>Full() を直して検査し、問題が無いことを確かめる</summary>
+    private static void Accepts(Action<Avatar> edit)
+    {
+        var a = TestAvatars.Full();
+        edit(a);
+        var problems = KeshinValidator.Check(a, null);
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
     [Fact]
     public void TheFullAvatarHasNoProblems()
     {
@@ -235,6 +244,11 @@ public class KeshinValidatorTest
         Rejects("コンストレイント 0 番「HatPosition」の weight 1.5 が範囲外です（0～1）", a => a.Constraints.Constraints[0].Weight = 1.5f);
         Rejects("コンストレイント 0 番「HatPosition」の smoothing -1 が範囲外です（0～3600）", a => a.Constraints.Constraints[0].Smoothing = -1f);
         Rejects("コンストレイント 0 番「HatPosition」に source がありません", a => a.Constraints.Constraints[0].Sources.Clear());
+        Accepts(a =>
+        {
+            a.Constraints.Constraints[0].Sources.Clear();
+            a.Constraints.Constraints[0].FreezeToWorld = true;
+        });
         Rejects("コンストレイント 0 番「HatPosition」の source が多すぎます（2 個。1 個まで）",
             a => a.Constraints.Constraints[0].Sources.Add(new ConstraintSource(3, 1f)), new KeshinLimits { MaxConstraintSources = 1 });
         Rejects("コンストレイント 0 番「HatPosition」の source の 0 番目が自分のノードを指しています", a => a.Constraints.Constraints[0].Sources[0].Node = 6);

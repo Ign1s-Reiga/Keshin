@@ -16,6 +16,7 @@ import net.reiga7953.keshin.model.Node
 import net.reiga7953.keshin.model.Springs
 import net.reiga7953.keshin.model.WorldUp
 import net.reiga7953.keshin.skin.Skinner
+import net.reiga7953.keshin.spring.Placement
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -312,5 +313,50 @@ class ConstraintSolverTest {
             val dot = kotlin.math.abs(q.x * y.x + q.y * y.y + q.z * y.z + q.w * y.w).coerceAtMost(1f)
             assertTrue(kotlin.math.abs(Math.toDegrees(2.0 * kotlin.math.acos(dot.toDouble())) - angle[k]) < 1e-3, "${angle[k]} と $q")
         }
+    }
+
+    @Test
+    fun freezeToWorldKeepsTheFirstWorldPose() {
+        // driven（root の子）は (0, 1, 0) にあって 30° 回っている。source・weight・rest は使わない
+        val f = Constraint("f", ConstraintType.PARENT, 4, 0.5f, listOf(ConstraintSource(1, 1f)), restPosition = Vec3(0f, 5f, 0f), freezeToWorld = true)
+        val a = avatar(listOf(f), mapOf(4 to Transform(Vec3(0f, 1f, 0f), yaw(30f))))
+        val s = Skinner(a)
+        s.update()
+        val solver = ConstraintSolver(a, s)
+        solver.solveBeforeSprings()
+        close(Vec3(0f, 1f, 0f), s.at(4))
+        close(yaw(30f), s.pose[4].r)
+        // アバターが (2, 0, 0) へ動いて 90° 回っても、世界の同じところにとどまる
+        val moved = Placement(2.0, 0.0, 0.0, yaw(90f), 1f)
+        s.resetToRest()
+        s.update()
+        solver.solveBeforeSprings(placement = moved)
+        close(Vec3(0f, 1f, -2f), s.at(4))
+        close(yaw(-60f), s.pose[4].r)
+        // 解かないフレーム（隠れている間）があっても、覚え直さない
+        s.resetToRest()
+        s.update()
+        solver.solveBeforeSprings(placement = Placement(5.0, 0.0, 0.0, Quat.IDENTITY, 1f)) { false }
+        s.resetToRest()
+        s.update()
+        solver.solveBeforeSprings(placement = moved)
+        close(Vec3(0f, 1f, -2f), s.at(4))
+        close(yaw(-60f), s.pose[4].r)
+    }
+
+    @Test
+    fun freezeToWorldKeepsTheWorldScale() {
+        val f = Constraint("f", ConstraintType.SCALE, 4, 1f, emptyList(), freezeToWorld = true)
+        val a = avatar(listOf(f))
+        val s = Skinner(a)
+        s.update()
+        val solver = ConstraintSolver(a, s)
+        solver.solveBeforeSprings()
+        // 親（root）が 2 倍になると、自分は 0.5 倍になる
+        s.resetToRest()
+        s.pose[0] = Transform(s = Vec3(2f, 2f, 2f))
+        s.update()
+        solver.solveBeforeSprings()
+        close(Vec3(0.5f, 0.5f, 0.5f), s.pose[4].s)
     }
 }

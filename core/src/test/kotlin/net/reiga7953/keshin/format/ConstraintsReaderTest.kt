@@ -59,10 +59,11 @@ class ConstraintsReaderTest {
                         "name" to "Move", "type" to "position", "node" to "0-Hat", "weight" to 0, "sources" to arr(obj("node" to "4-Head", "weight" to 0)), "offset" to arr(0, 0, 1),
                         "localSpace" to true, "smoothing" to 0.5,
                     ),
+                    obj("name" to "Stay", "type" to "parent", "node" to "0-Hat", "weight" to 1, "sources" to arr(), "freezeToWorld" to true),
                 ),
             )
         }
-        val (aim, scale, move) = KeshinReader.read(k.build()).constraints.list
+        val (aim, scale, move, stay) = KeshinReader.read(k.build()).constraints.list
         assertEquals(ConstraintType.AIM, aim.type)
         assertContentEquals(booleanArrayOf(false, false, true), aim.rotationAxes)
         assertEquals(Vec3(0f, 1f, 0f), aim.aimAxis)
@@ -79,6 +80,9 @@ class ConstraintsReaderTest {
         assertEquals(Vec3(0f, 0f, 1f), move.positionOffset)
         assertEquals(true, move.localSpace)
         assertEquals(0.5f, move.smoothing)
+        assertEquals(false, move.freezeToWorld)
+        assertEquals(true, stay.freezeToWorld)
+        assertEquals(0, stay.sources.size)
     }
 
     @Test

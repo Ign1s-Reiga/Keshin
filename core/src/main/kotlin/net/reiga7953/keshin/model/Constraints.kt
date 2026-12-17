@@ -54,6 +54,8 @@ class Constraint(
     val roll: Float = 0f,
     /** VRChat の Solve In Local Space。source などの局所の値を使い、求めた値をそのまま局所の値にする */
     val localSpace: Boolean = false,
+    /** VRChat の Freeze To World。初めて解いたときの世界の姿勢にとどめる（source・weight・rest は使わない。source は無くてもよい） */
+    val freezeToWorld: Boolean = false,
     /** VRChat の Smoothing Factor（秒）。0 ならなめらかにしない */
     val smoothing: Float = 0f,
 )
