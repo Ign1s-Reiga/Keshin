@@ -1,0 +1,312 @@
+using System.Numerics;
+using System.Text.Json;
+
+namespace Keshin.Cli;
+
+/// <summary>
+/// VRM の拡張（設計書「CLI の読み込み（glTF・VRM）」）。glTF の JSON から、1.0 は VRMC_vrm と VRMC_materials_mtoon、0.x は VRM を読む。
+/// 取り出すのは Humanoid の骨の対応・名前と作者・利用条件・MToon の影。表情・揺れもの・コンストレイントは読まない（<see cref="Skipped"/> に名前だけ残す）
+/// </summary>
+public sealed class Vrm
+{
+    private Vrm(int version)
+    {
+        Version = version;
+    }
+
+    /// <summary>0（VRM 0.x）か 1（VRM 1.0）</summary>
+    public int Version { get; }
+
+    public string? Name { get; private set; }
+    public string? Author { get; private set; }
+
+    /// <summary>利用条件を読める形にしたもの</summary>
+    public string License { get; private set; } = "";
+
+    /// <summary>Humanoid の骨（VRM 1.0 の名前。0.x の親指は 1.0 の名前に直す）と、glTF のノードの番号</summary>
+    public List<KeyValuePair<string, int>> HumanBones { get; } = new List<KeyValuePair<string, int>>();
+
+    /// <summary>glTF のマテリアルの番号ごとの MToon の影</summary>
+    public Dictionary<int, Shade> MToon { get; } = new Dictionary<int, Shade>();
+
+    /// <summary>入れない VRM の機能</summary>
+    public List<string> Skipped { get; } = new List<string>();
+
+    /// <summary>読めなかった値</summary>
+    public List<string> Warnings { get; } = new List<string>();
+
+    /// <summary>
+    /// MToon の影を Keshin の影（lilToon と同じ式。光の当たり具合 v = dot(N, L) × 0.5 + 0.5 の上で、境目 ± ぼかし/2 の間で影から光へ変わる）に直したもの
+    /// </summary>
+    public sealed class Shade
+    {
+        public Shade(Vector3 color, float lo, float hi, int image)
+        {
+            Color = color;
+            Border = Math.Clamp((lo + hi) / 2f, 0f, 1f);
+            Blur = Math.Clamp(hi - lo, 0f, 1f);
+            Image = image;
+            OutOfRange = lo < 0f || hi > 1f;
+        }
+
+        /// <summary>MToon の影の色（線形 RGB）。テクスチャがあれば、これにテクスチャの色を掛けたものが影になる</summary>
+        public Vector3 Color { get; }
+
+        public float Border { get; }
+        public float Blur { get; }
+
+        /// <summary>影のテクスチャの画像（glTF の images の番号）。無ければ -1</summary>
+        public int Image { get; }
+
+        /// <summary>影から光へ変わる範囲が 0～1 をはみ出していて、Keshin では端（真裏か真正面の近く）の明るさが少し違う</summary>
+        public bool OutOfRange { get; }
+    }
+
+    /// <summary>glTF の JSON の根から読む。VRM の拡張が無ければ null</summary>
+    public static Vrm? Read(JsonElement root)
+    {
+        if (!root.TryGetProperty("extensions", out var ext) || ext.ValueKind != JsonValueKind.Object) return null;
+        if (ext.TryGetProperty("VRMC_vrm", out var v1) && v1.ValueKind == JsonValueKind.Object) return Read1(root, ext, v1);
+        if (ext.TryGetProperty("VRM", out var v0) && v0.ValueKind == JsonValueKind.Object) return Read0(root, v0);
+        return null;
+    }
+
+    // ------------------------------------------------------------ VRM 1.0
+
+    private static Vrm Read1(JsonElement root, JsonElement ext, JsonElement vrm)
+    {
+        var v = new Vrm(1);
+        if (Obj(vrm, "humanoid") is JsonElement humanoid && Obj(humanoid, "humanBones") is JsonElement bones)
+        {
+            foreach (var b in bones.EnumerateObject())
+            {
+                if (b.Value.ValueKind == JsonValueKind.Object && Int(b.Value, "node") is int node) v.HumanBones.Add(new KeyValuePair<string, int>(b.Name, node));
+                else v.Warnings.Add($"VRM の骨 {b.Name} のノードが読めないので使いません");
+            }
+        }
+        if (Obj(vrm, "meta") is JsonElement meta)
+        {
+            v.Name = Text(meta, "name");
+            if (meta.TryGetProperty("authors", out var authors) && authors.ValueKind == JsonValueKind.Array)
+            {
+                var names = authors.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.String).Select(a => a.GetString()!).Where(a => a.Length > 0).ToList();
+                if (names.Count > 0) v.Author = string.Join("、", names);
+            }
+            v.License = "VRM 1.0 の利用条件: " + string.Join("、", new[]
+            {
+                $"ライセンス {Text(meta, "licenseUrl") ?? "（なし）"}",
+                $"アバターとして使える人 {Word(Text(meta, "avatarPermission"), AvatarPermission)}",
+                $"商用 {Word(Text(meta, "commercialUsage"), CommercialUsage)}",
+                $"再配布 {YesNo(Bool(meta, "allowRedistribution"))}",
+                $"改変 {Word(Text(meta, "modification"), Modification)}",
+                $"クレジット表記 {Word(Text(meta, "creditNotation"), CreditNotation)}",
+            }.Concat(Text(meta, "otherLicenseUrl") is string other && other.Length > 0 ? new[] { $"その他の条件 {other}" } : Array.Empty<string>()));
+        }
+        if (Obj(vrm, "expressions") != null) v.Skipped.Add("表情");
+        if (ext.TryGetProperty("VRMC_springBone", out _)) v.Skipped.Add("揺れもの（スプリングボーン）");
+        if (Used(root, "VRMC_node_constraint")) v.Skipped.Add("コンストレイント");
+
+        if (root.TryGetProperty("materials", out var materials) && materials.ValueKind == JsonValueKind.Array)
+        {
+            var m = 0;
+            foreach (var material in materials.EnumerateArray())
+            {
+                if (material.ValueKind == JsonValueKind.Object && Obj(material, "extensions") is JsonElement mext && Obj(mext, "VRMC_materials_mtoon") is JsonElement mtoon)
+                {
+                    var color = Vector(mtoon, "shadeColorFactor") ?? Vector3.Zero;
+                    var shift = Float(mtoon, "shadingShiftFactor") ?? 0f;
+                    var toony = Float(mtoon, "shadingToonyFactor") ?? 0.9f;
+                    var image = Obj(mtoon, "shadeMultiplyTexture") is JsonElement t && Int(t, "index") is int texture ? ImageOf(root, texture) : -1;
+                    // shading = linearstep(−1 + toony, 1 − toony, dot(N, L) + shift) を、v = dot(N, L) × 0.5 + 0.5 の上の範囲にする
+                    v.MToon[m] = new Shade(color, (toony - shift) / 2f, 1f - (toony + shift) / 2f, image);
+                }
+                m++;
+            }
+        }
+        return v;
+    }
+
+    // ------------------------------------------------------------ VRM 0.x
+
+    /// <summary>VRM 0.x の親指は、VRM 1.0 と名前が 1 つずれている</summary>
+    private static readonly Dictionary<string, string> Thumbs0 = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["leftThumbProximal"] = "leftThumbMetacarpal",
+        ["leftThumbIntermediate"] = "leftThumbProximal",
+        ["leftThumbDistal"] = "leftThumbDistal",
+        ["rightThumbProximal"] = "rightThumbMetacarpal",
+        ["rightThumbIntermediate"] = "rightThumbProximal",
+        ["rightThumbDistal"] = "rightThumbDistal",
+    };
+
+    private static Vrm Read0(JsonElement root, JsonElement vrm)
+    {
+        var v = new Vrm(0);
+        if (Obj(vrm, "humanoid") is JsonElement humanoid && humanoid.TryGetProperty("humanBones", out var bones) && bones.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var b in bones.EnumerateArray())
+            {
+                var name = b.ValueKind == JsonValueKind.Object ? Text(b, "bone") : null;
+                var node = b.ValueKind == JsonValueKind.Object ? Int(b, "node") : null;
+                if (name == null || node == null)
+                {
+                    v.Warnings.Add("VRM の骨の対応に、骨の名前かノードが読めないものがあるので使いません");
+                    continue;
+                }
+                v.HumanBones.Add(new KeyValuePair<string, int>(Thumbs0.TryGetValue(name, out var renamed) ? renamed : name, node.Value));
+            }
+        }
+        if (Obj(vrm, "meta") is JsonElement meta)
+        {
+            v.Name = Text(meta, "title");
+            v.Author = Text(meta, "author");
+            var license = Text(meta, "licenseName");
+            var otherLicense = Text(meta, "otherLicenseUrl");
+            var otherPermission = Text(meta, "otherPermissionUrl");
+            var parts = new List<string>
+            {
+                $"ライセンス {Word(license, LicenseName0)}{(otherLicense is { Length: > 0 } ? $"（{otherLicense}）" : "")}",
+                $"アバターとして使える人 {Word(Text(meta, "allowedUserName"), AllowedUser0)}",
+                $"暴力表現 {Word(Text(meta, "violentUssageName"), Usage0)}",
+                $"性的表現 {Word(Text(meta, "sexualUssageName"), Usage0)}",
+                $"商用 {Word(Text(meta, "commercialUssageName"), Usage0)}",
+            };
+            if (otherPermission is { Length: > 0 }) parts.Add($"その他の条件 {otherPermission}");
+            v.License = "VRM 0.x の利用条件: " + string.Join("、", parts);
+        }
+        if (Obj(vrm, "blendShapeMaster") is JsonElement blend && blend.TryGetProperty("blendShapeGroups", out var groups) && groups.ValueKind == JsonValueKind.Array && groups.GetArrayLength() > 0) v.Skipped.Add("表情");
+        if (Obj(vrm, "secondaryAnimation") is JsonElement secondary && secondary.TryGetProperty("boneGroups", out var springs) && springs.ValueKind == JsonValueKind.Array && springs.GetArrayLength() > 0) v.Skipped.Add("揺れもの（スプリングボーン）");
+
+        if (vrm.TryGetProperty("materialProperties", out var props) && props.ValueKind == JsonValueKind.Array)
+        {
+            var names = new List<string?>();
+            if (root.TryGetProperty("materials", out var materials) && materials.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var m in materials.EnumerateArray()) names.Add(m.ValueKind == JsonValueKind.Object ? Text(m, "name") : null);
+            }
+            var i = 0;
+            foreach (var p in props.EnumerateArray())
+            {
+                var index = i++;
+                if (p.ValueKind != JsonValueKind.Object || Text(p, "shader") != "VRM/MToon") continue;
+                var name = Text(p, "name");
+                // 0.x のマテリアルの値は、glTF の materials と同じ順に並ぶ。名前が合わなければ名前で探す
+                var m = index < names.Count && names[index] == name ? index : names.IndexOf(name);
+                if (m < 0)
+                {
+                    v.Warnings.Add($"VRM の MToon の値「{name}」に当たるマテリアルが無いので使いません");
+                    continue;
+                }
+                var vectors = Obj(p, "vectorProperties");
+                var floats = Obj(p, "floatProperties");
+                var textures = Obj(p, "textureProperties");
+                // 0.x の色は Unity のマテリアルの値（sRGB）のまま入っている。MToon のシェーダーの既定は (0.97, 0.81, 0.86)
+                var color = (vectors is JsonElement vs ? Vector(vs, "_ShadeColor") : null) ?? new Vector3(0.97f, 0.81f, 0.86f);
+                color = new Vector3(SrgbToLinear(color.X), SrgbToLinear(color.Y), SrgbToLinear(color.Z));
+                var shift = (floats is JsonElement fs ? Float(fs, "_ShadeShift") : null) ?? 0f;
+                var toony = (floats is JsonElement ft ? Float(ft, "_ShadeToony") : null) ?? 0.9f;
+                var image = textures is JsonElement ts && Int(ts, "_ShadeTexture") is int texture ? ImageOf(root, texture) : -1;
+                // lightIntensity = saturate((dot(N, L) − shift) / (lerp(1, shift, toony) − shift)) を、v = dot(N, L) × 0.5 + 0.5 の上の範囲にする
+                var high = 1f + (shift - 1f) * toony;
+                v.MToon[m] = new Shade(color, (shift + 1f) / 2f, (high + 1f) / 2f, image);
+            }
+        }
+        return v;
+    }
+
+    // ------------------------------------------------------------ 値の読み方と、利用条件の言葉
+
+    private static readonly Dictionary<string, string> AvatarPermission = new Dictionary<string, string>
+    {
+        ["onlyAuthor"] = "作者だけ",
+        ["onlySeparatelyLicensedPerson"] = "別に許可を受けた人だけ",
+        ["everyone"] = "だれでも",
+    };
+
+    private static readonly Dictionary<string, string> CommercialUsage = new Dictionary<string, string>
+    {
+        ["personalNonProfit"] = "個人の非営利だけ",
+        ["personalProfit"] = "個人なら営利も可",
+        ["corporation"] = "法人も可",
+    };
+
+    private static readonly Dictionary<string, string> Modification = new Dictionary<string, string>
+    {
+        ["prohibited"] = "禁止",
+        ["allowModification"] = "可（改変したものの再配布は不可）",
+        ["allowModificationRedistribution"] = "可（改変したものの再配布も可）",
+    };
+
+    private static readonly Dictionary<string, string> CreditNotation = new Dictionary<string, string>
+    {
+        ["required"] = "必要",
+        ["unnecessary"] = "不要",
+    };
+
+    private static readonly Dictionary<string, string> AllowedUser0 = new Dictionary<string, string>
+    {
+        ["OnlyAuthor"] = "作者だけ",
+        ["ExplicitlyLicensedPerson"] = "許可を受けた人だけ",
+        ["Everyone"] = "だれでも",
+    };
+
+    private static readonly Dictionary<string, string> Usage0 = new Dictionary<string, string>
+    {
+        ["Disallow"] = "不可",
+        ["Allow"] = "可",
+    };
+
+    private static readonly Dictionary<string, string> LicenseName0 = new Dictionary<string, string>
+    {
+        ["Redistribution_Prohibited"] = "再配布禁止",
+        ["Other"] = "その他",
+    };
+
+    private static string Word(string? value, Dictionary<string, string> words) =>
+        value == null ? "（なし）" : words.TryGetValue(value, out var w) ? w : value;
+
+    private static string YesNo(bool? value) => value == null ? "（なし）" : value.Value ? "可" : "不可";
+
+    private static JsonElement? Obj(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Object ? v : null;
+
+    private static string? Text(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+    private static bool? Bool(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False) ? v.GetBoolean() : null;
+
+    private static int? Int(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i) ? i : null;
+
+    private static float? Float(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetSingle(out var f) && float.IsFinite(f) ? f : null;
+
+    /// <summary>[r, g, b, …] の最初の 3 つ</summary>
+    private static Vector3? Vector(JsonElement e, string name)
+    {
+        if (!e.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Array || v.GetArrayLength() < 3) return null;
+        var c = new float[3];
+        for (var k = 0; k < 3; k++)
+        {
+            if (v[k].ValueKind != JsonValueKind.Number || !v[k].TryGetSingle(out c[k]) || !float.IsFinite(c[k])) return null;
+        }
+        return new Vector3(c[0], c[1], c[2]);
+    }
+
+    /// <summary>テクスチャ（glTF の textures の番号）の画像の番号。無ければ -1</summary>
+    private static int ImageOf(JsonElement root, int texture)
+    {
+        if (!root.TryGetProperty("textures", out var textures) || textures.ValueKind != JsonValueKind.Array) return -1;
+        if (texture < 0 || texture >= textures.GetArrayLength() || textures[texture].ValueKind != JsonValueKind.Object) return -1;
+        return Int(textures[texture], "source") ?? -1;
+    }
+
+    /// <summary>拡張が使われているか（extensionsUsed に名前がある）</summary>
+    private static bool Used(JsonElement root, string extension) =>
+        root.TryGetProperty("extensionsUsed", out var used) && used.ValueKind == JsonValueKind.Array &&
+        used.EnumerateArray().Any(u => u.ValueKind == JsonValueKind.String && u.GetString() == extension);
+
+    private static float SrgbToLinear(float c) =>
+        c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+}

@@ -6,10 +6,14 @@ namespace Keshin.Cli;
 /// <summary>読み込みで使う、ファイルの外から渡す情報</summary>
 public sealed class ImportOptions
 {
-    /// <summary>表示名</summary>
-    public string Name { get; set; } = "";
+    /// <summary>表示名。null なら VRM の名前、それも無ければ <see cref="FallbackName"/></summary>
+    public string? Name { get; set; }
 
-    public string Author { get; set; } = "";
+    /// <summary>表示名が決まらないときの名前（入力のファイル名）</summary>
+    public string FallbackName { get; set; } = "";
+
+    /// <summary>作者。null なら VRM の作者、それも無ければ空</summary>
+    public string? Author { get; set; }
 
     /// <summary>元アバターの利用規約を確認したと申告したか</summary>
     public bool LicenseConfirmed { get; set; }
@@ -17,7 +21,7 @@ public sealed class ImportOptions
     /// <summary>基準身長（m）。null なら初期姿勢でのメッシュの高さ</summary>
     public float? Height { get; set; }
 
-    /// <summary>Humanoid の骨の名前（`hips` など）からノードの名前への対応。並びはファイルのとおり</summary>
+    /// <summary>Humanoid の骨の名前（`hips` など）からノードの名前への対応。並びはファイルのとおり。null なら VRM の骨の対応を使う</summary>
     public List<KeyValuePair<string, string>>? Humanoid { get; set; }
 
     /// <summary>Unity の書き出しスクリプトが書いた揺れもの（springs-unity.json）。null なら揺れものを入れない</summary>

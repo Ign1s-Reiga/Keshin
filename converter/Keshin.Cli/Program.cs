@@ -9,14 +9,15 @@ public static class Program
 {
     public const string Usage =
         "使い方: keshin <入力.glb|.gltf> [-o <出力.keshin>] --humanoid <対応表.json>\n" +
+        "       keshin <入力.vrm> [-o <出力.keshin>]\n" +
         "          [--springs <springs-unity.json>] [--constraints <constraints-unity.json>]\n" +
         "          [--name <表示名>] [--author <作者>] [--license-confirmed] [--height <m>] [--jpeg] [--over-limits]\n" +
         "  -o, --output         出力先。省くと入力の拡張子を .keshin にしたもの\n" +
-        "  --humanoid           Humanoid の骨の名前（hips など）からノードの名前への対応表（JSON）\n" +
+        "  --humanoid           Humanoid の骨の名前（hips など）からノードの名前への対応表（JSON）。VRM なら省いてよい（VRM の対応を使う）\n" +
         "  --springs            Unity の書き出しスクリプト（tools/unity-export）が書いた PhysBone とコライダー\n" +
         "  --constraints        Unity の書き出しスクリプトが書いたコンストレイント（Position・Rotation・Parent など）\n" +
-        "  --name               表示名。省くと入力のファイル名\n" +
-        "  --author             作者\n" +
+        "  --name               表示名。省くと VRM の名前、無ければ入力のファイル名\n" +
+        "  --author             作者。省くと VRM の作者\n" +
         "  --license-confirmed  元アバターの利用規約を確認したと申告する\n" +
         "  --height             基準身長（m）。省くと初期姿勢でのメッシュの高さ\n" +
         "  --jpeg               テクスチャをすべて JPEG にする（透明度は別の PNG）。省くと PNG（縮めない画像は元のまま）\n" +
@@ -50,8 +51,9 @@ public static class Program
         {
             var import = new ImportOptions
             {
-                Name = o.Name ?? Path.GetFileNameWithoutExtension(o.Input),
-                Author = o.Author ?? "",
+                Name = o.Name,
+                FallbackName = Path.GetFileNameWithoutExtension(o.Input),
+                Author = o.Author,
                 LicenseConfirmed = o.LicenseConfirmed,
                 Height = o.Height,
                 Humanoid = o.HumanoidMap != null ? ImportOptions.ReadHumanoidMap(o.HumanoidMap) : null,
@@ -60,7 +62,8 @@ public static class Program
             };
             var loadWarnings = new List<string>();
             var model = GltfImporter.Load(o.Input, loadWarnings);
-            importer = new GltfImporter(model, import);
+            using var json = GltfJson.Read(o.Input);
+            importer = new GltfImporter(model, import, Vrm.Read(json.RootElement));
             importer.Warnings.AddRange(loadWarnings);
             var avatar = importer.Run();
             ImageProcessing.Apply(avatar, new SkiaImageCodec(), o.Jpeg, KeshinLimits.Default, importer.Warnings);

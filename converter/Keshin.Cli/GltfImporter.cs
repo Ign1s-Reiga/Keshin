@@ -11,6 +11,7 @@ namespace Keshin.Cli;
 /// glTF 2.0 を読み、`.keshin` の使ってよい範囲に直して <see cref="K.Avatar"/> にする（設計書「CLI の読み込み（glTF・VRM）」）。
 /// 直せるものは直して <see cref="Warnings"/> に書き、直せないものは <see cref="ConvertException"/> で止める。
 /// 決まりに合うかどうかの最後の確かめは、書き出すときの検査（KeshinValidator）に任せる。
+/// VRM（<see cref="Vrm"/>）なら、骨の対応・名前と作者・MToon の影を拡張から取り、0.x は +Z 向きに回す
 /// </summary>
 public sealed class GltfImporter
 {
@@ -21,6 +22,7 @@ public sealed class GltfImporter
 
     private readonly G.ModelRoot model;
     private readonly ImportOptions options;
+    private readonly Vrm? vrm;
     private readonly K.Avatar avatar = new K.Avatar();
 
     /// <summary>glTF のノードの番号 → 書き出すノードの番号</summary>
@@ -40,10 +42,11 @@ public sealed class GltfImporter
     private string[]? paths;
     private string[]? indexedPaths;
 
-    public GltfImporter(G.ModelRoot model, ImportOptions options)
+    public GltfImporter(G.ModelRoot model, ImportOptions options, Vrm? vrm = null)
     {
         this.model = model;
         this.options = options;
+        this.vrm = vrm;
     }
 
     /// <summary>直したことと、落としたもの</summary>
@@ -85,9 +88,20 @@ public sealed class GltfImporter
     {
         var scene = model.DefaultScene ?? (model.LogicalScenes.Count > 0 ? model.LogicalScenes[0] : null)
             ?? throw new ConvertException("シーンがありません");
+        if (vrm != null)
+        {
+            if (vrm.Version == 0 && (options.Springs != null || options.Constraints != null))
+            {
+                throw new ConvertException("VRM 0.x は向きを回して読むので、--springs と --constraints は一緒に使えません");
+            }
+            if (vrm.License.Length > 0) Warn(vrm.License + "。この条件で使ってよいかを確かめてから --license-confirmed を付けてください");
+            if (vrm.Skipped.Count > 0) Warn($"VRM の{string.Join("・", vrm.Skipped)}は入れません");
+            Warnings.AddRange(vrm.Warnings);
+        }
         Nodes(scene);
         Materials();
         Meshes();
+        if (vrm?.Version == 0) TurnAround();
         Humanoid();
         if (options.Springs != null)
         {
@@ -98,9 +112,9 @@ public sealed class GltfImporter
         {
             UnityConstraints.Apply(options.Constraints, avatar, path => FindByPath(path) is { Count: 1 } m ? m[0] : -1, Warnings);
         }
-        avatar.Meta.Name = options.Name;
-        avatar.Meta.Author = options.Author;
-        avatar.Meta.Source = "gltf";
+        avatar.Meta.Name = options.Name ?? (vrm?.Name is { Length: > 0 } vrmName ? vrmName : options.FallbackName);
+        avatar.Meta.Author = options.Author ?? vrm?.Author ?? "";
+        avatar.Meta.Source = vrm != null ? "vrm" : "gltf";
         avatar.Meta.LicenseConfirmed = options.LicenseConfirmed;
         avatar.Meta.BaseHeight = options.Height ?? MeshHeight();
         return avatar;
@@ -237,8 +251,33 @@ public sealed class GltfImporter
                 k.Emissive = new Vector3(c.X, c.Y, c.Z);
                 if (emissive.Texture != null) Warn($"マテリアル「{name}」の発光のテクスチャは使いません");
             }
+            if (vrm != null && vrm.MToon.TryGetValue(m.LogicalIndex, out var shade))
+            {
+                var baseImage = m.FindChannel("BaseColor") is G.MaterialChannel b && b.Texture?.PrimaryImage != null ? b.Texture.PrimaryImage.LogicalIndex : -1;
+                MToon(k, shade, baseImage);
+            }
             avatar.Materials.Add(k);
         }
+    }
+
+    /// <summary>
+    /// MToon の影を Keshin の影にする。MToon は KHR_materials_unlit を一緒に持つが、トゥーンとして描く。
+    /// Keshin の影は「元の色 × 影の色」なので、MToon の影（影の色 × 影のテクスチャ）を基本の色で割って影の色にする。
+    /// 影のテクスチャが基本のテクスチャと違えば（無ければ）、影の側にも基本のテクスチャの模様が出るので警告する
+    /// </summary>
+    private void MToon(K.Material k, Vrm.Shade shade, int baseImage)
+    {
+        k.Shading = K.Shading.Toon;
+        float Ratio(float s, float b) => b > 0f ? s / b : 0f;
+        var ratio = new Vector3(Ratio(shade.Color.X, k.BaseColor.X), Ratio(shade.Color.Y, k.BaseColor.Y), Ratio(shade.Color.Z, k.BaseColor.Z));
+        var clamped = Vector3.Clamp(ratio, Vector3.Zero, Vector3.One);
+        if (clamped != ratio) Warn($"マテリアル「{k.Name}」の MToon の影の色が基本の色より明るいので、基本の色と同じまでにしました");
+        k.ShadeColor = clamped;
+        k.ShadeBorder = shade.Border;
+        k.ShadeBlur = shade.Blur;
+        k.ShadeStrength = 1f;
+        if (shade.Image != baseImage) Warn($"マテリアル「{k.Name}」の MToon の影のテクスチャは使いません（影の色だけを、基本の色に対する比で写しました）");
+        if (shade.OutOfRange) Warn($"マテリアル「{k.Name}」の MToon の影の境目が範囲をはみ出すので、真裏か真正面に近いところの明るさが少し違います");
     }
 
     private Vector4 Clamp01(string what, Vector4 v)
@@ -577,6 +616,57 @@ public sealed class GltfImporter
         }
     }
 
+    /// <summary>
+    /// VRM 0.x は −Z を向くので、Y 軸まわりに 180° 回して +Z 向きにする。親のノードは足さず、すべてのノードの姿勢・頂点（シェイプキーと接線も）・
+    /// 逆バインド行列を、180° 回す行列 R で挟む（ノードは R·L·R⁻¹、頂点は R·v、逆バインド行列は R·M·R⁻¹）。R は X と Z の符号を変えるだけなので、面の向きは変わらない
+    /// </summary>
+    private void TurnAround()
+    {
+        static Vector3 Turn(Vector3 v) => new Vector3(-v.X, v.Y, -v.Z);
+        static void TurnAll(Vector3[]? a)
+        {
+            if (a == null) return;
+            for (var i = 0; i < a.Length; i++) a[i] = Turn(a[i]);
+        }
+        foreach (var n in avatar.Nodes)
+        {
+            n.Translation = Turn(n.Translation);
+            n.Rotation = new Quaternion(-n.Rotation.X, n.Rotation.Y, -n.Rotation.Z, n.Rotation.W);
+        }
+        foreach (var mesh in avatar.Meshes)
+        {
+            foreach (var p in mesh.Primitives)
+            {
+                TurnAll(p.Positions);
+                TurnAll(p.Normals);
+                if (p.Tangents != null)
+                {
+                    for (var i = 0; i < p.Tangents.Length; i++) p.Tangents[i] = new Vector4(-p.Tangents[i].X, p.Tangents[i].Y, -p.Tangents[i].Z, p.Tangents[i].W);
+                }
+                foreach (var t in p.Morphs)
+                {
+                    TurnAll(t.Positions);
+                    TurnAll(t.Normals);
+                    TurnAll(t.Tangents);
+                }
+            }
+        }
+        foreach (var skin in avatar.Skins)
+        {
+            for (var j = 0; j < skin.InverseBindMatrices.Count; j++)
+            {
+                var m = skin.InverseBindMatrices[j];
+                // R·M·R⁻¹（R = diag(−1, 1, −1, 1)）は、行と列の符号の積を掛けることになる
+                skin.InverseBindMatrices[j] = new Matrix4x4(
+                    m.M11, -m.M12, m.M13, -m.M14,
+                    -m.M21, m.M22, -m.M23, m.M24,
+                    m.M31, -m.M32, m.M33, -m.M34,
+                    -m.M41, m.M42, -m.M43, m.M44);
+            }
+        }
+        worlds = null;
+    }
+
     // ------------------------------------------------------------ Humanoid と身長
 
     /// <summary>ノードの道筋（シーンの根からのノードの名前を / でつないだもの）</summary>
@@ -641,6 +731,11 @@ public sealed class GltfImporter
 
     private void Humanoid()
     {
+        if (options.Humanoid == null && vrm != null)
+        {
+            VrmHumanoid(vrm);
+            return;
+        }
         if (options.Humanoid == null) throw new ConvertException("Humanoid の骨の対応がありません。--humanoid で対応表（骨の名前からノードの名前へ）を渡してください");
         var unknown = new List<string>();
         foreach (var kv in options.Humanoid)
@@ -662,6 +757,30 @@ public sealed class GltfImporter
         if (unknown.Count > 0)
         {
             Warn($"対応表の骨のうち、Keshin で使わない {unknown.Count} 個は使いません（{string.Join("、", unknown.Take(5))}{(unknown.Count > 5 ? " など" : "")}）");
+        }
+    }
+
+    /// <summary>VRM の骨の対応（glTF のノードの番号）を使う</summary>
+    private void VrmHumanoid(Vrm v)
+    {
+        var unknown = new List<string>();
+        foreach (var kv in v.HumanBones)
+        {
+            if (!K.HumanBones.TryParse(kv.Key, out var bone))
+            {
+                unknown.Add(kv.Key);
+                continue;
+            }
+            if (!nodeMap.TryGetValue(kv.Value, out var node))
+            {
+                Warn($"VRM の骨 {kv.Key} のノード {kv.Value} 番がシーンから辿れないので使いません");
+                continue;
+            }
+            avatar.Humanoid[bone] = node;
+        }
+        if (unknown.Count > 0)
+        {
+            Warn($"VRM の骨のうち、Keshin で使わない {unknown.Count} 個は使いません（{string.Join("、", unknown.Take(5))}{(unknown.Count > 5 ? " など" : "")}）");
         }
     }
 
