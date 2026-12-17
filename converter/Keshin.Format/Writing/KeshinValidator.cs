@@ -724,6 +724,7 @@ namespace Keshin.Format.Writing
                     Text($"コンストレイント {i} 番の名前", c.Name, true);
                     var nodeOk = Index($"{what}のノード", c.Node, a.Nodes.Count, "ノード");
                     Range($"{what}の weight", c.Weight, 0f, 1f);
+                    Range($"{what}の smoothing", c.Smoothing, 0f, 3600f);
                     if (c.Sources.Count == 0) Problem($"{what}に source がありません");
                     Count($"{what}の source", c.Sources.Count, l.MaxConstraintSources, "個");
                     for (var k = 0; k < c.Sources.Count; k++)

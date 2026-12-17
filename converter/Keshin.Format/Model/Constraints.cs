@@ -135,5 +135,8 @@ namespace Keshin.Format.Model
 
         /// <summary>VRChat の Solve In Local Space。source などの局所の値を使い、求めた値をそのまま局所の値にする。aim の WorldUp.None とは一緒にできない</summary>
         public bool LocalSpace { get; set; }
+
+        /// <summary>VRChat の Smoothing Factor（秒、0～3600）。0 ならなめらかにしない</summary>
+        public float Smoothing { get; set; }
     }
 }

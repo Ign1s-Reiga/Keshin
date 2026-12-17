@@ -44,6 +44,7 @@ namespace Keshin.Format.Writing
                 { "sources", sources },
             };
             if (c.LocalSpace) o.Add("localSpace", true);
+            if (c.Smoothing != 0f) o.Add("smoothing", c.Smoothing);
             switch (c.Type)
             {
                 case ConstraintType.Position:

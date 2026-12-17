@@ -255,7 +255,7 @@ class ConstraintSolverTest {
         s.update()
         val solver = ConstraintSolver(a, s)
         val active = { i: Int -> i != 0 }
-        solver.solveBeforeSprings(active)
+        solver.solveBeforeSprings(active = active)
         close(Vec3(0f, 3f, 0f), s.at(4))
         close(Vec3(0f, 0f, 2f), s.at(5))
         s.update()
@@ -285,5 +285,32 @@ class ConstraintSolverTest {
         s.update()
         solver.solveBeforeSprings { false }
         close(Vec3(0f, 2f, 0f), s.at(4))
+    }
+
+    @Test
+    fun smoothingMovesFromThePoseLikeVrchat() {
+        // VRChat で測った値: smoothing 0.25 秒で 1/60 秒ごとに解くと、source までの残りの距離と角度はこう縮む
+        val dist = listOf(0.935507f, 0.875173f, 0.818731f)
+        val angle = listOf(84.19562f, 78.76559f, 73.68576f)
+        val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, 1f)), positionAxes = booleanArrayOf(true, false, true), smoothing = 0.25f)
+        val r = Constraint("r", ConstraintType.ROTATION, 5, 1f, listOf(ConstraintSource(2, 1f)), smoothing = 0.25f)
+        val a = avatar(listOf(p, r), mapOf(4 to Transform(Vec3(0f, 2f, 0f)), 2 to Transform(Vec3(0f, 1f, 0f), yaw(90f))))
+        val s = Skinner(a)
+        s.update()
+        val solver = ConstraintSolver(a, s)
+        // 時間が経っていなければ動かない
+        solver.solveBeforeSprings()
+        close(Vec3(0f, 2f, 0f), s.at(4))
+        for (k in 0 until 3) {
+            s.resetToRest()
+            s.update()
+            solver.solveBeforeSprings(dt = 1f / 60f)
+            // 止めた y は今の値（2）のまま
+            close(Vec3(1f - dist[k], 2f, 0f), s.at(4))
+            val q = s.pose[5].r
+            val y = yaw(90f)
+            val dot = kotlin.math.abs(q.x * y.x + q.y * y.y + q.z * y.z + q.w * y.w).coerceAtMost(1f)
+            assertTrue(kotlin.math.abs(Math.toDegrees(2.0 * kotlin.math.acos(dot.toDouble())) - angle[k]) < 1e-3, "${angle[k]} と $q")
+        }
     }
 }

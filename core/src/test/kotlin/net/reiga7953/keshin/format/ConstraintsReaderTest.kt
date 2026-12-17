@@ -55,7 +55,10 @@ class ConstraintsReaderTest {
                         "axes" to arr(false, false, true), "aim" to arr(0, 1, 0), "worldUp" to "nodeRotation", "worldUpVector" to arr(1, 0, 0), "upNode" to "3-Spine",
                     ),
                     obj("name" to "Scale", "type" to "scale", "node" to "0-Hat", "weight" to 1, "sources" to arr(obj("node" to "4-Head", "weight" to 1))),
-                    obj("name" to "Move", "type" to "position", "node" to "0-Hat", "weight" to 0, "sources" to arr(obj("node" to "4-Head", "weight" to 0)), "offset" to arr(0, 0, 1), "localSpace" to true),
+                    obj(
+                        "name" to "Move", "type" to "position", "node" to "0-Hat", "weight" to 0, "sources" to arr(obj("node" to "4-Head", "weight" to 0)), "offset" to arr(0, 0, 1),
+                        "localSpace" to true, "smoothing" to 0.5,
+                    ),
                 ),
             )
         }
@@ -71,9 +74,11 @@ class ConstraintsReaderTest {
         assertEquals(Vec3.ONE, scale.scaleOffset)
         assertEquals(-1, scale.upNode)
         assertEquals(false, scale.localSpace)
+        assertEquals(0f, scale.smoothing)
         assertEquals(0f, move.weight)
         assertEquals(Vec3(0f, 0f, 1f), move.positionOffset)
         assertEquals(true, move.localSpace)
+        assertEquals(0.5f, move.smoothing)
     }
 
     @Test
@@ -110,6 +115,7 @@ class ConstraintsReaderTest {
                 obj("name" to "Aim", "type" to "aim", "node" to "4-Head", "weight" to 1, "sources" to arr(obj("node" to "7-LeftHand", "weight" to 1)), "worldUp" to "none", "localSpace" to true),
             )
         }
+        assertRejects("smoothing が範囲外です (-1.0)") { constraint(0)["smoothing"] = -1f }
         assertRejects("constraints.json が大きすぎます", KeshinLimits.DEFAULT.copy(maxConstraintsBytes = 16)) { }
     }
 }

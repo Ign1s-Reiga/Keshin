@@ -103,6 +103,8 @@ namespace Keshin.Format.Import
                 IsActive = Bool(o, "isActive", what),
             };
             c.LocalSpace = OptBool(o, "solveInLocalSpace", what);
+            // 負の値はなめらかにしないもの（0）とし、長すぎる値は constraints.json の上限に収める
+            c.Smoothing = Math.Clamp(OptFloat(o, "smoothing", what, 0f), 0f, 3600f);
             foreach (var item in Arr(o, "sources", what))
             {
                 var s = item as IDictionary<string, object?> ?? throw new ImportException($"{what}「{name}」の sources にオブジェクトではない値があります");

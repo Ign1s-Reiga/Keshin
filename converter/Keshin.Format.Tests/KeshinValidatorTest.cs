@@ -233,6 +233,7 @@ public class KeshinValidatorTest
         Rejects("コンストレイント 0 番の名前が空です", a => a.Constraints.Constraints[0].Name = "");
         Rejects("コンストレイント 0 番「HatPosition」のノードの番号 40 が範囲外です", a => a.Constraints.Constraints[0].Node = 40);
         Rejects("コンストレイント 0 番「HatPosition」の weight 1.5 が範囲外です（0～1）", a => a.Constraints.Constraints[0].Weight = 1.5f);
+        Rejects("コンストレイント 0 番「HatPosition」の smoothing -1 が範囲外です（0～3600）", a => a.Constraints.Constraints[0].Smoothing = -1f);
         Rejects("コンストレイント 0 番「HatPosition」に source がありません", a => a.Constraints.Constraints[0].Sources.Clear());
         Rejects("コンストレイント 0 番「HatPosition」の source が多すぎます（2 個。1 個まで）",
             a => a.Constraints.Constraints[0].Sources.Add(new ConstraintSource(3, 1f)), new KeshinLimits { MaxConstraintSources = 1 });

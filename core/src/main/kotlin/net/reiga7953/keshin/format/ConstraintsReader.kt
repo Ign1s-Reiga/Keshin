@@ -29,6 +29,7 @@ internal object ConstraintsReader {
         val node = c.namedRef("node", names, "ノード")
         val weight = c.float("weight", 0f..1f)
         val local = c.bool("localSpace", false)
+        val smoothing = c.floatOrNull("smoothing", 0f..MAX_SMOOTHING) ?: 0f
         val parent = type == ConstraintType.PARENT
         val list = c.array("sources")
         if (list.size == 0) reject("${list.path} が空です")
@@ -55,6 +56,7 @@ internal object ConstraintsReader {
                 restPosition = c.vec3OrNull("rest") ?: Vec3.ZERO,
                 positionOffset = c.vec3OrNull("offset") ?: Vec3.ZERO,
                 localSpace = local,
+                smoothing = smoothing,
             )
             ConstraintType.ROTATION -> Constraint(
                 name, type, node, weight, sources,
@@ -62,6 +64,7 @@ internal object ConstraintsReader {
                 restRotation = c.quat("rest"),
                 rotationOffset = c.quat("offset"),
                 localSpace = local,
+                smoothing = smoothing,
             )
             ConstraintType.SCALE -> Constraint(
                 name, type, node, weight, sources,
@@ -69,6 +72,7 @@ internal object ConstraintsReader {
                 restScale = c.vec3OrNull("rest") ?: Vec3.ONE,
                 scaleOffset = c.vec3OrNull("offset") ?: Vec3.ONE,
                 localSpace = local,
+                smoothing = smoothing,
             )
             ConstraintType.PARENT -> Constraint(
                 name, type, node, weight, sources,
@@ -77,6 +81,7 @@ internal object ConstraintsReader {
                 restPosition = c.vec3OrNull("restPosition") ?: Vec3.ZERO,
                 restRotation = c.quat("restRotation"),
                 localSpace = local,
+                smoothing = smoothing,
             )
             ConstraintType.AIM -> {
                 val worldUp = c.choiceOrNull("worldUp", WORLD_UPS) ?: WorldUp.SCENE
@@ -95,6 +100,7 @@ internal object ConstraintsReader {
                     worldUpVector = if (usesVector) c.nonZero("worldUpVector", Vec3.UP) else Vec3.UP,
                     upNode = if (usesNode) upNode().takeIf { it >= 0 } ?: reject("${c.at("upNode")} がありません") else -1,
                     localSpace = local,
+                    smoothing = smoothing,
                 )
             }
             ConstraintType.LOOK_AT -> Constraint(
@@ -104,6 +110,7 @@ internal object ConstraintsReader {
                 roll = c.floatOrNull("roll") ?: 0f,
                 upNode = upNode(),
                 localSpace = local,
+                smoothing = smoothing,
             )
         }
     }
@@ -132,4 +139,7 @@ internal object ConstraintsReader {
         "scene" to WorldUp.SCENE, "vector" to WorldUp.VECTOR, "node" to WorldUp.NODE,
         "nodeRotation" to WorldUp.NODE_ROTATION, "none" to WorldUp.NONE,
     )
+
+    /** なめらかさ（秒）の上限 */
+    const val MAX_SMOOTHING = 3600f
 }

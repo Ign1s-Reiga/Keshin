@@ -125,7 +125,7 @@ class AvatarDriver(val avatar: Avatar) {
         val physics = !springs.isEmpty
         val constrained = !constraints.isEmpty
         if (physics || constrained) skinned.skinner.update()
-        if (constrained) constraints.solveBeforeSprings(constraintActive)
+        if (constrained) constraints.solveBeforeSprings(dt, constraintActive)
         if (physics) springs.update(placement, dt, springActive)
         if (physics && constrained) {
             skinned.skinner.update()

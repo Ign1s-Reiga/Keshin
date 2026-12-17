@@ -10,6 +10,7 @@ import net.reiga7953.keshin.model.Constraint
 import net.reiga7953.keshin.model.ConstraintType
 import net.reiga7953.keshin.model.WorldUp
 import net.reiga7953.keshin.skin.Skinner
+import kotlin.math.exp
 
 /**
  * コンストレイント（constraints.json）を解く。Unity も VRChat も式を公開していないので、
@@ -22,6 +23,8 @@ import net.reiga7953.keshin.skin.Skinner
  *   前のフレームの最後の値から始める。Unity でも Transform は前のフレームの値のまま残る
  * - 解くかどうかは、呼ぶたびに渡す active（コンストレイントの番号 → 解くなら真）で決める。
  *   解かないコンストレイントのノードは、最後に解いた姿勢のまま（アニメーションが書いた成分はその値）
+ * - なめらかさ（smoothing、秒）があれば、今の姿勢から求めた値へ 1 − exp(−経過秒 ÷ smoothing) の割合だけ寄せる
+ *   （位置と拡大率は線形、回転は球面で補間。VRChat で測った決まり）。止めた成分はそのあと今の値に戻す
  */
 class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner) {
     private val list: List<Constraint> = avatar.constraints.list
@@ -41,6 +44,12 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
 
     /** 動かすノードの、前のフレームの最後の姿勢 */
     private val last = arrayOfNulls<Transform>(avatar.nodes.size)
+
+    /** このフレームの経過秒 */
+    private var dt = 0f
+
+    /** 解いているコンストレイントの、今の値から求めた値へ寄せる割合（なめらかさが無ければ 1） */
+    private var blend = 1f
 
     init {
         val rank = IntArray(avatar.nodes.size)
@@ -63,9 +72,13 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
 
     val isEmpty: Boolean get() = list.isEmpty()
 
-    /** 1 回目。[Skinner.pose] はアニメーションを当てたあと、[Skinner.globals] はその姿勢で計算したあとに呼ぶ */
-    fun solveBeforeSprings(active: (Int) -> Boolean = ALL_ACTIVE) {
+    /**
+     * 1 回目。[Skinner.pose] はアニメーションを当てたあと、[Skinner.globals] はその姿勢で計算したあとに呼ぶ。
+     * [dt] は前のフレームからの秒（なめらかさに使う）
+     */
+    fun solveBeforeSprings(dt: Float = 0f, active: (Int) -> Boolean = ALL_ACTIVE) {
         if (list.isEmpty()) return
+        this.dt = dt
         for (n in targets) {
             val held = held(n)
             if (held !== skinner.pose[n]) {
@@ -114,6 +127,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             if (!active(i)) continue
             val c = list[i]
             val pose = skinner.pose[c.node]
+            blend = if (c.smoothing > 0f) 1f - exp(-dt / c.smoothing) else 1f
             val solved = when (c.type) {
                 ConstraintType.POSITION -> position(c, pose)
                 ConstraintType.ROTATION -> rotation(c, pose)
@@ -149,7 +163,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             c.localSpace -> averagePosition(c) + c.positionOffset
             else -> toLocal(c.node, averagePosition(c)) + c.positionOffset
         }
-        return Transform(pick(pose.t, mix(c.restPosition, target, c.weight), c.positionAxes), pose.r, pose.s)
+        return Transform(finish(pose.t, mix(c.restPosition, target, c.weight), c.positionAxes), pose.r, pose.s)
     }
 
     private fun rotation(c: Constraint, pose: Transform): Transform {
@@ -159,7 +173,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             c.localSpace -> (average * c.rotationOffset).normalized()
             else -> (parentRotation(c.node).conjugate() * (average * c.rotationOffset)).normalized()
         }
-        return Transform(pose.t, pickRotation(pose.r, mix(c.restRotation, target, c.weight), c.rotationAxes), pose.s)
+        return Transform(pose.t, finish(pose.r, mix(c.restRotation, target, c.weight), c.rotationAxes), pose.s)
     }
 
     private fun scale(c: Constraint, pose: Transform): Transform {
@@ -178,7 +192,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             fun div(w: Float, o: Float, p: Float, cur: Float) = if (p < EPS) cur else w * o / p
             Vec3(div(world.x, c.scaleOffset.x, parent.x, pose.s.x), div(world.y, c.scaleOffset.y, parent.y, pose.s.y), div(world.z, c.scaleOffset.z, parent.z, pose.s.z))
         }
-        return Transform(pose.t, pose.r, pick(pose.s, mix(c.restScale, target, c.weight), c.scaleAxes))
+        return Transform(pose.t, pose.r, finish(pose.s, mix(c.restScale, target, c.weight), c.scaleAxes))
     }
 
     private fun parent(c: Constraint, pose: Transform): Transform {
@@ -200,8 +214,8 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             else -> (parentRotation(c.node).conjugate() * average).normalized()
         }
         return Transform(
-            pick(pose.t, mix(c.restPosition, t, c.weight), c.positionAxes),
-            pickRotation(pose.r, mix(c.restRotation, r, c.weight), c.rotationAxes),
+            finish(pose.t, mix(c.restPosition, t, c.weight), c.positionAxes),
+            finish(pose.r, mix(c.restRotation, r, c.weight), c.rotationAxes),
             pose.s,
         )
     }
@@ -236,10 +250,17 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             if (c.localSpace) (world * c.rotationOffset).normalized() else (parentRotation(c.node).conjugate() * (world * c.rotationOffset)).normalized()
         }
         val axes = if (c.type == ConstraintType.LOOK_AT) ALL else c.rotationAxes
-        return Transform(pose.t, pickRotation(pose.r, mix(c.restRotation, target, c.weight), axes), pose.s)
+        return Transform(pose.t, finish(pose.r, mix(c.restRotation, target, c.weight), axes), pose.s)
     }
 
     // ------------------------------------------------------------ 共通
+
+    /** なめらかさの分だけ今の値から寄せ、止めた成分を今の値に戻す */
+    private fun finish(current: Vec3, target: Vec3, axes: BooleanArray): Vec3 =
+        pick(current, if (blend >= 1f) target else current + (target - current) * blend, axes)
+
+    private fun finish(current: Quat, target: Quat, axes: BooleanArray): Quat =
+        pickRotation(current, if (blend >= 1f) target else Quat.slerp(current, target, blend), axes)
 
     /** source の重みの合計。重みは合計で割って使うので、負や 1 より大きい重みもそのまま足す */
     private fun weightSum(c: Constraint): Float = c.sources.sumOf { it.weight.toDouble() }.toFloat()

@@ -109,7 +109,7 @@ class CheckFileTest {
             skinner.resetToRest()
             skinner.update()
             val start = System.nanoTime()
-            solver.solveBeforeSprings(constraintActive)
+            solver.solveBeforeSprings(1f / 60f, constraintActive)
             sim.update(where, 1f / 60f, active)
             skinner.update()
             solver.solveAfterSprings(constraintActive)

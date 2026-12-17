@@ -71,6 +71,9 @@ namespace Keshin.Format.Import
             return f;
         }
 
+        /// <summary>無ければ <paramref name="fallback"/></summary>
+        public static float OptFloat(IDictionary<string, object?> o, string key, string what, float fallback) => o.ContainsKey(key) ? Float(o, key, what) : fallback;
+
         public static float[] Floats(IDictionary<string, object?> o, string key, int count, string what)
         {
             var a = Arr(o, key, what);

@@ -206,6 +206,7 @@ public class ConstraintsImportTest
     {
         var local = Rotation("Local", "Hat", "Head");
         local["solveInLocalSpace"] = true;
+        local["smoothing"] = 0.25f;
         var aim = Constraint("aim", "Aim", "Hat", "Head");
         aim["rotationAtRest"] = TestGltf.Numbers(0, 0, 0);
         aim["rotationOffset"] = TestGltf.Numbers(0, 0, 0);
@@ -218,6 +219,8 @@ public class ConstraintsImportTest
         var source = Parse(Rotation("Plain", "Hat", "Head"), local, aim);
         Assert.False(source.Constraints[0].Constraint.LocalSpace);
         Assert.True(source.Constraints[1].Constraint.LocalSpace);
+        Assert.Equal(0f, source.Constraints[0].Constraint.Smoothing);
+        Assert.Equal(0.25f, source.Constraints[1].Constraint.Smoothing);
 
         var avatar = new Avatar();
         avatar.Nodes.Add(new Node("Head"));
