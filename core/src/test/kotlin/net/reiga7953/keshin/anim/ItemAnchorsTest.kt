@@ -122,5 +122,73 @@ class ItemAnchorsTest {
         val a = TestAvatars.twoBone()
         val skinner = Skinner(a)
         assertFalse(ItemAnchors(a, HumanoidRig(a, skinner)).hand(skinner, true, FloatArray(12)))
+        assertFalse(ItemAnchors(a, HumanoidRig(a, skinner)).back(skinner, booleanArrayOf(true), FloatArray(12)))
+    }
+
+    /**
+     * 胸の後ろに 4 つの頂点。測るのは胸の骨に付き、腕の付け根の間の幅で、腕の付け根（1.3）から胴の上半分（1.1）までの高さにあるものだけ。
+     * 腰の骨に付いたもの・幅の外・低すぎるものは、もっと後ろにあっても使わない
+     */
+    private fun backAvatar(): Avatar {
+        val chest = 2
+        val hips = 0
+        val positions = floatArrayOf(
+            0f, 1.2f, -0.12f,
+            0f, 1.2f, -0.3f,
+            0.5f, 1.2f, -0.2f,
+            0f, 1.0f, -0.2f,
+        )
+        val joints = intArrayOf(chest, 0, 0, 0, hips, 0, 0, 0, chest, 0, 0, 0, chest, 0, 0, 0)
+        val weights = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f)
+        val prim = Primitive(0, positions, FloatArray(12), FloatArray(8), null, null, joints, weights, intArrayOf(0, 1, 2, 0, 2, 3), emptyList())
+        return TestAvatars.humanoid(prim)
+    }
+
+    @Test
+    fun theBackIsTheRearmostTorsoVertexAtShoulderHeight() {
+        val a = backAvatar()
+        val skinner = Skinner(a)
+        val rig = HumanoidRig(a, skinner)
+        skinner.update()
+        val out = FloatArray(12)
+        assertTrue(ItemAnchors(a, rig).back(skinner, booleanArrayOf(true), out))
+        assertNear(Vec3(0f, 1.3f, -0.12f), out, 0)
+        assertNear(Vec3(1f, 0f, 0f), out, 3)
+        assertNear(Vec3(0f, -1f, 0f), out, 6)
+        assertNear(Vec3(0f, 0f, -1f), out, 9)
+    }
+
+    /** 胸を前へ 30° 倒すと、原点と軸も胸の骨（高さ 1.15）のまわりで回る */
+    @Test
+    fun theBackFollowsTheChest() {
+        val a = backAvatar()
+        val skinner = Skinner(a)
+        val rig = HumanoidRig(a, skinner)
+        val world = Array(HumanBone.entries.size) { Quat.IDENTITY }
+        val deg30 = (PI / 6).toFloat()
+        world[HumanBone.CHEST.ordinal] = Quat.axisAngle(Vec3(1f, 0f, 0f), deg30)
+        rig.poseNormalized(world)
+        skinner.update()
+        val out = FloatArray(12)
+        assertTrue(ItemAnchors(a, rig).back(skinner, booleanArrayOf(true), out))
+        val c = kotlin.math.cos(deg30)
+        val s = kotlin.math.sin(deg30)
+        assertNear(Vec3(0f, 1.15f + 0.15f * c + 0.12f * s, 0.15f * s - 0.12f * c), out, 0)
+        assertNear(Vec3(0f, -c, -s), out, 6)
+        assertNear(Vec3(0f, s, -c), out, 9)
+    }
+
+    /** 頂点のあるメッシュが見えていなければ、胸の骨から肩幅の 1/4 だけ後ろ。見え方が変わると測り直す */
+    @Test
+    fun hiddenMeshesDoNotCount() {
+        val a = backAvatar()
+        val skinner = Skinner(a)
+        val anchors = ItemAnchors(a, HumanoidRig(a, skinner))
+        skinner.update()
+        val out = FloatArray(12)
+        assertTrue(anchors.back(skinner, booleanArrayOf(false), out))
+        assertNear(Vec3(0f, 1.3f, -0.09f), out, 0)
+        assertTrue(anchors.back(skinner, booleanArrayOf(true), out))
+        assertNear(Vec3(0f, 1.3f, -0.12f), out, 0)
     }
 }

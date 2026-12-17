@@ -1,6 +1,8 @@
 package net.reiga7953.keshin.anim
 
 import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.math.Mat4
+import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.skin.Skinner
@@ -17,6 +19,11 @@ import net.reiga7953.keshin.skin.Skinner
  * - 初期姿勢の骨の位置から、手の骨のローカルの原点と軸を一度だけ求め、毎フレーム手の骨の今の姿勢（[Skinner.globals]）で動かす
  * - 指の骨が無いときは、d を前腕の向き、f をモデルの前（初期姿勢の手のひらは下か内を向き、親指は前を向く）とし、
  *   中指の付け根の代わりに手首から前腕の長さの [HAND_LENGTH] 倍の所、手の幅の代わりに前腕の長さの [HAND_WIDTH] 倍を使う
+ *
+ * 背中（[back]）は、バニラの WingsLayer がエリトラを付ける所に当たる。バニラは体の上の端の背中の面の真ん中を原点にして、
+ * バニラのモデルの軸（x: 左、y: 下、z: 後ろ）で翼を置く。ここでは、腕の付け根（Upper Arm）の高さの背中の面の真ん中を、
+ * 胸の骨（Upper Chest、無ければ Chest、Spine）の回り方で回した軸と一緒に返す。バニラでは腕の付け根は体の上の端の 2 ピクセル下なので、
+ * 描く側がその分を戻す。背中の面の奥行きは、今見えているメッシュのうち胴の骨に付いた頂点の、初期姿勢での位置から測る（[back] の説明）
  */
 class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
     /** 手の骨のノードと、そのローカルの原点と軸 */
@@ -24,6 +31,48 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
 
     private val right: Hand? = hand(rig, rightHand = true)
     private val left: Hand? = hand(rig, rightHand = false)
+
+    /** 背中に使う胸の骨のノードと、その初期姿勢のモデル空間の行列。骨が無ければ -1 */
+    private val chestNode: Int
+    private val chestRest: Mat4?
+
+    /** 背中の原点の、左右と高さ（初期姿勢のモデル空間）と、奥行きを測る範囲（左右の幅の半分と、高さの下の端） */
+    private val backX: Float
+    private val backY: Float
+    private val backHalfWidth: Float
+    private val backBottom: Float
+
+    /** 頂点が見つからないときの背中の奥行き（初期姿勢のモデル空間の z） */
+    private val backFallbackZ: Float
+
+    /** メッシュごとの、胴の骨に付いた頂点の初期姿勢での位置（xyz の並び）。スキンの無いメッシュは空 */
+    private val torsoVertices: List<FloatArray>
+
+    /** 背中の原点を最後に決めたときのメッシュの見え方と、その原点（胸の骨のローカル） */
+    private var backVisible: BooleanArray? = null
+    private var backLocal: Vec3? = null
+
+    init {
+        val chestBone = listOf(HumanBone.UPPER_CHEST, HumanBone.CHEST, HumanBone.SPINE).firstOrNull { avatar.humanoid[it] >= 0 && rig.restMatrix(it) != null }
+        chestNode = chestBone?.let { avatar.humanoid[it] } ?: -1
+        chestRest = chestBone?.let { rig.restMatrix(it) }
+        val leftArm = rig.restPosition(HumanBone.LEFT_UPPER_ARM)
+        val rightArm = rig.restPosition(HumanBone.RIGHT_UPPER_ARM)
+        val hips = rig.restPosition(HumanBone.HIPS)
+        val chestPos = chestRest?.translation() ?: Vec3.ZERO
+        if (leftArm != null && rightArm != null) {
+            backX = (leftArm.x + rightArm.x) / 2
+            backY = (leftArm.y + rightArm.y) / 2
+            backHalfWidth = kotlin.math.abs(leftArm.x - rightArm.x) / 2
+        } else {
+            backX = chestPos.x
+            backY = chestPos.y
+            backHalfWidth = 0.15f
+        }
+        backBottom = backY - (backY - (hips?.y ?: (backY - 0.4f))) * 0.5f
+        backFallbackZ = chestPos.z - backHalfWidth * 0.5f
+        torsoVertices = torsoVertices(rig)
+    }
 
     /**
      * [skinner] の今の姿勢（update 済みの globals）での手の持ち物の座標。
@@ -42,6 +91,88 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
 
     private fun put(out: FloatArray, at: Int, v: Vec3) {
         out[at] = v.x; out[at + 1] = v.y; out[at + 2] = v.z
+    }
+
+    /**
+     * [skinner] の今の姿勢（update 済みの globals）での、エリトラを付ける背中の座標。[out] に原点の xyz と、
+     * バニラのモデルの軸（x: 左、y: 下、z: 後ろ）を胸の骨の回り方で回したものを順に 12 個入れる。胸の骨が無ければ false。
+     *
+     * 原点の奥行きは、[visible]（メッシュの番号ごとの見え方）で見えているメッシュのうち、いちばん強く付いた骨が胴（Spine・Chest・Upper Chest・肩）の頂点で、
+     * 腕の付け根の間の幅にあり、腕の付け根の高さから胴の上半分の高さまでにあるものの、初期姿勢でいちばん後ろの位置。
+     * 見え方が変わったときだけ測り直す
+     */
+    fun back(skinner: Skinner, visible: BooleanArray, out: FloatArray): Boolean {
+        val rest = chestRest ?: return false
+        if (chestNode < 0) return false
+        val local = backVisible?.takeIf { it.contentEquals(visible) }?.let { backLocal } ?: run {
+            var z = Float.POSITIVE_INFINITY
+            for ((m, verts) in torsoVertices.withIndex()) {
+                if (!visible.getOrElse(m) { true }) continue
+                var o = 0
+                while (o < verts.size) {
+                    val x = verts[o]; val y = verts[o + 1]
+                    if (kotlin.math.abs(x - backX) <= backHalfWidth && y <= backY && y >= backBottom && verts[o + 2] < z) z = verts[o + 2]
+                    o += 3
+                }
+            }
+            if (z == Float.POSITIVE_INFINITY) z = backFallbackZ
+            rest.inverse().transformPoint(Vec3(backX, backY, z)).also {
+                backVisible = visible.copyOf()
+                backLocal = it
+            }
+        }
+        val g = skinner.globals[chestNode]
+        val turn: Quat = (g.rotation() * rest.rotation().conjugate()).normalized()
+        put(out, 0, g.transformPoint(local))
+        put(out, 3, turn.rotate(Vec3(1f, 0f, 0f)))
+        put(out, 6, turn.rotate(Vec3(0f, -1f, 0f)))
+        put(out, 9, turn.rotate(Vec3(0f, 0f, -1f)))
+        return true
+    }
+
+    /** メッシュごとに、いちばん強く付いた骨が胴の骨の頂点を、初期姿勢へ変形した位置 */
+    private fun torsoVertices(rig: HumanoidRig): List<FloatArray> {
+        val torso = HashSet<Int>()
+        for (b in listOf(HumanBone.SPINE, HumanBone.CHEST, HumanBone.UPPER_CHEST, HumanBone.LEFT_SHOULDER, HumanBone.RIGHT_SHOULDER)) {
+            avatar.humanoid[b].takeIf { it >= 0 }?.let { torso += it }
+        }
+        if (torso.isEmpty()) return avatar.meshes.map { FloatArray(0) }
+        // 初期姿勢のノードのモデル空間の行列
+        val nodes = avatar.nodes
+        val globals = arrayOfNulls<Mat4>(nodes.size)
+        for (i in avatar.nodeOrder) {
+            val p = nodes[i].parent
+            globals[i] = if (p < 0) nodes[i].rest.toMatrix() else globals[p]!! * nodes[i].rest.toMatrix()
+        }
+        return avatar.meshes.map { mesh ->
+            val skin = avatar.skins.getOrNull(mesh.skin) ?: return@map FloatArray(0)
+            val joints = Array(skin.joints.size) { j -> globals[skin.joints[j]]!! * skin.inverseBind[j] }
+            val out = ArrayList<Float>()
+            val blended = FloatArray(16)
+            for (prim in mesh.primitives) {
+                val js = prim.joints ?: continue
+                val ws = prim.weights ?: continue
+                for (v in 0 until prim.vertexCount) {
+                    var best = -1
+                    var bestW = 0f
+                    for (k in 0 until 4) if (ws[v * 4 + k] > bestW) { bestW = ws[v * 4 + k]; best = js[v * 4 + k] }
+                    if (best < 0 || skin.joints[best] !in torso) continue
+                    java.util.Arrays.fill(blended, 0f)
+                    for (k in 0 until 4) {
+                        val w = ws[v * 4 + k]
+                        if (w == 0f) continue
+                        val jm = joints[js[v * 4 + k]].m
+                        for (e in 0 until 16) blended[e] += jm[e] * w
+                    }
+                    val p = prim.positions
+                    val x = p[v * 3]; val y = p[v * 3 + 1]; val z = p[v * 3 + 2]
+                    out += blended[0] * x + blended[4] * y + blended[8] * z + blended[12]
+                    out += blended[1] * x + blended[5] * y + blended[9] * z + blended[13]
+                    out += blended[2] * x + blended[6] * y + blended[10] * z + blended[14]
+                }
+            }
+            out.toFloatArray()
+        }
     }
 
     private fun hand(rig: HumanoidRig, rightHand: Boolean): Hand? {

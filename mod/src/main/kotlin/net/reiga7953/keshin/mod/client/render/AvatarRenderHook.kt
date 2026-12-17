@@ -10,6 +10,7 @@ import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.LoadedAvatar
+import net.reiga7953.keshin.mod.mixin.LivingEntityRendererAccessor
 import net.reiga7953.keshin.model.AlphaMode
 import net.reiga7953.keshin.model.Material
 import net.reiga7953.keshin.scale.HeightScale
@@ -20,6 +21,8 @@ import net.minecraft.client.model.effects.SpearAnimations
 import net.minecraft.client.renderer.SubmitNodeCollector
 import net.minecraft.client.renderer.entity.LivingEntityRenderer
 import net.minecraft.client.renderer.entity.layers.CustomHeadLayer
+import net.minecraft.client.renderer.entity.layers.RenderLayer
+import net.minecraft.client.renderer.entity.layers.WingsLayer
 import net.minecraft.client.renderer.entity.state.AvatarRenderState
 import net.minecraft.client.renderer.rendertype.RenderType
 import net.minecraft.client.renderer.texture.OverlayTexture
@@ -46,6 +49,7 @@ import org.joml.Vector3f
  * バニラの体（isInvisible）と重ね描き（防具・持ち物・マント。isSpectator で止まる）だけを止める。
  * 名前タグ・紐・影はバニラがそのまま出す。
  * 持ち物はバニラの代わりにアバターの手に付けて出す（[submitHeldItems]）。透明なプレイヤーも、バニラと同じく持ち物だけは見せる。
+ * エリトラの翼も、バニラの重ね描き（WingsLayer）をアバターの背中に合わせて出す（[submitWings]）。
  * 体の置き方（泳ぐ・エリトラ・激流・倒れるなど）と、物を使うあいだ・泳ぐ・エリトラの手足の角度は、バニラが決めたものを写す（[VanillaBody]）。
  * 一人称の素手の腕は、バニラの腕の代わりにアバターの腕を出す（[onRenderHand]）。
  * 変換シェーダー（[ConvertedAvatar]）で描かないマテリアルは自前のシェーダー（[AvatarRenderTypes]）で描き、頂点の色にはマテリアルの番号を入れる。
@@ -80,7 +84,7 @@ object AvatarRenderHook {
         state.isInvisible = true
         state.isInvisibleToPlayer = true
         state.isSpectator = true
-        if (invisible && state.rightHandItemState.isEmpty && state.leftHandItemState.isEmpty) return
+        if (invisible && state.rightHandItemState.isEmpty && state.leftHandItemState.isEmpty && state.chestEquipment.isEmpty) return
         // 変換シェーダーは接線を使う（用意しているあいだから変形しておく）
         avatar.driver.skinned.skinTangents = avatar.wantsConverted
         avatar.vanilla.read(state)
@@ -94,6 +98,7 @@ object AvatarRenderHook {
         applyModelTransform(poseStack, avatar, avatar.vanilla.body)
         if (!invisible) submit(avatar, state, poseStack, e.submitNodeCollector)
         submitHeldItems(avatar, state, poseStack, e.submitNodeCollector)
+        submitWings(avatar, state, e.renderer, poseStack, e.submitNodeCollector)
         poseStack.popPose()
     }
 
@@ -155,8 +160,21 @@ object AvatarRenderHook {
     /** バニラのモデルで、頭の付け根から顔の面までの奥行き（頭は 8 ピクセル角） */
     private const val VANILLA_FACE_FRONT = 4f / 16f
 
+    /** バニラのモデルで、体の上の端から腕の付け根までの高さ */
+    private const val VANILLA_ARM_BELOW_NECK = 2f / 16f
+
+    /** バニラのモデルで、体の真ん中から背中の面までの奥行き（体は 4 ピクセルの厚み） */
+    private const val VANILLA_BACK = 2f / 16f
+
+    /** バニラのエリトラのモデルが、しゃがんだとき翼を下げる高さ（ElytraModel） */
+    private const val VANILLA_ELYTRA_CROUCH_DROP = 3f / 16f
+
     /** 持ち物の座標（[net.reiga7953.keshin.anim.ItemAnchors.hand] の結果）を受け取る作業用の配列。描画スレッドだけで使う */
     private val grip = FloatArray(12)
+
+    /** 最後に翼を探したプレイヤーの描画と、その翼の重ね描き（資源の読み直しで描画が作り直されたら探し直す） */
+    private var wingsRenderer: Any? = null
+    private var wingsLayer: WingsLayer<*, *>? = null
 
     /**
      * 変形した頂点を、プリミティブ（通し番号）ごとにマテリアルの描画の種類で出す。
@@ -246,6 +264,37 @@ object AvatarRenderHook {
         poseStack.translate((if (arm == HumanoidArm.LEFT) -2.5f else 2.5f) / 16f, -0.0625f, 0f)
         state.heldOnHead.submit(poseStack, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor)
         poseStack.popPose()
+    }
+
+    /**
+     * エリトラの翼を背中に出す。バニラの WingsLayer は、体の上の端の真ん中（バニラのモデルの原点）から背中の面へずらして翼を置く。
+     * アバターの背中の座標（[net.reiga7953.keshin.anim.ItemAnchors.back]。腕の付け根の高さの背中の面）をバニラのモデルの原点へ戻してから、
+     * そのまま WingsLayer に描かせる（翼の広げ方・テクスチャ・マントの絵もバニラのまま）。
+     * しゃがんだときにバニラの翼が下がる分は、アバターの胸の骨がもう下がっているので打ち消す
+     */
+    private fun submitWings(avatar: LoadedAvatar, state: AvatarRenderState, renderer: Any, poseStack: PoseStack, collector: SubmitNodeCollector) {
+        if (state.chestEquipment.isEmpty) return
+        val layer = wings(renderer) ?: return
+        val driver = avatar.driver
+        if (!driver.anchors.back(driver.skinned.skinner, driver.skinned.meshVisible, grip)) return
+        val g = grip
+        val k = VANILLA_MODEL_SCALE / HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
+        poseStack.pushPose()
+        poseStack.translate(g[0], g[1], g[2])
+        poseStack.mulPose(Matrix4f(g[3], g[4], g[5], 0f, g[6], g[7], g[8], 0f, g[9], g[10], g[11], 0f, 0f, 0f, 0f, 1f))
+        poseStack.scale(k, k, k)
+        poseStack.translate(0f, -VANILLA_ARM_BELOW_NECK - (if (state.isCrouching) VANILLA_ELYTRA_CROUCH_DROP else 0f), -VANILLA_BACK)
+        @Suppress("UNCHECKED_CAST")
+        (layer as RenderLayer<AvatarRenderState, *>).submit(poseStack, collector, state.lightCoords, state, state.yRot, state.xRot)
+        poseStack.popPose()
+    }
+
+    private fun wings(renderer: Any): WingsLayer<*, *>? {
+        if (wingsRenderer !== renderer) {
+            wingsRenderer = renderer
+            wingsLayer = (renderer as? LivingEntityRendererAccessor)?.`keshin$layers`()?.firstNotNullOfOrNull { it as? WingsLayer<*, *> }
+        }
+        return wingsLayer
     }
 
     /**
