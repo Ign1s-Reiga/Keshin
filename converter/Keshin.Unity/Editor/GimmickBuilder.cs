@@ -52,6 +52,7 @@ namespace Keshin.Unity
         private int missingPaths;
         private int morphsByCrc;
         private int springTracks;
+        private int overlappingCurves;
 
         private GimmickBuilder(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, List<string> warnings)
         {
@@ -417,7 +418,7 @@ namespace Keshin.Unity
             }
             if (b.type == typeof(GameObject) && prop == "m_IsActive")
             {
-                clip.Tracks.Add(new K.Track(K.TrackKind.Active, node, Steps(curve)));
+                Add(clip, new K.Track(K.TrackKind.Active, node, Steps(curve)));
                 return;
             }
             if (b.type == typeof(Transform))
@@ -438,7 +439,7 @@ namespace Keshin.Unity
                     DropCurve(b);
                     return;
                 }
-                clip.Tracks.Add(new K.Track(map.Value.Kind, node, Keys(curve, map.Value.Flip ? -1f : 1f)) { Component = c });
+                Add(clip, new K.Track(map.Value.Kind, node, Keys(curve, map.Value.Flip ? -1f : 1f)) { Component = c });
                 return;
             }
             if (prop == "m_Enabled" && !typeof(Renderer).IsAssignableFrom(b.type))
@@ -448,8 +449,7 @@ namespace Keshin.Unity
                 if (target != null && springOf.TryGetValue(target, out var spring))
                 {
                     var s = reader.Avatar.Springs.Springs[spring];
-                    clip.Tracks.Add(new K.Track(K.TrackKind.SpringEnabled, s.Owner >= 0 ? s.Owner : s.Root, Steps(curve)) { Spring = spring });
-                    springTracks++;
+                    if (Add(clip, new K.Track(K.TrackKind.SpringEnabled, s.Owner >= 0 ? s.Owner : s.Root, Steps(curve)) { Spring = spring })) springTracks++;
                     return;
                 }
                 var kind = target != null ? $"{target.GetType().Name}.m_Enabled" : $"{b.type.Name}.m_Enabled（部品が決まらない）";
@@ -465,7 +465,7 @@ namespace Keshin.Unity
             }
             if (prop == "m_Enabled")
             {
-                clip.Tracks.Add(new K.Track(K.TrackKind.RendererEnabled, node, Steps(curve)));
+                Add(clip, new K.Track(K.TrackKind.RendererEnabled, node, Steps(curve)));
                 return;
             }
             if (prop.StartsWith("blendShape.", StringComparison.Ordinal))
@@ -479,10 +479,27 @@ namespace Keshin.Unity
                 var weight = reader.MorphFrameWeights[renderer][morph];
                 var track = new K.Track(K.TrackKind.Morph, node, Keys(curve, 1f / (weight > 0f ? weight : 100f))) { Morph = morph };
                 for (var i = 1; i < track.Keys.Length; i += 4) track.Keys[i] = Mathf.Clamp01(track.Keys[i]);
-                clip.Tracks.Add(track);
+                Add(clip, track);
                 return;
             }
             DropCurve(b);
+        }
+
+        /// <summary>
+        /// トラックを入れる。キーの時刻が増えていく順でなければ入れずに偽を返す（取り出したアバターのクリップには、同じ時刻にキーが 2〜3 個並ぶ曲線がある。
+        /// gimmick.json は同じ時刻のキーを書けず、そのとき Unity がどの値を使うかも確かめていないので、そういう曲線は捨てる）
+        /// </summary>
+        private bool Add(K.AnimClip clip, K.Track track)
+        {
+            var keys = track.Keys;
+            for (var i = 4; i < keys.Length; i += 4)
+            {
+                if (keys[i] > keys[i - 4]) continue;
+                overlappingCurves++;
+                return false;
+            }
+            clip.Tracks.Add(track);
+            return true;
         }
 
         /// <summary>メッシュのシェイプキーの番号。名前で無ければ <c>path_0x&lt;名前の CRC32&gt;_…</c> として 1 つだけ合うものを探す。無ければ -1</summary>
@@ -805,6 +822,7 @@ namespace Keshin.Unity
             if (fx.ResolvedByCrc > 0) warnings.Add($"名前が戻っていない道筋（path_0x…）{fx.ResolvedByCrc} 個を、階層の道筋の CRC32 で戻しました");
             if (morphsByCrc > 0) warnings.Add($"名前が戻っていないシェイプキー（blendShape.path_0x…）の曲線 {morphsByCrc} 本を、シェイプキーの名前の CRC32 で戻しました");
             if (springTracks > 0) warnings.Add($"PhysBone の有効・無効の曲線 {springTracks} 本を、揺れものの有効・無効にしました");
+            if (overlappingCurves > 0) warnings.Add($"同じ時刻にキーが並ぶ曲線 {overlappingCurves} 本は捨てました（そのときに Unity が使う値を確かめていないため）");
             if (missingPaths > 0) warnings.Add($"FX のクリップの曲線 {missingPaths} 本は、指す物体がアバターに無いので捨てました（VRChat でも何も起きません）");
             if (droppedCurves.Count > 0)
             {
