@@ -157,4 +157,44 @@ class HandShapesTest {
         driver.setGesture(9)
         assertEquals(7, driver.gesture)
     }
+
+    /** 持ち物を持つ手は、ジェスチャーなしならグーの手の形へ寄せる。ジェスチャーの値は変えず、選んだジェスチャーがあればそちらを出す */
+    @Test
+    fun aHoldingHandMakesAFistOnlyWithoutAGesture() {
+        val a = avatar(shapes)
+        val s = Skinner(a)
+        val clock = Clock()
+        val hands = HandShapes(a, HumanoidRig(a, s), null, clock::nanos)
+        hands.apply(s)
+        hands.setHolding(leftHolding = true, rightHolding = false)
+        clock.seconds = 0.05
+        s.resetToRest()
+        hands.apply(s)
+        close(deg(30f), s.pose[5].r)
+        assertEquals(0, hands.leftGesture)
+        clock.seconds = 0.2
+        s.resetToRest()
+        hands.apply(s)
+        close(deg(60f), s.pose[5].r)
+        // 選んだジェスチャーは持ち物より先
+        hands.set(2, 0)
+        clock.seconds = 0.5
+        s.resetToRest()
+        hands.apply(s)
+        close(deg(-20f), s.pose[5].r)
+        // ジェスチャーを戻すと、また握る
+        hands.set(0, 0)
+        clock.seconds = 1.0
+        s.resetToRest()
+        hands.apply(s)
+        close(deg(60f), s.pose[5].r)
+        // 離すと、指は体のモーションのまま
+        hands.setHolding(leftHolding = false, rightHolding = false)
+        clock.seconds = 2.0
+        s.resetToRest()
+        hands.apply(s)
+        close(Quat.IDENTITY, s.pose[5].r)
+        // 右手はグーの手の形を持つが、持っていないので変えない
+        close(Quat.IDENTITY, s.pose[10].r)
+    }
 }

@@ -36,7 +36,7 @@ data class BuiltinInput(
  *
  * 1. 体のモーション（状態に合わせて同梱のモーションを混ぜ、頭の向きと腕振りを重ねる）。しゃがんでいて寝姿勢があれば、体全体を寝姿勢にする
  * 2. 体のエモート（手を振るなど）で一部のボーンを上書き
- * 3. 手の形（ジェスチャーに合わせて指の骨を上書き。手の形を持つアバターだけ）
+ * 3. 手の形（ジェスチャーと持ち物に合わせて指の骨を上書き。手の形を持つアバターだけ）
  * 4. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
  * 5. コンストレイント（1 回目。ノードかその祖先が隠れているものは解かない）
  * 6. 揺れもの（ここまでの姿勢を元の姿勢として動かす。部品が無効か、部品を持つ物体が隠れているものは止める）
@@ -118,6 +118,7 @@ class AvatarDriver(val avatar: Avatar) {
         poses.apply(skinned.skinner)
         emotes.update(dt)
         emotes.apply()
+        hands.setHolding(motion.holdingLeft, motion.holdingRight)
         hands.apply(skinned.skinner)
         g.applyBones(skinned.skinner)
 

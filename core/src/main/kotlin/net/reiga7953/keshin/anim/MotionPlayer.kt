@@ -37,6 +37,9 @@ data class MotionInput(
     /** 0..1。攻撃・使用の腕振り */
     val attackProgress: Float = 0f,
     val rightHanded: Boolean = true,
+    /** 右手・左手に持ち物を持っている（ジェスチャーなしの手をグーにする。[HandShapes.setHolding]） */
+    val holdingRight: Boolean = false,
+    val holdingLeft: Boolean = false,
 )
 
 /**

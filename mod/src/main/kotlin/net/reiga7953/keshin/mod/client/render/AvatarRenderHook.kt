@@ -108,6 +108,8 @@ object AvatarRenderHook {
         val right = player.mainArm == HumanoidArm.RIGHT
         val arm = avatar.firstPersonArm(right) ?: return
         e.isCanceled = true
+        // 三人称で描かないあいだも、持ち物を持つ手のグーを今の持ち物に合わせる（描く主の手は素手）
+        avatar.driver.hands.setHolding(!player.getItemHeldByArm(HumanoidArm.LEFT).isEmpty, !player.getItemHeldByArm(HumanoidArm.RIGHT).isEmpty)
         arm.pose(avatar.eyeHeight, e.swingProgress, avatar.driver.hands.firstPersonFingers(right))
         val poseStack = e.poseStack
         poseStack.pushPose()
@@ -321,6 +323,8 @@ object AvatarRenderHook {
             forwardSpeed = forward.toFloat(),
             attackProgress = player.getAttackAnim(partialTick),
             rightHanded = player.mainArm == HumanoidArm.RIGHT,
+            holdingRight = !player.getItemHeldByArm(HumanoidArm.RIGHT).isEmpty,
+            holdingLeft = !player.getItemHeldByArm(HumanoidArm.LEFT).isEmpty,
         )
     }
 

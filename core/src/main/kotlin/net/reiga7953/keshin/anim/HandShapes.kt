@@ -13,6 +13,8 @@ import net.reiga7953.keshin.skin.Skinner
  * - 三人称（[apply]）: 体のモーションとエモートの後に、その手の指の骨のローカルの回転を手の形にする。手の形はこのアバターに当てて取り出した回転なので、そのまま置く
  * - ジェスチャーが変わったら（[set]）、そのときの指の回転から [FADE] 秒で次の手の形へ寄せる（VRChat の Gesture レイヤーの切り替えと同じ長さ）
  * - 手の形が無いジェスチャーでは、指は体のモーションのまま。手の形を 1 つも持たない手は何も変えない
+ * - 持ち物を持っている手（[setHolding]）は、ジェスチャーが 0（なし）なら「グー」（ジェスチャー 1）の手の形にする。その手の形が無ければ何もしない。
+ *   ジェスチャーそのもの（[leftGesture]・[rightGesture]。表情に使う）は変えない
  * - 一人称の腕（[FirstPersonArm]）には、同じ寄せ方で T ポーズを基準にした回転を渡す（[firstPersonFingers]）。手の形が無ければ待機のモーション [idle] の最初の姿勢
  * - 寄せる時間は [clock]（ナノ秒）で測る。一人称のときは三人称の姿勢を計算しないので、フレームの経過時間ではなく時刻で決める
  */
@@ -31,7 +33,14 @@ class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle:
 
         val isEmpty: Boolean get() = local.all { it == null }
 
+        /** 選んでいるジェスチャー */
         var gesture = 0
+
+        /** 持ち物を持っている */
+        var holding = false
+
+        /** 今出している手の形（ジェスチャーの番号。持ち物を持っていればグーのこともある） */
+        var shown = 0
         var changedAt = Long.MIN_VALUE
 
         /** 寄せ始めの回転。三人称は最後に [apply] で置いた回転、一人称はそのときの寄せた結果 */
@@ -50,7 +59,7 @@ class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle:
         }
 
         fun normalizedAt(k: Int, w: Float): Quat {
-            val target = normalized[gesture]?.get(k) ?: idleNormalized[k]
+            val target = normalized[shown]?.get(k) ?: idleNormalized[k]
             val from = fromNormalized[k] ?: return target
             return if (w >= 1f) target else Quat.slerp(from, target, w)
         }
@@ -80,16 +89,30 @@ class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle:
     /** ジェスチャーを変える。変わった手は、今の指の回転から [FADE] 秒で次の手の形へ寄せる */
     fun set(leftGesture: Int, rightGesture: Int) {
         val now = clock()
-        change(left, leftGesture.coerceIn(0, GESTURES - 1), now)
-        change(right, rightGesture.coerceIn(0, GESTURES - 1), now)
+        left.gesture = leftGesture.coerceIn(0, GESTURES - 1)
+        right.gesture = rightGesture.coerceIn(0, GESTURES - 1)
+        show(left, now)
+        show(right, now)
     }
 
-    private fun change(side: Side, gesture: Int, now: Long) {
-        if (side.gesture == gesture) return
+    /** それぞれの手が持ち物を持っているか。持ち始め・離したときも、ジェスチャーを変えたときと同じく寄せる */
+    fun setHolding(leftHolding: Boolean, rightHolding: Boolean) {
+        if (left.holding == leftHolding && right.holding == rightHolding) return
+        val now = clock()
+        left.holding = leftHolding
+        right.holding = rightHolding
+        show(left, now)
+        show(right, now)
+    }
+
+    /** 出す手の形を決め直す。変わったら、今の指の回転から [FADE] 秒で寄せる */
+    private fun show(side: Side, now: Long) {
+        val shape = if (side.gesture == 0 && side.holding && side.local[FIST] != null) FIST else side.gesture
+        if (side.shown == shape) return
         val w = side.weight(now)
         for (k in side.bones.indices) side.fromNormalized[k] = side.normalizedAt(k, w)
         side.appliedLocal.copyInto(side.fromLocal)
-        side.gesture = gesture
+        side.shown = shape
         side.changedAt = now
     }
 
@@ -99,7 +122,7 @@ class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle:
         for (side in sides) {
             if (side.isEmpty) continue
             val w = side.weight(now)
-            val shape = side.local[side.gesture]
+            val shape = side.local[side.shown]
             for (k in side.bones.indices) {
                 val node = side.nodes[k]
                 val cur = skinner.pose[node]
@@ -126,6 +149,9 @@ class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle:
 
     companion object {
         const val GESTURES = 8
+
+        /** 「グー」のジェスチャー。持ち物を持っている手に使う */
+        const val FIST = 1
 
         /** 手の形を切り替える時間（秒） */
         const val FADE = 0.1f
