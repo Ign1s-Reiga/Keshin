@@ -35,8 +35,8 @@ internal object ConstraintsReader {
         val list = c.array("sources")
         if (list.size == 0 && !freeze) reject("${list.path} が空です")
         val sources = list.limit(limits.maxConstraintSources, " source ").objects().map { s ->
+            // 自分のノードも指せる（そのときの今の姿勢を使う。前のフレームの結果へ寄せる仕掛けに使われる）
             val n = s.namedRef("node", names, "ノード")
-            if (n == node) reject("${s.at("node")} に自分のノードは指せません")
             ConstraintSource(
                 n,
                 s.float("weight"),

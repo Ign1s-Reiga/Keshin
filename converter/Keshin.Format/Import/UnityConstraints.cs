@@ -14,6 +14,7 @@ namespace Keshin.Format.Import
     /// roll はそのまま（Unity の LookRotation × AngleAxis(−roll, 前) は、右手系では前の軸の周りに +roll）</item>
     /// <item>入れるのは、有効で、物体が表示中で、Is Active が真のものだけ。Lock は見ない</item>
     /// <item>アバターの外にあるか glb に見つからない source は外し、残りが無ければコンストレイントごと入れない</item>
+    /// <item>自分の物体を指す source はそのまま入れる（今の姿勢を使う。前のフレームの結果へ寄せる仕掛けに使われる）</item>
     /// <item>VRChat Constraints は、Unity のコンストレイントと同じ形の木に、VRChat だけの欄（solveInLocalSpace など。無ければ偽か 0）を足して書く。
     /// ローカルで解く、World Up が None の Aim Constraint は、VRChat の計算が分からないので入れない</item>
     /// </list>
@@ -208,7 +209,7 @@ namespace Keshin.Format.Import
                 foreach (var s in e.Sources)
                 {
                     var node = Find(s.Node);
-                    if (node < 0 || node == c.Node)
+                    if (node < 0)
                     {
                         lostSources++;
                         continue;

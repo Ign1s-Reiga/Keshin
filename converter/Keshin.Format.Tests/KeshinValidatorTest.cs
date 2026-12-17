@@ -251,7 +251,7 @@ public class KeshinValidatorTest
         });
         Rejects("コンストレイント 0 番「HatPosition」の source が多すぎます（2 個。1 個まで）",
             a => a.Constraints.Constraints[0].Sources.Add(new ConstraintSource(3, 1f)), new KeshinLimits { MaxConstraintSources = 1 });
-        Rejects("コンストレイント 0 番「HatPosition」の source の 0 番目が自分のノードを指しています", a => a.Constraints.Constraints[0].Sources[0].Node = 6);
+        Accepts(a => a.Constraints.Constraints[0].Sources[0].Node = a.Constraints.Constraints[0].Node);
         Rejects("コンストレイント 0 番「HatPosition」の source の 0 番目の weight が実数ではありません", a => a.Constraints.Constraints[0].Sources[0].Weight = float.PositiveInfinity);
         Rejects("コンストレイント 0 番「HatPosition」の位置の成分が 3 つの真偽ではありません", a => a.Constraints.Constraints[0].PositionAxes = new[] { true });
         Rejects("コンストレイント 1 番「HairRotation」の rest の回転が正しいクォータニオンではありません", a => a.Constraints.Constraints[1].RestRotation = new Quaternion(0, 0, 0, 0));

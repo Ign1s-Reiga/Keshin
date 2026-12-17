@@ -731,7 +731,8 @@ namespace Keshin.Format.Writing
                     {
                         var s = c.Sources[k];
                         var sw = $"{what}の source の {k} 番目";
-                        if (Index($"{sw}のノード", s.Node, a.Nodes.Count, "ノード") && nodeOk && s.Node == c.Node) Problem($"{sw}が自分のノードを指しています");
+                        // 自分のノードも指せる（今の姿勢を使う）
+                        Index($"{sw}のノード", s.Node, a.Nodes.Count, "ノード");
                         // source の重みは合計で割って使うので、負や 1 より大きい値も許す（Unity のデータにある）
                         Number($"{sw}の weight", s.Weight);
                         if (c.Type != ConstraintType.Parent) continue;

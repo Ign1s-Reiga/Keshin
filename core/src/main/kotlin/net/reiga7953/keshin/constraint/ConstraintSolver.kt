@@ -28,6 +28,7 @@ import kotlin.math.exp
  *   （位置と拡大率は線形、回転は球面で補間。VRChat で測った決まり）。止めた成分はそのあと今の値に戻す
  * - freezeToWorld のものは、初めて解いたときのノードの世界の姿勢を覚え、その後はずっとそこに置く（隠れて出直しても覚え直さない）。
  *   source・weight・rest は使わず、なめらかさと止めた成分は効く（VRChat で測った決まり）。世界の姿勢は [Placement] で求める
+ * - source が自分のノードなら、解く前の今の姿勢を使う（Unity と VRChat で測った決まり。前のフレームの結果へ寄せる仕掛けになる）
  */
 class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner) {
     private val list: List<Constraint> = avatar.constraints.list

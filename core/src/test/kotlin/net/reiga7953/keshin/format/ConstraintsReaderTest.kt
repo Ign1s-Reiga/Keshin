@@ -98,7 +98,6 @@ class ConstraintsReaderTest {
         assertRejects("name が空です") { constraint(0)["name"] = "" }
         assertRejects("sources が空です") { constraint(0)["sources"] = arr() }
         assertRejects("sources の source が多すぎます", KeshinLimits.DEFAULT.copy(maxConstraintSources = 1)) { constraint(1) }
-        assertRejects("node に自分のノードは指せません") { constraint(0).a("sources").at(0)["node"] = "0-Hat" }
         assertRejects("upNode に自分のノードは指せません") { constraint(1)["upNode"] = "4-Head" }
         assertRejects("rotationAxes の要素は 3 個です") { constraint(0)["rotationAxes"] = arr(true, false) }
         assertRejects("rotation が単位クォータニオンではありません") { constraint(0).a("sources").at(0)["rotation"] = arr(0, 0, 0, 2) }

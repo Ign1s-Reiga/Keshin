@@ -359,4 +359,34 @@ class ConstraintSolverTest {
         solver.solveBeforeSprings()
         close(Vec3(0.5f, 0.5f, 0.5f), s.pose[4].s)
     }
+
+    @Test
+    fun aSourceOnItsOwnNodeUsesThePoseBeforeSolving() {
+        // child（driven の子、(0, 0, 1)）を、自分と a（(4, 0, 0)、90° 回っている）の平均に置く。毎フレーム a へ半分ずつ寄る
+        val pc = Constraint("pc", ConstraintType.PARENT, 5, 1f, listOf(ConstraintSource(5, 1f), ConstraintSource(1, 1f)))
+        val a = avatar(listOf(pc), mapOf(1 to Transform(Vec3(4f, 0f, 0f), yaw(90f))))
+        val s = Skinner(a)
+        val solver = ConstraintSolver(a, s)
+        fun frame(edit: Skinner.() -> Unit = {}) {
+            s.resetToRest()
+            s.edit()
+            s.update()
+            solver.solveBeforeSprings()
+        }
+        // Unity と VRChat で測った向き（45°、67.5°、78.75°）
+        for ((k, y) in listOf(45f, 67.5f, 78.75f).withIndex()) {
+            frame()
+            val z = 1f / (2 shl k)
+            close(Vec3(4f - 4f / (2 shl k), 0f, z), s.at(5))
+            close(yaw(y), s.pose[5].r)
+        }
+        // 親（driven）が動くと、自分の今の位置は親について動く（局所の値が残っている）
+        frame { pose[4] = Transform(Vec3(0f, 0f, 2f)) }
+        close(Vec3(3.75f, 0f, 1.0625f), s.at(5))
+        close(yaw(84.375f), s.pose[5].r)
+        // アニメーションが位置を書けば、その値を使う
+        frame { pose[4] = Transform(Vec3(0f, 0f, 2f)); pose[5] = Transform(Vec3(-10f, 0f, 0f)) }
+        close(Vec3(-3f, 0f, 1f), s.at(5))
+        close(yaw(87.1875f), s.pose[5].r)
+    }
 }

@@ -149,13 +149,14 @@ public class ConstraintsImportTest
         Assert.Equal(new[] { "Follow", "Look" }, avatar.Constraints.Constraints.Select(c => c.Name));
         var follow = avatar.Constraints.Constraints[0];
         Assert.Equal(3, follow.Node);
-        Assert.Equal(new[] { 2, 1 }, follow.Sources.Select(s => s.Node));
+        // 自分（Hat）を指す source は残す
+        Assert.Equal(new[] { 2, 3, 1 }, follow.Sources.Select(s => s.Node));
         Close(new Vector3(0, 1, 0), follow.Sources[0].Position);
-        Close(new Vector3(0, 2, 0), follow.Sources[1].Position);
+        Close(new Vector3(0, 2, 0), follow.Sources[2].Position);
         Assert.Equal(-1, avatar.Constraints.Constraints[1].UpNode);
         Assert.Contains(warnings, w => w.Contains("無効か、表示されていないか、Is Active が偽のコンストレイント 2 個は入れませんでした（「Hidden（Rotation）」、「Off（Rotation）」）"));
         Assert.Contains(warnings, w => w.Contains("動かすノードが glb に見つからないコンストレイント 1 個は入れませんでした（「Lost（Rotation） Tail」）"));
-        Assert.Contains(warnings, w => w.Contains("source 4 個を外しました"));
+        Assert.Contains(warnings, w => w.Contains("source 3 個を外しました"));
         Assert.Contains(warnings, w => w.Contains("source が残らなかったコンストレイント 1 個は入れませんでした（「Lonely（Rotation）」）"));
         Assert.Contains(warnings, w => w.Contains("Look（Look At） の上の向きを決めるノード（Wing）が見つからないので、世界の上を使います"));
     }
