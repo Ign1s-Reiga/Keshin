@@ -10,7 +10,8 @@ namespace Keshin.Format.Import
     /// Unity のコンストレイント（値の木。形は書き出しスクリプトの constraints-unity.json と同じ）を読み、ノードに当てて
     /// constraints.json の中身（<see cref="K.ConstraintSet"/>）にする（設計書「constraints.json」の「Unity から写すとき」）。CLI と Unity アドオンで使う。
     /// <list type="bullet">
-    /// <item>位置・ずれ・aim・up・worldUpVector は x、オイラー角は y と z の符号を反転して右手系に直し、オイラー角はクォータニオンにする。roll は符号を反転する</item>
+    /// <item>位置・ずれ・aim・up・worldUpVector は x、オイラー角は y と z の符号を反転して右手系に直し、オイラー角はクォータニオンにする。
+    /// roll はそのまま（Unity の LookRotation × AngleAxis(−roll, 前) は、右手系では前の軸の周りに +roll）</item>
     /// <item>入れるのは、有効で、物体が表示中で、Is Active が真のものだけ。Lock は見ない</item>
     /// <item>アバターの外にあるか glb に見つからない source は外し、残りが無ければコンストレイントごと入れない</item>
     /// </list>
@@ -159,7 +160,7 @@ namespace Keshin.Format.Import
                 case K.ConstraintType.LookAt:
                     c.RestRotation = Euler(Vec(o, "rotationAtRest", what));
                     c.RotationOffset = Euler(Vec(o, "rotationOffset", what));
-                    c.Roll = -Float(o, "roll", what);
+                    c.Roll = Float(o, "roll", what);
                     if (Bool(o, "useUpObject", what)) entry.UpNode = OptStr(o, "worldUpObject") ?? "";
                     break;
             }

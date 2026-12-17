@@ -112,7 +112,9 @@ public class ConstraintsImportTest
         Assert.Equal(WorldUp.NodeRotation, c[3].WorldUp);
         Close(new Vector3(-1, 1, 0), c[3].WorldUpVector);
         Assert.Equal("Spine", source.Constraints[3].UpNode);
-        Assert.Equal(-15f, c[4].Roll);
+        // Unity は LookRotation × AngleAxis(−roll, 前) で回す（Unity と VRChat で測った）。右手系では前の軸の周りに +roll
+        Assert.Equal(15f, c[4].Roll);
+        Close(Mirrored(0, 0, -15), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, c[4].Roll * MathF.PI / 180f));
         Close(Mirrored(90, 0, 0), c[4].RotationOffset);
         Assert.Null(source.Constraints[4].UpNode);
     }
