@@ -245,4 +245,27 @@ class ConstraintSolverTest {
         close(Vec3(0f, 3f, 0f), s.at(4))
         close(Vec3(0f, 0f, 2f), s.at(5))
     }
+
+    @Test
+    fun nodesKeepTheLastResultUntilTheAnimationWritesThem() {
+        val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, 1f)))
+        val a = avatar(listOf(p))
+        val s = Skinner(a)
+        s.update()
+        val solver = ConstraintSolver(a, s)
+        solver.solveBeforeSprings()
+        close(Vec3(1f, 0f, 0f), s.at(4))
+        // 次のフレームで解かなくても、アニメーションが書かなければ最後に解いた位置のまま（Unity でも Transform は前の値のまま）
+        s.resetToRest()
+        s.update()
+        solver.solveBeforeSprings { false }
+        close(Vec3(1f, 0f, 0f), s.at(4))
+        close(Vec3(1f, 0f, 1f), s.at(5))
+        // アニメーションが位置を書いたフレームは、その値
+        s.resetToRest()
+        s.pose[4] = Transform(Vec3(0f, 2f, 0f))
+        s.update()
+        solver.solveBeforeSprings { false }
+        close(Vec3(0f, 2f, 0f), s.at(4))
+    }
 }

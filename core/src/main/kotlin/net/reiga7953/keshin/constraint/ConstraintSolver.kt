@@ -13,13 +13,15 @@ import net.reiga7953.keshin.skin.Skinner
 
 /**
  * コンストレイント（constraints.json）を解く。Unity も VRChat も式を公開していないので、
- * 設計書「コンストレイントの計算」に書いた Keshin の決まりで計算する。
+ * 設計書「コンストレイントの計算」に書いた決まり（Unity と VRChat で測ったもの）で計算する。
  *
  * - 1 フレームに 2 回解く。アニメーションのあと・揺れものの前に [solveBeforeSprings]、揺れもののあとに [solveAfterSprings]
  * - 解いたノードの [Skinner.pose] を書き換え、そのノードから先の [Skinner.globals] を計算し直す（次のコンストレイントが使う）
  * - 解く順番は作るときに 1 度だけ決める（[order]）
+ * - 動かすノードの成分のうち、そのフレームにアニメーションが書かなかったもの（rest と同じ物を指している成分）は、
+ *   前のフレームの最後の値から始める。Unity でも Transform は前のフレームの値のまま残る
  * - 解くかどうかは、呼ぶたびに渡す active（コンストレイントの番号 → 解くなら真）で決める。
- *   解かないコンストレイントのノードは、アニメーションの姿勢のまま（Unity でも隠れた物体の部品は動かない）
+ *   解かないコンストレイントのノードは、最後に解いた姿勢のまま（アニメーションが書いた成分はその値）
  */
 class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner) {
     private val list: List<Constraint> = avatar.constraints.list
@@ -36,6 +38,9 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     /** 1 回目の前と後の姿勢。2 回目の前に、揺れものが動かさなかったノードを 1 回目の前に戻すのに使う */
     private val before = arrayOfNulls<Transform>(avatar.nodes.size)
     private val after = arrayOfNulls<Transform>(avatar.nodes.size)
+
+    /** 動かすノードの、前のフレームの最後の姿勢 */
+    private val last = arrayOfNulls<Transform>(avatar.nodes.size)
 
     init {
         val rank = IntArray(avatar.nodes.size)
@@ -61,9 +66,19 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     /** 1 回目。[Skinner.pose] はアニメーションを当てたあと、[Skinner.globals] はその姿勢で計算したあとに呼ぶ */
     fun solveBeforeSprings(active: (Int) -> Boolean = ALL_ACTIVE) {
         if (list.isEmpty()) return
-        for (n in targets) before[n] = skinner.pose[n]
+        for (n in targets) {
+            val held = held(n)
+            if (held !== skinner.pose[n]) {
+                skinner.pose[n] = held
+                refresh(n)
+            }
+            before[n] = held
+        }
         solve(active)
-        for (n in targets) after[n] = skinner.pose[n]
+        for (n in targets) {
+            after[n] = skinner.pose[n]
+            last[n] = skinner.pose[n]
+        }
     }
 
     /**
@@ -80,6 +95,18 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             }
         }
         solve(active)
+        for (n in targets) last[n] = skinner.pose[n]
+    }
+
+    /** [n] の今の姿勢のうち、アニメーションがこのフレームに書かなかった成分（rest と同じ物を指す成分）を、前のフレームの最後の値にしたもの */
+    private fun held(n: Int): Transform {
+        val cur = skinner.pose[n]
+        val prev = last[n] ?: return cur
+        val rest = avatar.nodes[n].rest
+        val t = if (cur.t === rest.t) prev.t else cur.t
+        val r = if (cur.r === rest.r) prev.r else cur.r
+        val s = if (cur.s === rest.s) prev.s else cur.s
+        return if (t === cur.t && r === cur.r && s === cur.s) cur else Transform(t, r, s)
     }
 
     private fun solve(active: (Int) -> Boolean) {
