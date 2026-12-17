@@ -7,7 +7,6 @@ import net.reiga7953.keshin.anim.HeadFrame
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.avatar.BuiltinInput
 import net.reiga7953.keshin.math.Quat
-import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.LoadedAvatar
@@ -35,6 +34,9 @@ import net.neoforged.neoforge.client.event.RenderArmEvent
 import net.neoforged.neoforge.client.event.RenderHandEvent
 import net.neoforged.neoforge.client.event.RenderPlayerEvent
 import org.joml.Matrix4f
+import org.joml.Matrix4fc
+import org.joml.Quaternionf
+import org.joml.Vector3f
 
 /**
  * プレイヤーの描画をアバターに置き換える。
@@ -44,11 +46,12 @@ import org.joml.Matrix4f
  * バニラの体（isInvisible）と重ね描き（防具・持ち物・マント。isSpectator で止まる）だけを止める。
  * 名前タグ・紐・影はバニラがそのまま出す。
  * 持ち物はバニラの代わりにアバターの手に付けて出す（[submitHeldItems]）。透明なプレイヤーも、バニラと同じく持ち物だけは見せる。
+ * 体の置き方（泳ぐ・エリトラ・激流・倒れるなど）と、物を使うあいだ・泳ぐ・エリトラの手足の角度は、バニラが決めたものを写す（[VanillaBody]）。
  * 一人称の素手の腕は、バニラの腕の代わりにアバターの腕を出す（[onRenderHand]）。
  * 変換シェーダー（[ConvertedAvatar]）で描かないマテリアルは自前のシェーダー（[AvatarRenderTypes]）で描き、頂点の色にはマテリアルの番号を入れる。
  * シェーダーがその番号でマテリアルの値（[AvatarTextures.materials]）を読み、lilToon の影・バニラの光・光らない、のどれかで画素ごとに色を付ける
  *
- * 今は泳ぐ・寝る・エリトラの姿勢、発光を扱わない。
+ * 今は寝る姿勢（ベッド）、発光を扱わない。
  */
 object AvatarRenderHook {
     /** フレームの番号。姿勢の計算を 1 フレームに 1 回にするのに使う */
@@ -88,7 +91,7 @@ object AvatarRenderHook {
         val poseStack = e.poseStack
         poseStack.pushPose()
         poseStack.translate(-own.x, -own.y, -own.z)
-        applyModelTransform(poseStack, avatar, state.bodyRot, state.scale)
+        applyModelTransform(poseStack, avatar, avatar.vanilla.body)
         if (!invisible) submit(avatar, state, poseStack, e.submitNodeCollector)
         submitHeldItems(avatar, state, poseStack, e.submitNodeCollector)
         poseStack.popPose()
@@ -275,12 +278,14 @@ object AvatarRenderHook {
         avatar.driver.update(motionInput(avatar, player, partialTick), builtins(player), dt, placement(avatar, player, partialTick))
     }
 
-    /** 描くときと同じ置き方（[applyModelTransform]）。揺れものが、プレイヤーの移動と回転に遅れてついてくるのに使う */
+    /** 描くときと同じ置き方（[applyModelTransform]）。揺れものが、プレイヤーの移動と回転に遅れてついてくるのに使う（重力の向きもこれで決まる） */
     private fun placement(avatar: LoadedAvatar, player: Player, partialTick: Float): Placement {
         val p = player.getPosition(partialTick)
-        val bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot)
+        val body = avatar.vanilla.body(player, partialTick)
+        val t = body.getTranslation(Vector3f())
+        val q = body.getNormalizedRotation(Quaternionf())
         val scale = player.scale * HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
-        return Placement(p.x, p.y, p.z, Quat.axisAngle(Vec3.UP, Math.toRadians(-bodyYaw.toDouble()).toFloat()), scale)
+        return Placement(p.x + t.x, p.y + t.y, p.z + t.z, Quat(q.x, q.y, q.z, q.w), scale)
     }
 
     /** VRChat が自動で入れるパラメーター（座っている・接地・速度など） */
@@ -313,7 +318,7 @@ object AvatarRenderHook {
             limbSwing = player.walkAnimation.position(partialTick),
             limbSwingAmount = player.walkAnimation.speed(partialTick),
             headYawDeg = -netHeadYaw,
-            headPitchDeg = player.getViewXRot(partialTick),
+            headPitchDeg = avatar.vanilla.headPitchDeg.takeUnless { it.isNaN() } ?: player.getViewXRot(partialTick),
             crouching = player.isCrouching,
             sitting = player.isPassenger,
             sprinting = player.isSprinting,
@@ -336,13 +341,12 @@ object AvatarRenderHook {
 
     /**
      * アバターのモデル空間（+Z 前、足元 y=0）からエンティティの描画空間（足元が原点）への変換を積む。
-     * バニラのモデルは −Z を向くので 180° − 体の向き で回すが、アバターは +Z を向くので −体の向き で回す。
+     * 体の向きと回し方、scale 属性の倍率は、バニラが決めたもの（[VanillaBody.body]）。
      * 大きさは、アバターの目（[LoadedAvatar.eyeHeight]）がバニラの目の高さに来るように決める。
-     * scale 属性の倍率（[entityScale]）は、バニラでは LivingEntityRenderer が掛けるので、ここで掛ける。
      */
-    fun applyModelTransform(poseStack: PoseStack, avatar: LoadedAvatar, bodyYawDeg: Float, entityScale: Float) {
-        poseStack.mulPose(com.mojang.math.Axis.YP.rotationDegrees(-bodyYawDeg))
-        val s = entityScale * HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
+    fun applyModelTransform(poseStack: PoseStack, avatar: LoadedAvatar, body: Matrix4fc) {
+        poseStack.mulPose(body)
+        val s = HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
         poseStack.scale(s, s, s)
     }
 }

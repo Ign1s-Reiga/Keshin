@@ -2,16 +2,15 @@ package net.reiga7953.keshin.mod.client.mirror
 
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
-import net.minecraft.util.Mth
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.phys.Vec3
 import net.reiga7953.keshin.anim.HeadFrame
-import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.LoadedAvatar
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
 import net.reiga7953.keshin.scale.HeightScale
 import org.joml.Matrix4f
+import org.joml.Vector3f
 import org.joml.Vector4f
 import kotlin.math.cos
 import kotlin.math.sin
@@ -78,18 +77,18 @@ object FaceMirror {
 
     /**
      * アバターの頭の骨から。姿勢はこのフレームの分を先に計算する（同じフレームでもう一度描くときは計算しない）。
-     * モデル空間からワールドへは、描くときと同じ置き方（[AvatarRenderHook.applyModelTransform]）で直す（バニラがしゃがみで下げる分は、描くときに打ち消している）
+     * モデル空間からワールドへは、描くときと同じ置き方（[AvatarRenderHook.applyModelTransform]。泳ぐ・エリトラの体の回し方も含む）で直す
+     * （バニラがしゃがみで下げる分は、描くときに打ち消している）
      */
     private fun headFrame(avatar: LoadedAvatar, player: Player, partialTick: Float): Frame? {
         AvatarRenderHook.pose(avatar, player, partialTick)
         val driver = avatar.driver
         val head = HeadFrame.of(avatar.avatar, driver.skinned.skinner, driver.rig, avatar.eyeHeight) ?: return null
-        val bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot)
-        val body = Quat.axisAngle(ModelVec3.UP, Math.toRadians(-bodyYaw.toDouble()).toFloat())
-        val s = player.scale * HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
+        val body = avatar.vanilla.body(player, partialTick)
+        val s = HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
         val feet = player.getPosition(partialTick)
-        val face = body.rotate(head.face * s)
-        fun world(v: ModelVec3) = body.rotate(v).let { Vec3(it.x.toDouble(), it.y.toDouble(), it.z.toDouble()) }
+        val face = body.transformPosition(Vector3f(head.face.x * s, head.face.y * s, head.face.z * s))
+        fun world(v: ModelVec3) = body.transformDirection(Vector3f(v.x, v.y, v.z)).normalize().let { Vec3(it.x.toDouble(), it.y.toDouble(), it.z.toDouble()) }
         return Frame(feet.add(face.x.toDouble(), face.y.toDouble(), face.z.toDouble()), world(head.forward), world(head.up))
     }
 
