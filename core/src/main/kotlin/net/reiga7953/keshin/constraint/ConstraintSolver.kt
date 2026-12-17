@@ -138,16 +138,17 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     }
 
     private fun parent(c: Constraint, pose: Transform): Transform {
-        // source ごとに「source の世界の姿勢 × 位置のずれ × 回転のずれ」
-        val each = c.sources.map { s -> skinner.globals[s.node] * Mat4.fromTRS(s.position, s.rotation, Vec3.ONE) }
+        // source ごとに、位置は「source の位置 + source の向き × 位置のずれ」、向きは「source の向き × 回転のずれ」。
+        // ずれに source の拡大は掛けない（Unity と VRChat で測った決まり）
+        val turns = c.sources.map { s -> skinner.globals[s.node].rotation() }
         val t = if (weightless(c)) {
             c.restPosition
         } else {
             var sum = Vec3.ZERO
-            for ((k, s) in c.sources.withIndex()) sum += each[k].translation() * s.weight
+            for ((k, s) in c.sources.withIndex()) sum += (skinner.globals[s.node].translation() + turns[k].rotate(s.position)) * s.weight
             toLocal(c.node, sum * (1f / weightSum(c)))
         }
-        val average = averageRotation(each.map { it.rotation() }, c)
+        val average = averageRotation(c.sources.mapIndexed { k, s -> turns[k] * s.rotation }, c)
         val r = if (average == null) c.restRotation else (parentRotation(c.node).conjugate() * average).normalized()
         return Transform(
             pick(pose.t, mix(c.restPosition, t, c.weight), c.positionAxes),

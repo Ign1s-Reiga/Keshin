@@ -166,6 +166,10 @@ class ConstraintSolverTest {
         val s = solve(avatar(listOf(pc), mapOf(1 to Transform(Vec3(1f, 0f, 0f), yaw(90f)))))
         close(Vec3(2f, 0f, 0f), s.at(4))
         close(yaw(90f), s.pose[4].r)
+        // source の拡大はずれに掛けない
+        val scaled = solve(avatar(listOf(pc), mapOf(1 to Transform(Vec3(1f, 0f, 0f), yaw(90f), Vec3(3f, 3f, 3f)))))
+        close(Vec3(2f, 0f, 0f), scaled.at(4))
+        close(yaw(90f), scaled.pose[4].r)
     }
 
     @Test
