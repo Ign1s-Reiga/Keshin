@@ -97,10 +97,10 @@ object KeshinReader {
             val images = readImages(glb, limits)
             val icons = icons.mapIndexed { i, bytes -> icon("icons/$i.png", bytes, limits) }
             val humanoid = ManifestReader.humanoid(manifest.humanoid, glb.nodeNames)
-            // ギミックの曲線が揺れものを指すので、揺れものを先に読む
+            // ギミックの曲線が揺れものとコンストレイントを指すので、それらを先に読む
             val springs = springs?.let { SpringsReader.read(it, glb.nodeNames, limits) } ?: Springs.EMPTY
-            val gimmick = gimmick?.let { GimmickReader.read(it, glb, icons.size, springs.springs, limits) } ?: Gimmick.EMPTY
             val constraints = constraints?.let { ConstraintsReader.read(it, glb.nodeNames, limits) } ?: Constraints.EMPTY
+            val gimmick = gimmick?.let { GimmickReader.read(it, glb, icons.size, springs.springs, constraints.list, limits) } ?: Gimmick.EMPTY
             val motions = motions?.let { MotionsReader.read(it, humanoid, limits) } ?: AvatarMotions.EMPTY
             gimmick.poses?.items?.forEach { if (motions[it.motion] == null) reject("gimmick.json の寝姿勢の値 ${it.value} が指すモーション \"${it.motion}\" が motions.json にありません") }
             val converted = when {

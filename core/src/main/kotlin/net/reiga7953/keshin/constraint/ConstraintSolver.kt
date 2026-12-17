@@ -29,6 +29,7 @@ import kotlin.math.exp
  * - freezeToWorld のものは、初めて解いたときのノードの世界の姿勢を覚え、その後はずっとそこに置く（隠れて出直しても覚え直さない）。
  *   source・weight・rest は使わず、なめらかさと止めた成分は効く（VRChat で測った決まり）。世界の姿勢は [Placement] で求める
  * - source が自分のノードなら、解く前の今の姿勢を使う（Unity と VRChat で測った決まり。前のフレームの結果へ寄せる仕掛けになる）
+ * - weight と source の重みは [weights] と [sourceWeights] の値を使う（ギミックが FX のクリップの値を毎フレーム書く）
  */
 class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner) {
     private val list: List<Constraint> = avatar.constraints.list
@@ -54,6 +55,16 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
 
     /** 解いているコンストレイントの、今の値から求めた値へ寄せる割合（なめらかさが無ければ 1） */
     private var blend = 1f
+
+    /** コンストレイントごとの weight。ギミック（FX のクリップ）が動かす。最初は constraints.json の値 */
+    val weights = FloatArray(list.size) { list[it].weight }
+
+    /** コンストレイントごとの、source の番号順の重み。ギミックが動かす。最初は constraints.json の値 */
+    val sourceWeights = Array(list.size) { i -> FloatArray(list[i].sources.size) { list[i].sources[it].weight } }
+
+    /** 解いているコンストレイントの weight と source の重み */
+    private var weight = 1f
+    private var sw = FloatArray(0)
 
     /** このフレームのアバターの世界での置き場所 */
     private var placement = Placement.ORIGIN
@@ -142,6 +153,8 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             val c = list[i]
             val pose = skinner.pose[c.node]
             blend = if (c.smoothing > 0f) 1f - exp(-dt / c.smoothing) else 1f
+            weight = weights[i]
+            sw = sourceWeights[i]
             val solved = if (c.freezeToWorld) freeze(i, c, pose) else when (c.type) {
                 ConstraintType.POSITION -> position(c, pose)
                 ConstraintType.ROTATION -> rotation(c, pose)
@@ -201,17 +214,17 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             c.localSpace -> averagePosition(c) + c.positionOffset
             else -> toLocal(c.node, averagePosition(c)) + c.positionOffset
         }
-        return Transform(finish(pose.t, mix(c.restPosition, target, c.weight), c.positionAxes), pose.r, pose.s)
+        return Transform(finish(pose.t, mix(c.restPosition, target, weight), c.positionAxes), pose.r, pose.s)
     }
 
     private fun rotation(c: Constraint, pose: Transform): Transform {
-        val average = averageRotation(c.sources.map { turn(it.node, c.localSpace) }, c)
+        val average = averageRotation(c.sources.map { turn(it.node, c.localSpace) })
         val target = when {
             average == null -> c.restRotation
             c.localSpace -> (average * c.rotationOffset).normalized()
             else -> (parentRotation(c.node).conjugate() * (average * c.rotationOffset)).normalized()
         }
-        return Transform(pose.t, finish(pose.r, mix(c.restRotation, target, c.weight), c.rotationAxes), pose.s)
+        return Transform(pose.t, finish(pose.r, mix(c.restRotation, target, weight), c.rotationAxes), pose.s)
     }
 
     private fun scale(c: Constraint, pose: Transform): Transform {
@@ -219,18 +232,18 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             c.restScale
         } else if (c.localSpace) {
             var sum = Vec3.ZERO
-            for (s in c.sources) sum += skinner.pose[s.node].s * s.weight
-            val local = sum * (1f / weightSum(c))
+            for ((k, s) in c.sources.withIndex()) sum += skinner.pose[s.node].s * sw[k]
+            val local = sum * (1f / weightSum())
             Vec3(local.x * c.scaleOffset.x, local.y * c.scaleOffset.y, local.z * c.scaleOffset.z)
         } else {
             var sum = Vec3.ZERO
-            for (s in c.sources) sum += skinner.globals[s.node].scale() * s.weight
-            val world = sum * (1f / weightSum(c))
+            for ((k, s) in c.sources.withIndex()) sum += skinner.globals[s.node].scale() * sw[k]
+            val world = sum * (1f / weightSum())
             val parent = parentWorld(c.node).scale()
             fun div(w: Float, o: Float, p: Float, cur: Float) = if (p < EPS) cur else w * o / p
             Vec3(div(world.x, c.scaleOffset.x, parent.x, pose.s.x), div(world.y, c.scaleOffset.y, parent.y, pose.s.y), div(world.z, c.scaleOffset.z, parent.z, pose.s.z))
         }
-        return Transform(pose.t, pose.r, finish(pose.s, mix(c.restScale, target, c.weight), c.scaleAxes))
+        return Transform(pose.t, pose.r, finish(pose.s, mix(c.restScale, target, weight), c.scaleAxes))
     }
 
     private fun parent(c: Constraint, pose: Transform): Transform {
@@ -241,19 +254,19 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             c.restPosition
         } else {
             var sum = Vec3.ZERO
-            for ((k, s) in c.sources.withIndex()) sum += (point(s.node, c.localSpace) + turns[k].rotate(s.position)) * s.weight
-            val average = sum * (1f / weightSum(c))
+            for ((k, s) in c.sources.withIndex()) sum += (point(s.node, c.localSpace) + turns[k].rotate(s.position)) * sw[k]
+            val average = sum * (1f / weightSum())
             if (c.localSpace) average else toLocal(c.node, average)
         }
-        val average = averageRotation(c.sources.mapIndexed { k, s -> turns[k] * s.rotation }, c)
+        val average = averageRotation(c.sources.mapIndexed { k, s -> turns[k] * s.rotation })
         val r = when {
             average == null -> c.restRotation
             c.localSpace -> average.normalized()
             else -> (parentRotation(c.node).conjugate() * average).normalized()
         }
         return Transform(
-            finish(pose.t, mix(c.restPosition, t, c.weight), c.positionAxes),
-            finish(pose.r, mix(c.restRotation, r, c.weight), c.rotationAxes),
+            finish(pose.t, mix(c.restPosition, t, weight), c.positionAxes),
+            finish(pose.r, mix(c.restRotation, r, weight), c.rotationAxes),
             pose.s,
         )
     }
@@ -288,7 +301,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             if (c.localSpace) (world * c.rotationOffset).normalized() else (parentRotation(c.node).conjugate() * (world * c.rotationOffset)).normalized()
         }
         val axes = if (c.type == ConstraintType.LOOK_AT) ALL else c.rotationAxes
-        return Transform(pose.t, finish(pose.r, mix(c.restRotation, target, c.weight), axes), pose.s)
+        return Transform(pose.t, finish(pose.r, mix(c.restRotation, target, weight), axes), pose.s)
     }
 
     // ------------------------------------------------------------ 共通
@@ -300,16 +313,20 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     private fun finish(current: Quat, target: Quat, axes: BooleanArray): Quat =
         pickRotation(current, if (blend >= 1f) target else Quat.slerp(current, target, blend), axes)
 
-    /** source の重みの合計。重みは合計で割って使うので、負や 1 より大きい重みもそのまま足す */
-    private fun weightSum(c: Constraint): Float = c.sources.sumOf { it.weight.toDouble() }.toFloat()
+    /** 解いているコンストレイントの source の重みの合計。重みは合計で割って使うので、負や 1 より大きい重みもそのまま足す */
+    private fun weightSum(): Float {
+        var total = 0.0
+        for (w in sw) total += w
+        return total.toFloat()
+    }
 
     /** 重みの合計が 0 なら、source の代わりに rest を使う */
-    private fun weightless(c: Constraint): Boolean = kotlin.math.abs(weightSum(c)) <= EPS
+    private fun weightless(c: Constraint): Boolean = c.sources.isEmpty() || kotlin.math.abs(weightSum()) <= EPS
 
     private fun averagePosition(c: Constraint): Vec3 {
         var sum = Vec3.ZERO
-        for (s in c.sources) sum += point(s.node, c.localSpace) * s.weight
-        return sum * (1f / weightSum(c))
+        for ((k, s) in c.sources.withIndex()) sum += point(s.node, c.localSpace) * sw[k]
+        return sum * (1f / weightSum())
     }
 
     /** ノードの位置。[local] なら親の局所空間の位置、そうでなければモデル空間の位置 */
@@ -323,14 +340,14 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
      * 最初の 1 つから始め、次の source へ「その重み ÷ 正の重みの合計」の割合だけ、近い側で線形補間して長さを 1 に戻す。
      * 重みが正の source が無ければ null（rest を使う）
      */
-    private fun averageRotation(rotations: List<Quat>, c: Constraint): Quat? {
+    private fun averageRotation(rotations: List<Quat>): Quat? {
         var total = 0f
-        for (s in c.sources) if (s.weight > 0f) total += s.weight
+        for (w in sw) if (w > 0f) total += w
         if (total <= 0f) return null
         var q: Quat? = null
-        for ((k, s) in c.sources.withIndex()) {
-            if (s.weight <= 0f) continue
-            q = if (q == null) rotations[k] else nlerp(q, rotations[k], s.weight / total)
+        for ((k, w) in sw.withIndex()) {
+            if (w <= 0f) continue
+            q = if (q == null) rotations[k] else nlerp(q, rotations[k], w / total)
         }
         return q
     }

@@ -213,6 +213,45 @@ class GimmickReaderTest {
         assertRejects("spring は書けません（kind が active のとき）") { track(0)["spring"] = 0 }
     }
 
+    /** コンストレイント 0 番「Hat」は 0 番 Hat の部品で、source が 1 つ（7 番 LeftHand） */
+    private fun TestKeshin.withConstraintTracks(): TestKeshin = apply {
+        gimmick!!["disabledConstraints"] = arr(0)
+        val tracks = gimmick.a("clips").at(0).a("tracks")
+        tracks += obj("kind" to "constraintEnabled", "node" to "0-Hat", "constraint" to 0, "keys" to arr(0, 1, null, null))
+        tracks += obj("kind" to "constraintWeight", "node" to "0-Hat", "constraint" to 0, "keys" to arr(0, 0.5f, 0, 0))
+        tracks += obj("kind" to "constraintSourceWeight", "node" to "0-Hat", "constraint" to 0, "component" to 0, "keys" to arr(0, -2, 0, 0))
+    }
+
+    @Test
+    fun readsConstraintTracks() {
+        val g = KeshinReader.read(TestKeshin().withConstraintTracks().build()).gimmick
+        assertContentEquals(intArrayOf(0), g.disabledConstraints)
+        val (enabled, weight, source) = g.clips[0].tracks.drop(2)
+        assertEquals(TrackKind.CONSTRAINT_ENABLED, enabled.kind)
+        assertEquals(0, enabled.target)
+        assertEquals(TrackKind.CONSTRAINT_WEIGHT, weight.kind)
+        assertEquals(0.5f, weight.keys[1])
+        assertEquals(TrackKind.CONSTRAINT_SOURCE_WEIGHT, source.kind)
+        assertEquals(0, source.target)
+        assertEquals(0, source.component)
+        assertEquals(-2f, source.keys[1])
+    }
+
+    @Test
+    fun rejectsBrokenConstraintTracks() {
+        fun TestKeshin.t(i: Int) = withConstraintTracks().track(0, 2 + i)
+        assertRejects("disabledConstraints[0] の番号 2 が範囲外です（コンストレイント は 2 個）") { withConstraintTracks(); gimmick!!["disabledConstraints"] = arr(2) }
+        assertRejects("disabledConstraints に同じコンストレイント（0 番）が 2 回あります") { withConstraintTracks(); gimmick!!["disabledConstraints"] = arr(0, 0) }
+        assertRejects("disabledConstraints[0] の番号 0 が範囲外です（コンストレイント は 0 個）") { withConstraintTracks(); constraints = null }
+        assertRejects("のノード 4 番は、コンストレイント 0 番「Hat」の部品を持つノード（0 番）ではありません") { t(0)["node"] = "4-Head" }
+        assertRejects("constraint がありません") { t(0).remove("constraint") }
+        assertRejects("component の番号 1 が範囲外です（source は 1 個）") { t(2)["component"] = 1 }
+        assertRejects("component は書けません（kind が constraintEnabled のとき）") { t(0)["component"] = 0 }
+        assertRejects("の値 0.5 は 0 か 1 にします") { t(0)["keys"] = arr(0, 0.5f, null, null) }
+        assertRejects("の値 1.5 は 0〜1 にします") { t(1)["keys"] = arr(0, 1.5f, 0, 0) }
+        assertRejects("constraint は書けません（kind が active のとき）") { track(0)["constraint"] = 0 }
+    }
+
     @Test
     fun readsSprings() = checkSprings(KeshinReader.read(TestKeshin().build()).springs)
 

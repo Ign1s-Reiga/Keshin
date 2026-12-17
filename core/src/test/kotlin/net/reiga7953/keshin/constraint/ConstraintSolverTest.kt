@@ -1,25 +1,38 @@
 package net.reiga7953.keshin.constraint
 
 import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.gimmick.GimmickRuntime
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Transform
 import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.model.AnimClip
+import net.reiga7953.keshin.model.AnimLayer
+import net.reiga7953.keshin.model.AnimState
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.AvatarMeta
+import net.reiga7953.keshin.model.AvatarParameter
+import net.reiga7953.keshin.model.Condition
+import net.reiga7953.keshin.model.ConditionMode
 import net.reiga7953.keshin.model.Constraint
 import net.reiga7953.keshin.model.ConstraintSource
 import net.reiga7953.keshin.model.ConstraintType
 import net.reiga7953.keshin.model.Constraints
 import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.Humanoid
+import net.reiga7953.keshin.model.Motion
 import net.reiga7953.keshin.model.Node
+import net.reiga7953.keshin.model.ParamType
 import net.reiga7953.keshin.model.Springs
+import net.reiga7953.keshin.model.Track
+import net.reiga7953.keshin.model.TrackKind
+import net.reiga7953.keshin.model.Transition
 import net.reiga7953.keshin.model.WorldUp
 import net.reiga7953.keshin.skin.Skinner
 import net.reiga7953.keshin.spring.Placement
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ConstraintSolverTest {
@@ -29,7 +42,7 @@ class ConstraintSolverTest {
      * 0 root、1 a (1, 0, 0)、2 b (0, 1, 0)、3 target (0, 0, 2)、4 driven（原点）、5 child（driven の子、(0, 0, 1)）。
      * driven の親は root。[rest] で初期姿勢を替えられる
      */
-    private fun avatar(constraints: List<Constraint>, rest: Map<Int, Transform> = emptyMap()): Avatar {
+    private fun avatar(constraints: List<Constraint>, rest: Map<Int, Transform> = emptyMap(), gimmick: Gimmick = Gimmick.EMPTY): Avatar {
         val parents = listOf(-1, 0, 0, 0, 0, 4)
         val defaults = listOf(Transform(), Transform(Vec3(1f, 0f, 0f)), Transform(Vec3(0f, 1f, 0f)), Transform(Vec3(0f, 0f, 2f)), Transform(), Transform(Vec3(0f, 0f, 1f)))
         val nodes = parents.indices.map { i ->
@@ -38,7 +51,7 @@ class ConstraintSolverTest {
         return Avatar(
             AvatarMeta("t", "t", "t", true, 1.6f), nodes, IntArray(nodes.size) { it },
             emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
-            Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY, Springs.EMPTY, Constraints(constraints),
+            Humanoid(IntArray(HumanBone.entries.size) { -1 }), gimmick, Springs.EMPTY, Constraints(constraints),
         )
     }
 
@@ -286,6 +299,53 @@ class ConstraintSolverTest {
         s.update()
         solver.solveBeforeSprings { false }
         close(Vec3(0f, 2f, 0f), s.at(4))
+    }
+
+    @Test
+    fun theGimmickTurnsConstraintsOnAndChangesTheirWeights() {
+        // 最初は無効で、source は a（重み 1）と b（重み 0）。「On」の間は有効になり、weight 0.5・b の重み 1 になる
+        val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, 1f), ConstraintSource(2, 0f)))
+        val step = Float.POSITIVE_INFINITY
+        fun constant(v: Float) = floatArrayOf(0f, v, step, step)
+        val on = AnimClip(
+            "on", 0f, false,
+            listOf(Track(TrackKind.CONSTRAINT_ENABLED, 0, -1, constant(1f)), Track(TrackKind.CONSTRAINT_WEIGHT, 0, -1, constant(0.5f)), Track(TrackKind.CONSTRAINT_SOURCE_WEIGHT, 0, 1, constant(1f))),
+        )
+        val layer = AnimLayer(
+            "On", 1f, 0,
+            listOf(
+                AnimState("Off", null, transitions = listOf(Transition(1, listOf(Condition(0, ConditionMode.IF, 0f))))),
+                AnimState("On", Motion.Clip(0), transitions = listOf(Transition(0, listOf(Condition(0, ConditionMode.IF_NOT, 0f))))),
+            ),
+        )
+        val gimmick = Gimmick(IntArray(0), listOf(AvatarParameter("On", ParamType.BOOL)), listOf(on), listOf(layer), emptyList(), emptyList(), disabledConstraints = intArrayOf(0))
+        val a = avatar(listOf(p), gimmick = gimmick)
+        val g = GimmickRuntime(a)
+        val s = Skinner(a)
+        val solver = ConstraintSolver(a, s)
+        fun frame() {
+            g.update(0.016f)
+            g.constraintWeights(solver.weights, solver.sourceWeights)
+            s.resetToRest()
+            s.update()
+            solver.solveBeforeSprings { g.constraintEnabled(it) }
+        }
+        frame()
+        assertFalse(g.constraintEnabled(0), "最初は無効")
+        close(Vec3.ZERO, s.at(4))
+        g.setParam("On", 1f)
+        frame()
+        assertTrue(g.constraintEnabled(0))
+        assertContentEquals(floatArrayOf(1f, 1f), solver.sourceWeights[0])
+        // rest（原点）と、a と b の平均 (0.5, 0.5, 0) の真ん中
+        close(Vec3(0.25f, 0.25f, 0f), s.at(4))
+        g.setParam("On", 0f)
+        frame()
+        assertFalse(g.constraintEnabled(0), "Write Defaults で最初の値（無効）に戻る")
+        assertContentEquals(floatArrayOf(1f, 0f), solver.sourceWeights[0])
+        assertTrue(solver.weights[0] == 1f)
+        // 解かなくなったノードは最後に解いた姿勢のまま
+        close(Vec3(0.25f, 0.25f, 0f), s.at(4))
     }
 
     @Test

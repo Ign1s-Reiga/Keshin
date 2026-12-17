@@ -168,6 +168,28 @@ public class KeshinValidatorTest
     }
 
     [Fact]
+    public void ChecksConstraintTracksAndDisabledConstraints()
+    {
+        // コンストレイント 0 番「HatPosition」は、ノード 6 番の部品で source が 1 つ
+        Track On(TrackKind kind, int node, float value, int component = -1) => new Track(kind, node, new[] { 0f, value, 0f, 0f }) { Constraint = 0, Component = component };
+        var full = TestAvatars.Full();
+        full.Gimmick.DisabledConstraints.Add(0);
+        full.Gimmick.Clips[0].Tracks.Add(On(TrackKind.ConstraintEnabled, 6, 1f));
+        full.Gimmick.Clips[0].Tracks.Add(On(TrackKind.ConstraintWeight, 6, 0.5f));
+        full.Gimmick.Clips[0].Tracks.Add(On(TrackKind.ConstraintSourceWeight, 6, -2f, 0));
+        Assert.Empty(KeshinValidator.Check(full));
+
+        Rejects("ギミックの disabledConstraints の 0 番目の番号 6 が範囲外です（コンストレイントは 6 個）", a => a.Gimmick.DisabledConstraints.Add(6));
+        Rejects("ギミックの disabledConstraints に同じコンストレイント（0 番）が 2 回あります", a => a.Gimmick.DisabledConstraints.AddRange(new[] { 0, 0 }));
+        Rejects("のノード 5 番は、コンストレイント 0 番「HatPosition」の部品を持つノード（6 番）ではありません", a => a.Gimmick.Clips[0].Tracks.Add(On(TrackKind.ConstraintEnabled, 5, 1f)));
+        Rejects("の source の番号 1 が範囲外です（source は 1 個）", a => a.Gimmick.Clips[0].Tracks.Add(On(TrackKind.ConstraintSourceWeight, 6, 1f, 1)));
+        Rejects("kind が constraintEnabled なので component は書けません", a => a.Gimmick.Clips[0].Tracks.Add(On(TrackKind.ConstraintEnabled, 6, 1f, 0)));
+        Rejects("0 か 1 にします", a => a.Gimmick.Clips[0].Tracks.Add(On(TrackKind.ConstraintEnabled, 6, 0.5f)));
+        Rejects("0～1 にします", a => a.Gimmick.Clips[0].Tracks.Add(On(TrackKind.ConstraintWeight, 6, 1.5f)));
+        Rejects("kind が active なので constraint は書けません", a => a.Gimmick.Clips[0].Tracks.Add(new Track(TrackKind.Active, 6, new[] { 0f, 1f, 0f, 0f }) { Constraint = 0 }));
+    }
+
+    [Fact]
     public void ChecksTracks()
     {
         Rejects("アニメーション 0 番「HatOn」の長さ（秒） -1 が範囲外です（0～3600）", a => a.Gimmick.Clips[0].Length = -1f);

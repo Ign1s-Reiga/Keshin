@@ -17,6 +17,9 @@ namespace Keshin.Format.Model
         /// <summary>最初は無効な揺れもの（<see cref="SpringSet.Springs"/> の中の位置。Unity で PhysBone が無効なもの）</summary>
         public List<int> DisabledSprings { get; } = new List<int>();
 
+        /// <summary>最初は無効なコンストレイント（<see cref="ConstraintSet.Constraints"/> の中の位置。Unity で部品が無効で、FX のクリップで有効にできるもの）</summary>
+        public List<int> DisabledConstraints { get; } = new List<int>();
+
         public List<AvatarParameter> Parameters { get; } = new List<AvatarParameter>();
         public List<AnimClip> Clips { get; } = new List<AnimClip>();
 
@@ -33,7 +36,7 @@ namespace Keshin.Format.Model
 
         /// <summary>何もなければ gimmick.json を書かない</summary>
         public bool IsEmpty =>
-            Hidden.Count == 0 && Disabled.Count == 0 && DisabledSprings.Count == 0 && Parameters.Count == 0 && Clips.Count == 0 && Layers.Count == 0 && Menus.Count == 0 && Expressions.Count == 0
+            Hidden.Count == 0 && Disabled.Count == 0 && DisabledSprings.Count == 0 && DisabledConstraints.Count == 0 && Parameters.Count == 0 && Clips.Count == 0 && Layers.Count == 0 && Menus.Count == 0 && Expressions.Count == 0
             && Poses == null;
     }
 
@@ -146,6 +149,18 @@ namespace Keshin.Format.Model
 
         /// <summary>揺れものの有効・無効。<see cref="Track.Spring"/> の揺れものを、そのノード（揺れものの <see cref="Spring.Owner"/>）で切り替える。値は 0 か 1</summary>
         SpringEnabled,
+
+        /// <summary>
+        /// コンストレイントの有効・無効（部品の m_Enabled）。<see cref="Track.Constraint"/> のコンストレイントを、
+        /// そのノード（コンストレイントの部品を持つノード）で切り替える。値は 0 か 1
+        /// </summary>
+        ConstraintEnabled,
+
+        /// <summary>コンストレイントの weight（Unity の Weight、VRChat の Global Weight）。値は 0～1</summary>
+        ConstraintWeight,
+
+        /// <summary>コンストレイントの source の重み。<see cref="Track.Component"/> は source の番号（constraints.json の sources の中の位置）</summary>
+        ConstraintSourceWeight,
     }
 
     /// <summary>
@@ -180,6 +195,9 @@ namespace Keshin.Format.Model
 
         /// <summary>揺れものの番号（<see cref="SpringSet.Springs"/> の中の位置）。<see cref="TrackKind.SpringEnabled"/> だけ。ほかは -1</summary>
         public int Spring { get; set; } = -1;
+
+        /// <summary>コンストレイントの番号（<see cref="ConstraintSet.Constraints"/> の中の位置）。コンストレイントの種類だけ。ほかは -1</summary>
+        public int Constraint { get; set; } = -1;
 
         public float[] Keys { get; set; }
     }

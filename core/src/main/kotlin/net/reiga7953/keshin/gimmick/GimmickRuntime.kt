@@ -20,7 +20,7 @@ import kotlin.math.floor
  * アバターのギミック（FX レイヤー）を再生する。Unity の Animator の動きを、よく使われる範囲で真似る。
  *
  * - パラメーターの値で状態が遷移し、状態のアニメーションがノードの表示・シェイプキー・マテリアル・ノードの姿勢を動かす
- *   （と揺れものの有効・無効）
+ *   （と揺れもの・コンストレイントの有効・無効、コンストレイントの重み）
  * - 遷移には切り替え時間があり、その間は前後の状態を混ぜる
  * - Write Defaults が ON の状態は、動かしていない値を初期値に戻す。OFF なら、そのレイヤーが最後に書いた値を保つ
  * - 上のレイヤーから順に重ね、下のレイヤーほど優先される（Unity と同じ）
@@ -43,6 +43,9 @@ class GimmickRuntime(val avatar: Avatar) {
 
     /** 最初に有効な揺れもの（gimmick.json の disabledSprings にないもの） */
     private val springByDefault = BooleanArray(avatar.springs.springs.size) { true }.also { a -> for (s in gimmick.disabledSprings) a[s] = false }
+
+    /** 最初に有効なコンストレイント（gimmick.json の disabledConstraints にないもの） */
+    private val constraintByDefault = BooleanArray(avatar.constraints.list.size) { true }.also { a -> for (c in gimmick.disabledConstraints) a[c] = false }
 
     /** シェイプキーの通し番号順の最初の重み */
     private val morphDefaults = FloatArray(avatar.morphCount).also { out ->
@@ -114,7 +117,7 @@ class GimmickRuntime(val avatar: Avatar) {
     /** 表示や差し替えのような離散値（混ぜずに、半分を超えた側を採る） */
     private val discrete = BooleanArray(props.size) {
         when (props[it].kind) {
-            TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.MATERIAL, TrackKind.SPRING_ENABLED -> true
+            TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.MATERIAL, TrackKind.SPRING_ENABLED, TrackKind.CONSTRAINT_ENABLED -> true
             else -> false
         }
     }
@@ -129,9 +132,12 @@ class GimmickRuntime(val avatar: Avatar) {
         TrackKind.EULER -> UnitySpace.quatToEuler(avatar.nodes[p.target].rest.r)[p.component]
         TrackKind.SCALE -> avatar.nodes[p.target].rest.s.let { floatArrayOf(it.x, it.y, it.z)[p.component] }
         TrackKind.SPRING_ENABLED -> if (springByDefault[p.target]) 1f else 0f
+        TrackKind.CONSTRAINT_ENABLED -> if (constraintByDefault[p.target]) 1f else 0f
+        TrackKind.CONSTRAINT_WEIGHT -> avatar.constraints.list[p.target].weight
+        TrackKind.CONSTRAINT_SOURCE_WEIGHT -> avatar.constraints.list[p.target].sources[p.component].weight
     }
 
-    /** 対象（ノード・シェイプキー・プリミティブ・揺れもの）の番号から値の番号。曲線が無ければ -1 */
+    /** 対象（ノード・シェイプキー・プリミティブ・揺れもの・コンストレイント）の番号から値の番号。曲線が無ければ -1 */
     private fun lookup(kind: TrackKind, size: Int): IntArray =
         IntArray(size) { -1 }.also { out -> props.forEachIndexed { i, p -> if (p.kind == kind) out[p.target] = i } }
 
@@ -140,6 +146,17 @@ class GimmickRuntime(val avatar: Avatar) {
     private val morphProp = lookup(TrackKind.MORPH, avatar.morphCount)
     private val materialProp = lookup(TrackKind.MATERIAL, avatar.primitiveCount)
     private val springProp = lookup(TrackKind.SPRING_ENABLED, avatar.springs.springs.size)
+    private val constraintProp = lookup(TrackKind.CONSTRAINT_ENABLED, avatar.constraints.list.size)
+    private val constraintWeightProp = lookup(TrackKind.CONSTRAINT_WEIGHT, avatar.constraints.list.size)
+
+    /** コンストレイントの番号 → source の番号 → 値の番号。曲線が無ければ -1（曲線を持たないコンストレイントは null） */
+    private val sourceWeightProp: Array<IntArray?> = arrayOfNulls<IntArray>(avatar.constraints.list.size).also { out ->
+        props.forEachIndexed { i, p ->
+            if (p.kind != TrackKind.CONSTRAINT_SOURCE_WEIGHT) return@forEachIndexed
+            val row = out[p.target] ?: IntArray(avatar.constraints.list[p.target].sources.size) { -1 }.also { out[p.target] = it }
+            row[p.component] = i
+        }
+    }
 
     // ------------------------------------------------------------------ レイヤー
 
@@ -427,6 +444,27 @@ class GimmickRuntime(val avatar: Avatar) {
     fun springEnabled(spring: Int): Boolean {
         val p = springProp[spring]
         return if (p >= 0) values[p] > 0.5f else springByDefault[spring]
+    }
+
+    /** コンストレイント（constraints.json の番号）の部品が有効か。部品を持つノードが隠れているかは見ない */
+    fun constraintEnabled(constraint: Int): Boolean {
+        val p = constraintProp[constraint]
+        return if (p >= 0) values[p] > 0.5f else constraintByDefault[constraint]
+    }
+
+    /**
+     * コンストレイントの weight と source の重みを、アニメーションの値（曲線が無ければ constraints.json の値）で書く。
+     * [weights] はコンストレイントの番号順、[sources] はコンストレイントごとの source の番号順。weight は 0〜1 に収める
+     */
+    fun constraintWeights(weights: FloatArray, sources: Array<FloatArray>) {
+        val list = avatar.constraints.list
+        for (i in list.indices) {
+            val p = constraintWeightProp[i]
+            weights[i] = if (p >= 0) values[p].coerceIn(0f, 1f) else list[i].weight
+            val row = sourceWeightProp[i] ?: continue
+            val out = sources[i]
+            for (k in out.indices) out[k] = if (row[k] >= 0) values[row[k]] else list[i].sources[k].weight
+        }
     }
 
     /** シェイプキーの重み（通し番号順）を out に書く */

@@ -21,6 +21,8 @@ class Gimmick(
     val poses: Poses? = null,
     /** 最初は無効な揺れもの（springs.json の中の番号。Unity で PhysBone が無効なもの） */
     val disabledSprings: IntArray = IntArray(0),
+    /** 最初は無効なコンストレイント（constraints.json の中の番号。Unity で部品が無効で、FX のクリップで有効にできるもの） */
+    val disabledConstraints: IntArray = IntArray(0),
 ) {
     fun paramIndex(name: String): Int = parameters.indexOfFirst { it.name == name }
 
@@ -87,6 +89,15 @@ enum class TrackKind {
 
     /** 揺れものの有効・無効。target は揺れものの番号（springs.json）、値は 0 か 1 */
     SPRING_ENABLED,
+
+    /** コンストレイントの有効・無効（部品の m_Enabled）。target はコンストレイントの番号（constraints.json）、値は 0 か 1 */
+    CONSTRAINT_ENABLED,
+
+    /** コンストレイントの weight。target はコンストレイントの番号、値は 0〜1 */
+    CONSTRAINT_WEIGHT,
+
+    /** コンストレイントの source の重み。target はコンストレイントの番号、component は source の番号 */
+    CONSTRAINT_SOURCE_WEIGHT,
 }
 
 /**

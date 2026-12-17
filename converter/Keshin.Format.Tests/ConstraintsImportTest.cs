@@ -154,7 +154,7 @@ public class ConstraintsImportTest
         Close(new Vector3(0, 1, 0), follow.Sources[0].Position);
         Close(new Vector3(0, 2, 0), follow.Sources[2].Position);
         Assert.Equal(-1, avatar.Constraints.Constraints[1].UpNode);
-        Assert.Contains(warnings, w => w.Contains("無効か、表示されていないか、Is Active が偽のコンストレイント 2 個は入れませんでした（「Hidden（Rotation）」、「Off（Rotation）」）"));
+        Assert.Contains(warnings, w => w.Contains("無効（FX でも有効にならない）か、表示されていないか、Is Active が偽のコンストレイント 2 個は入れませんでした（「Hidden（Rotation）」、「Off（Rotation）」）"));
         Assert.Contains(warnings, w => w.Contains("動かすノードが glb に見つからないコンストレイント 1 個は入れませんでした（「Lost（Rotation） Tail」）"));
         Assert.Contains(warnings, w => w.Contains("source 3 個を外しました"));
         Assert.Contains(warnings, w => w.Contains("source が残らなかったコンストレイント 1 個は入れませんでした（「Lonely（Rotation）」）"));
@@ -253,6 +253,28 @@ public class ConstraintsImportTest
         var wrong = Rotation("Wrong", "Hat", "Head");
         wrong["solveInLocalSpace"] = 1;
         Assert.Contains("solveInLocalSpace の型が違います", Assert.Throws<ConvertException>(() => Parse(wrong)).Message);
+    }
+
+    /// <summary>無効でも FX で有効にできるものは、最初は無効として入れる。読んだ並びごとに、入れた先のコンストレイントと source の番号を返す</summary>
+    [Fact]
+    public void KeepsConstraintsTheFxCanEnableAndTellsWhereEachWent()
+    {
+        var off = Rotation("Off", "Hat", "Head");
+        off["enabled"] = false;
+        var later = Rotation("Later", "Hat", "!Outside", "Head");
+        later["enabled"] = false;
+        later["canEnable"] = true;
+        var avatar = new Avatar();
+        avatar.Nodes.Add(new Node("Head"));
+        avatar.Nodes.Add(new Node("Hat"));
+        var warnings = new List<string>();
+        var placed = UnityConstraints.Apply(Parse(off, later, Rotation("On", "Hat", "Head")), avatar, path => path == "Head" ? 0 : path == "Hat" ? 1 : -1, warnings);
+        Assert.Equal(new[] { "Later", "On" }, avatar.Constraints.Constraints.Select(c => c.Name));
+        Assert.Equal(new[] { 0 }, avatar.Gimmick.DisabledConstraints);
+        Assert.Equal(new[] { -1, 0, 1 }, placed.Select(p => p.Constraint));
+        Assert.Equal(new[] { -1 }, placed[0].Sources);
+        Assert.Equal(new[] { -1, 0 }, placed[1].Sources);
+        Assert.Contains(warnings, w => w.Contains("無効（FX でも有効にならない）か、表示されていないか、Is Active が偽のコンストレイント 1 個は入れませんでした（「Off（Rotation）」）"));
     }
 
     [Fact]

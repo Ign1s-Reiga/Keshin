@@ -417,6 +417,8 @@ namespace Keshin.Format.Writing
                 Distinct("ギミックの disabled", g.Disabled, "ノード");
                 for (var i = 0; i < g.DisabledSprings.Count; i++) Index($"ギミックの disabledSprings の {i} 番目", g.DisabledSprings[i], a.Springs.Springs.Count, "揺れもの");
                 Distinct("ギミックの disabledSprings", g.DisabledSprings, "揺れもの");
+                for (var i = 0; i < g.DisabledConstraints.Count; i++) Index($"ギミックの disabledConstraints の {i} 番目", g.DisabledConstraints[i], a.Constraints.Constraints.Count, "コンストレイント");
+                Distinct("ギミックの disabledConstraints", g.DisabledConstraints, "コンストレイント");
 
                 Count("パラメーター", g.Parameters.Count, l.MaxParameters, "個");
                 var names = new HashSet<string>(StringComparer.Ordinal);
@@ -499,6 +501,8 @@ namespace Keshin.Format.Writing
                 Func<float, string?>? value = null;
                 if (!Index($"{what}のノード", t.Node, a.Nodes.Count, "ノード")) return;
                 if (t.Kind != TrackKind.SpringEnabled) Forbid(t.Spring != -1, "spring");
+                var forConstraint = t.Kind == TrackKind.ConstraintEnabled || t.Kind == TrackKind.ConstraintWeight || t.Kind == TrackKind.ConstraintSourceWeight;
+                if (!forConstraint) Forbid(t.Constraint != -1, "constraint");
                 var meshIndex = a.Nodes[t.Node].Mesh;
                 var mesh = meshIndex >= 0 && meshIndex < a.Meshes.Count ? a.Meshes[meshIndex] : null;
                 bool NeedMesh(string why)
@@ -518,6 +522,23 @@ namespace Keshin.Format.Writing
                         Forbid(t.Materials.Count > 0, "materials");
                         Forbid(t.Component != -1, "component");
                         value = v => v == 0f || v == 1f ? null : "0 か 1 にします";
+                        break;
+                    case TrackKind.ConstraintEnabled:
+                    case TrackKind.ConstraintWeight:
+                    case TrackKind.ConstraintSourceWeight:
+                        if (Index($"{what}のコンストレイント", t.Constraint, a.Constraints.Constraints.Count, "コンストレイント"))
+                        {
+                            var c = a.Constraints.Constraints[t.Constraint];
+                            var owner = c.Owner >= 0 ? c.Owner : c.Node;
+                            if (owner != t.Node) Problem($"{what}のノード {t.Node} 番は、コンストレイント {Label(t.Constraint, c.Name ?? "")}の部品を持つノード（{owner} 番）ではありません");
+                            if (t.Kind == TrackKind.ConstraintSourceWeight) Index($"{what}の source", t.Component, c.Sources.Count, "source ");
+                        }
+                        if (t.Kind != TrackKind.ConstraintSourceWeight) Forbid(t.Component != -1, "component");
+                        Forbid(t.Morph != -1, "morph");
+                        Forbid(t.Slot != -1, "slot");
+                        Forbid(t.Materials.Count > 0, "materials");
+                        if (t.Kind == TrackKind.ConstraintEnabled) value = v => v == 0f || v == 1f ? null : "0 か 1 にします";
+                        else if (t.Kind == TrackKind.ConstraintWeight) value = v => v >= 0f && v <= 1f ? null : "0～1 にします";
                         break;
                     case TrackKind.Morph:
                         if (NeedMesh("シェイプキーを動かすメッシュ")) Index($"{what}のシェイプキー", t.Morph, mesh!.MorphNames.Count, "シェイプキー");

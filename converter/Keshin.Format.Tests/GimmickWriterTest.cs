@@ -60,7 +60,7 @@ public class GimmickWriterTest
     [Fact]
     public void WritesTheNamesOfEveryKind()
     {
-        Assert.Equal(new[] { "active", "rendererEnabled", "morph", "material", "position", "rotation", "euler", "scale", "springEnabled" },
+        Assert.Equal(new[] { "active", "rendererEnabled", "morph", "material", "position", "rotation", "euler", "scale", "springEnabled", "constraintEnabled", "constraintWeight", "constraintSourceWeight" },
             Enum.GetValues<TrackKind>().Select(GimmickWriter.KindName));
         Assert.Equal(new[] { "if", "ifNot", "greater", "less", "equals", "notEqual" }, Enum.GetValues<ConditionMode>().Select(GimmickWriter.ModeName));
         Assert.Equal(new[] { "button", "toggle", "subMenu", "twoAxis", "fourAxis", "radial" }, Enum.GetValues<ControlType>().Select(GimmickWriter.ControlName));
@@ -81,6 +81,25 @@ public class GimmickWriterTest
         g.Poses.Items.Add(new PoseItem(5, "pose.5") { TimeParameter = 1 });
         Assert.Equal(
             """{"hidden":["1-tip"],"disabled":["2-plate"],"parameters":[{"name":"Lie","type":"int"},{"name":"Adjust","type":"float"}],"poses":{"parameter":0,"items":[{"value":1,"motion":"pose.1"},{"value":5,"motion":"pose.5","timeParameter":1}]}}""",
+            Encoding.UTF8.GetString(GimmickWriter.Write(a)));
+    }
+
+    [Fact]
+    public void WritesDisabledConstraintsAfterDisabledSpringsAndTheConstraintOfATrack()
+    {
+        var a = TestAvatars.TwoBone();
+        var follow = new Constraint("Follow", ConstraintType.Parent, 1);
+        follow.Sources.Add(new ConstraintSource(0, 1f));
+        a.Constraints.Constraints.Add(follow);
+        var g = a.Gimmick;
+        g.DisabledConstraints.Add(0);
+        var on = new AnimClip("On", 0f);
+        on.Tracks.Add(new Track(TrackKind.ConstraintEnabled, 1, new[] { 0f, 1f, Inf, Inf }) { Constraint = 0 });
+        on.Tracks.Add(new Track(TrackKind.ConstraintWeight, 1, new[] { 0f, 0.5f, 0f, 0f }) { Constraint = 0 });
+        on.Tracks.Add(new Track(TrackKind.ConstraintSourceWeight, 1, new[] { 0f, 2f, 0f, 0f }) { Constraint = 0, Component = 0 });
+        g.Clips.Add(on);
+        Assert.Equal(
+            """{"disabledConstraints":[0],"clips":[{"name":"On","length":0,"tracks":[{"kind":"constraintEnabled","node":"1-tip","constraint":0,"keys":[0,1,null,null]},{"kind":"constraintWeight","node":"1-tip","constraint":0,"keys":[0,0.5,0,0]},{"kind":"constraintSourceWeight","node":"1-tip","constraint":0,"component":0,"keys":[0,2,0,0]}]}]}""",
             Encoding.UTF8.GetString(GimmickWriter.Write(a)));
     }
 

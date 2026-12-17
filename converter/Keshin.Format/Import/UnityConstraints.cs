@@ -12,7 +12,8 @@ namespace Keshin.Format.Import
     /// <list type="bullet">
     /// <item>位置・ずれ・aim・up・worldUpVector は x、オイラー角は y と z の符号を反転して右手系に直し、オイラー角はクォータニオンにする。
     /// roll はそのまま（Unity の LookRotation × AngleAxis(−roll, 前) は、右手系では前の軸の周りに +roll）</item>
-    /// <item>入れるのは、有効で、物体が表示中で、Is Active が真のものだけ。Lock は見ない</item>
+    /// <item>入れるのは、有効で、物体が表示中で、Is Active が真のものだけ。Lock は見ない。
+    /// 無効でも FX のクリップで有効にできるもの（canEnable）は入れ、最初は無効として gimmick.json の disabledConstraints に書く</item>
     /// <item>アバターの外にあるか glb に見つからない source は外し、残りが無ければコンストレイントごと入れない</item>
     /// <item>自分の物体を指す source はそのまま入れる（今の姿勢を使う。前のフレームの結果へ寄せる仕掛けに使われる）</item>
     /// <item>VRChat Constraints は、Unity のコンストレイントと同じ形の木に、VRChat だけの欄（solveInLocalSpace・freezeToWorld・smoothing。無ければ偽か 0）を足して書く。
@@ -62,6 +63,10 @@ namespace Keshin.Format.Import
             public string? UpNode { get; set; }
 
             public bool Enabled { get; set; }
+
+            /// <summary>無効だが、FX のクリップで有効にできる</summary>
+            public bool CanEnable { get; set; }
+
             public bool Active { get; set; }
             public bool IsActive { get; set; }
         }
@@ -69,6 +74,22 @@ namespace Keshin.Format.Import
         public sealed class Source
         {
             public List<Entry> Constraints { get; } = new List<Entry>();
+        }
+
+        /// <summary><see cref="Apply"/> が読んだコンストレイント 1 つを、どこへ入れたか</summary>
+        public sealed class Placed
+        {
+            public Placed(int constraint, int[] sources)
+            {
+                Constraint = constraint;
+                Sources = sources;
+            }
+
+            /// <summary>入れたコンストレイントの番号（constraints.json の中の位置）。入れなかったら -1</summary>
+            public int Constraint { get; }
+
+            /// <summary>読んだ source の番号ごとの、入れた source の番号。外したものは -1</summary>
+            public int[] Sources { get; }
         }
 
         /// <summary>値の木を読む。<paramref name="what"/> はメッセージに使う名前（ファイル名など）</summary>
@@ -106,6 +127,7 @@ namespace Keshin.Format.Import
             {
                 Owner = OptStr(o, "owner"),
                 Enabled = Bool(o, "enabled", what),
+                CanEnable = OptBool(o, "canEnable", what),
                 Active = Bool(o, "active", what),
                 IsActive = Bool(o, "isActive", what),
             };
@@ -182,22 +204,28 @@ namespace Keshin.Format.Import
 
         /// <summary>
         /// ノードを当て、入れるものを選んで <paramref name="avatar"/> のコンストレイントにする。
-        /// <paramref name="find"/> は骨の道筋からノードの番号（見つからないか、いくつも当てはまれば -1）
+        /// <paramref name="find"/> は骨の道筋からノードの番号（見つからないか、いくつも当てはまれば -1）。
+        /// 返すのは、読んだコンストレイントの並びごとの入れた先（FX のクリップの曲線を当てるのに使う）
         /// </summary>
-        public static void Apply(Source source, K.Avatar avatar, Func<string, int> find, List<string> warnings)
+        public static Placed[] Apply(Source source, K.Avatar avatar, Func<string, int> find, List<string> warnings)
         {
             int Find(string? path) => path == null || path.Length == 0 || path[0] == '!' ? -1 : find(path);
+            var placed = new Placed[source.Constraints.Count];
             var disabled = new List<string>();
             var missing = new List<string>();
             var noSource = new List<string>();
             var unknown = new List<string>();
             var lostOwners = new List<string>();
             var lostSources = 0;
-            foreach (var e in source.Constraints)
+            for (var index = 0; index < source.Constraints.Count; index++)
             {
+                var e = source.Constraints[index];
                 var c = e.Constraint;
                 var label = $"{c.Name}（{TypeLabel(c.Type)}）";
-                if (!e.Enabled || !e.Active || !e.IsActive)
+                var sourceMap = new int[e.Sources.Count];
+                for (var k = 0; k < sourceMap.Length; k++) sourceMap[k] = -1;
+                placed[index] = new Placed(-1, sourceMap);
+                if (!(e.Enabled || e.CanEnable) || !e.Active || !e.IsActive)
                 {
                     disabled.Add(label);
                     continue;
@@ -219,8 +247,9 @@ namespace Keshin.Format.Import
                     // 部品を持つ物体が見つからなければ、動かす物体が表示中のときに解く
                     if (c.Owner < 0) lostOwners.Add($"{label} {e.Owner}");
                 }
-                foreach (var s in e.Sources)
+                for (var k = 0; k < e.Sources.Count; k++)
                 {
+                    var s = e.Sources[k];
                     var node = Find(s.Node);
                     if (node < 0)
                     {
@@ -228,6 +257,7 @@ namespace Keshin.Format.Import
                         continue;
                     }
                     s.Source.Node = node;
+                    sourceMap[k] = c.Sources.Count;
                     c.Sources.Add(s.Source);
                 }
                 // Freeze To World は source を使わないので、無くてもよい
@@ -252,14 +282,17 @@ namespace Keshin.Format.Import
                     }
                     c.UpNode = up;
                 }
+                if (!e.Enabled) avatar.Gimmick.DisabledConstraints.Add(avatar.Constraints.Constraints.Count);
+                placed[index] = new Placed(avatar.Constraints.Constraints.Count, sourceMap);
                 avatar.Constraints.Constraints.Add(c);
             }
-            if (disabled.Count > 0) warnings.Add($"無効か、表示されていないか、Is Active が偽のコンストレイント {disabled.Count} 個は入れませんでした（{Names(disabled)}）");
+            if (disabled.Count > 0) warnings.Add($"無効（FX でも有効にならない）か、表示されていないか、Is Active が偽のコンストレイント {disabled.Count} 個は入れませんでした（{Names(disabled)}）");
             if (unknown.Count > 0) warnings.Add($"ローカルで解く、World Up が None の Aim Constraint {unknown.Count} 個は入れませんでした（VRChat の計算が分からないため。{Names(unknown)}）");
             if (missing.Count > 0) warnings.Add($"動かすノードが glb に見つからないコンストレイント {missing.Count} 個は入れませんでした（{Names(missing)}）");
             if (lostOwners.Count > 0) warnings.Add($"部品を持つ物体が glb に見つからないコンストレイント {lostOwners.Count} 個は、動かす物体が表示中のときに解きます（{Names(lostOwners)}）");
             if (lostSources > 0) warnings.Add($"アバターの外にあるか glb に見つからない source {lostSources} 個を外しました");
             if (noSource.Count > 0) warnings.Add($"source が残らなかったコンストレイント {noSource.Count} 個は入れませんでした（{Names(noSource)}）");
+            return placed;
         }
 
         private static string TypeLabel(K.ConstraintType t) => t switch
