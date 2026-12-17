@@ -3,6 +3,7 @@ package net.reiga7953.keshin.mod.client.render
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.blaze3d.vertex.VertexConsumer
 import com.mojang.math.Axis
+import net.reiga7953.keshin.anim.HeadFrame
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.avatar.BuiltinInput
 import net.reiga7953.keshin.math.Quat
@@ -16,8 +17,10 @@ import net.reiga7953.keshin.scale.HeightScale
 import net.reiga7953.keshin.skin.VertexSink
 import net.reiga7953.keshin.spring.Placement
 import net.minecraft.client.Minecraft
+import net.minecraft.client.model.effects.SpearAnimations
 import net.minecraft.client.renderer.SubmitNodeCollector
 import net.minecraft.client.renderer.entity.LivingEntityRenderer
+import net.minecraft.client.renderer.entity.layers.CustomHeadLayer
 import net.minecraft.client.renderer.entity.state.AvatarRenderState
 import net.minecraft.client.renderer.rendertype.RenderType
 import net.minecraft.client.renderer.texture.OverlayTexture
@@ -26,10 +29,12 @@ import net.minecraft.util.Mth
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.entity.HumanoidArm
 import net.minecraft.world.entity.player.Player
+import net.minecraft.world.item.SwingAnimationType
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.neoforge.client.event.RenderArmEvent
 import net.neoforged.neoforge.client.event.RenderHandEvent
 import net.neoforged.neoforge.client.event.RenderPlayerEvent
+import org.joml.Matrix4f
 
 /**
  * プレイヤーの描画をアバターに置き換える。
@@ -38,11 +43,12 @@ import net.neoforged.neoforge.client.event.RenderPlayerEvent
  * 頂点を変形してプリミティブごとに submitCustomGeometry で出す。イベントは取り消さず、そのフレームの描画状態で
  * バニラの体（isInvisible）と重ね描き（防具・持ち物・マント。isSpectator で止まる）だけを止める。
  * 名前タグ・紐・影はバニラがそのまま出す。
+ * 持ち物はバニラの代わりにアバターの手に付けて出す（[submitHeldItems]）。透明なプレイヤーも、バニラと同じく持ち物だけは見せる。
  * 一人称の素手の腕は、バニラの腕の代わりにアバターの腕を出す（[onRenderHand]）。
  * 変換シェーダー（[ConvertedAvatar]）で描かないマテリアルは自前のシェーダー（[AvatarRenderTypes]）で描き、頂点の色にはマテリアルの番号を入れる。
  * シェーダーがその番号でマテリアルの値（[AvatarTextures.materials]）を読み、lilToon の影・バニラの光・光らない、のどれかで画素ごとに色を付ける
  *
- * 今は持ち物を手の骨に付けること、泳ぐ・寝る・エリトラの姿勢、発光を扱わない。
+ * 今は泳ぐ・寝る・エリトラの姿勢、発光を扱わない。
  */
 object AvatarRenderHook {
     /** フレームの番号。姿勢の計算を 1 フレームに 1 回にするのに使う */
@@ -71,17 +77,20 @@ object AvatarRenderHook {
         state.isInvisible = true
         state.isInvisibleToPlayer = true
         state.isSpectator = true
-        if (invisible) return
+        if (invisible && state.rightHandItemState.isEmpty && state.leftHandItemState.isEmpty) return
         // 変換シェーダーは接線を使う（用意しているあいだから変形しておく）
         avatar.driver.skinned.skinTangents = avatar.wantsConverted
         pose(avatar, player, e.partialTick)
         // アバターの高さは自分のモーション（しゃがみ・寝姿勢）で決まるので、AvatarRenderer.getRenderOffset が体に足すずれ（しゃがむと 2/16 ブロック下げる）を打ち消す。
         // 乗り物に乗っているときのずれ（passengerOffset）はそのまま使う
         val own = e.renderer.getRenderOffset(state).subtract(state.passengerOffset ?: net.minecraft.world.phys.Vec3.ZERO)
-        e.poseStack.pushPose()
-        e.poseStack.translate(-own.x, -own.y, -own.z)
-        submit(avatar, state, e.poseStack, e.submitNodeCollector)
-        e.poseStack.popPose()
+        val poseStack = e.poseStack
+        poseStack.pushPose()
+        poseStack.translate(-own.x, -own.y, -own.z)
+        applyModelTransform(poseStack, avatar, state.bodyRot, state.scale)
+        if (!invisible) submit(avatar, state, poseStack, e.submitNodeCollector)
+        submitHeldItems(avatar, state, poseStack, e.submitNodeCollector)
+        poseStack.popPose()
     }
 
     /**
@@ -131,10 +140,23 @@ object AvatarRenderHook {
     /** 持ち替えで腕が下がりきったときに、目のまわりに下へ回す角度 */
     private const val EQUIP_DROP_DEG = 30f
 
+    /** バニラのプレイヤーのモデルの大きさ（AvatarRenderer.scale）。持ち物はこの大きさで描く */
+    private const val VANILLA_MODEL_SCALE = 0.9375f
+
+    /** バニラのモデルで、頭の付け根から目までの高さ（立っているときの目の高さ 1.62 ブロックを、モデルの単位に直したもの） */
+    private const val VANILLA_EYE_ABOVE_NECK = 1.62f / VANILLA_MODEL_SCALE - 1.501f
+
+    /** バニラのモデルで、頭の付け根から顔の面までの奥行き（頭は 8 ピクセル角） */
+    private const val VANILLA_FACE_FRONT = 4f / 16f
+
+    /** 持ち物の座標（[net.reiga7953.keshin.anim.ItemAnchors.hand] の結果）を受け取る作業用の配列。描画スレッドだけで使う */
+    private val grip = FloatArray(12)
+
     /**
      * 変形した頂点を、プリミティブ（通し番号）ごとにマテリアルの描画の種類で出す。
      * ギミックで隠れているプリミティブは飛ばし、そのテクスチャも作らない（見えたときに初めて広げる）
      * 変換シェーダーで描くアバターは、用意ができていれば変換シェーダーのあるマテリアルをそれで出し（[ConvertedAvatar]）、ほかは Mod 独自で出す
+     * [poseStack] はアバターのモデル空間（[applyModelTransform] を積んだもの）
      */
     private fun submit(avatar: LoadedAvatar, state: AvatarRenderState, poseStack: PoseStack, collector: SubmitNodeCollector) {
         val a = avatar.avatar
@@ -144,8 +166,6 @@ object AvatarRenderHook {
         val materials = AvatarTextures.materials(avatar)
         val wanted = avatar.converted?.takeIf { avatar.wantsConverted }
         val converted = wanted?.takeIf { it.prepare() }
-        poseStack.pushPose()
-        applyModelTransform(poseStack, avatar, state.bodyRot, state.scale)
         for (primitive in 0 until a.primitiveCount) {
             if (!skinned.primitiveVisible(primitive)) continue
             val index = avatar.driver.materialOf(primitive)
@@ -162,6 +182,63 @@ object AvatarRenderHook {
             }
         }
         converted?.submitOrdered(poseStack, collector, light, overlay)
+    }
+
+    /**
+     * 手に持っている物を、バニラの ItemInHandLayer と同じ描き方でアバターの手に付けて出す。[poseStack] はアバターのモデル空間。
+     * 手の座標（[net.reiga7953.keshin.anim.ItemAnchors]）は、バニラが腕の先に置く座標（腕を下ろしたとき x が右、y が前、z が上）と同じ向きなので、
+     * そこでバニラのモデルの大きさに直せば、あとはバニラと同じ（槍の突き・使っているときの動き・持ち物そのものの向きと大きさ）。
+     * 望遠鏡をのぞいているあいだは、バニラの PlayerItemInHandLayer と同じく、手ではなく目の前に置く（[submitHeldToEye]）
+     */
+    private fun submitHeldItems(avatar: LoadedAvatar, state: AvatarRenderState, poseStack: PoseStack, collector: SubmitNodeCollector) {
+        val k = VANILLA_MODEL_SCALE / HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
+        for (arm in HumanoidArm.entries) {
+            val right = arm == HumanoidArm.RIGHT
+            val item = if (right) state.rightHandItemState else state.leftHandItemState
+            if (item.isEmpty) continue
+            val hand = if (arm == state.mainArm) InteractionHand.MAIN_HAND else InteractionHand.OFF_HAND
+            if (state.isUsingItem && state.useItemHand == hand && state.attackTime < 1.0E-5f && !state.heldOnHead.isEmpty) {
+                submitHeldToEye(avatar, state, arm, k, poseStack, collector)
+                continue
+            }
+            if (!avatar.driver.anchors.hand(avatar.driver.skinned.skinner, right, grip)) continue
+            val g = grip
+            poseStack.pushPose()
+            poseStack.translate(g[0], g[1], g[2])
+            poseStack.mulPose(Matrix4f(g[3], g[4], g[5], 0f, g[6], g[7], g[8], 0f, g[9], g[10], g[11], 0f, 0f, 0f, 0f, 1f))
+            poseStack.scale(k, k, k)
+            if (state.attackTime > 0f && state.attackArm == arm && state.swingAnimationType == SwingAnimationType.STAB) {
+                SpearAnimations.thirdPersonAttackItem(state, poseStack)
+            }
+            val ticksUsingItem = state.ticksUsingItem(arm)
+            if (ticksUsingItem != 0f) {
+                val armPose = if (right) state.rightArmPose else state.leftArmPose
+                armPose.animateUseItem(state, poseStack, ticksUsingItem, arm, if (right) state.rightHandItemStack else state.leftHandItemStack)
+            }
+            item.submit(poseStack, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor)
+            poseStack.popPose()
+        }
+    }
+
+    /**
+     * 望遠鏡（state.heldOnHead）を目の前に置く。バニラは頭の付け根から CustomHeadLayer の頭の座標へ移して置くので、
+     * バニラの顔の面の目の高さの点を、アバターの顔（[HeadFrame]。両目の中点）に重ねてから、バニラと同じ手順で置く。
+     * 向きはアバターの頭の向き。軸はバニラのモデル空間に合わせて、上と前を逆にする（バニラのモデルは +Y が下、−Z が前）
+     */
+    private fun submitHeldToEye(avatar: LoadedAvatar, state: AvatarRenderState, arm: HumanoidArm, k: Float, poseStack: PoseStack, collector: SubmitNodeCollector) {
+        val driver = avatar.driver
+        val head = HeadFrame.of(avatar.avatar, driver.skinned.skinner, driver.rig, avatar.eyeHeight) ?: return
+        val f = head.forward
+        val u = head.up
+        val l = u.cross(f)
+        poseStack.pushPose()
+        poseStack.translate(head.face.x, head.face.y, head.face.z)
+        poseStack.mulPose(Matrix4f(l.x, l.y, l.z, 0f, -u.x, -u.y, -u.z, 0f, -f.x, -f.y, -f.z, 0f, 0f, 0f, 0f, 1f))
+        poseStack.scale(k, k, k)
+        poseStack.translate(0f, VANILLA_EYE_ABOVE_NECK, VANILLA_FACE_FRONT)
+        CustomHeadLayer.translateToHead(poseStack, CustomHeadLayer.Transforms.DEFAULT)
+        poseStack.translate((if (arm == HumanoidArm.LEFT) -2.5f else 2.5f) / 16f, -0.0625f, 0f)
+        state.heldOnHead.submit(poseStack, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor)
         poseStack.popPose()
     }
 

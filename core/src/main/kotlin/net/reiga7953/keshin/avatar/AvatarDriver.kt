@@ -4,6 +4,7 @@ import net.reiga7953.keshin.anim.BodyEmote
 import net.reiga7953.keshin.anim.EmotePlayer
 import net.reiga7953.keshin.anim.HandShapes
 import net.reiga7953.keshin.anim.HumanoidRig
+import net.reiga7953.keshin.anim.ItemAnchors
 import net.reiga7953.keshin.anim.LyingPoses
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.anim.MotionLibrary
@@ -53,6 +54,9 @@ class AvatarDriver(val avatar: Avatar) {
     val gimmicks = GimmickRuntime(avatar)
     val springs = SpringSimulator(avatar, skinned.skinner)
     val constraints = ConstraintSolver(avatar, skinned.skinner)
+
+    /** 持ち物を付ける場所。[update] の後の姿勢で読む */
+    val anchors = ItemAnchors(avatar, rig)
 
     /** 揺れもの（springs.json の番号）を動かすか。部品が有効で、部品を持つノードとその祖先が表示中のとき */
     private val springActive: (Int) -> Boolean = { i -> gimmicks.springEnabled(i) && gimmicks.nodeShown(avatar.springs.springs[i].owner) }
