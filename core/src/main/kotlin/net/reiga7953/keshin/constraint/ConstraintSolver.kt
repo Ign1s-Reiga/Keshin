@@ -114,7 +114,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
 
     private fun position(c: Constraint, pose: Transform): Transform {
         val target = if (weightless(c)) c.restPosition else toLocal(c.node, averagePosition(c)) + c.positionOffset
-        return Transform(mixPosition(pose.t, pick(pose.t, target, c.positionAxes), c.weight), pose.r, pose.s)
+        return Transform(pick(pose.t, mix(c.restPosition, target, c.weight), c.positionAxes), pose.r, pose.s)
     }
 
     private fun rotation(c: Constraint, pose: Transform): Transform {
@@ -124,7 +124,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             val world = averageRotation(c.sources.map { skinner.globals[it.node].rotation() }, c) * c.rotationOffset
             (parentRotation(c.node).conjugate() * world).normalized()
         }
-        return Transform(pose.t, Quat.slerp(pose.r, pickRotation(pose.r, target, c.rotationAxes), c.weight), pose.s)
+        return Transform(pose.t, pickRotation(pose.r, mix(c.restRotation, target, c.weight), c.rotationAxes), pose.s)
     }
 
     private fun scale(c: Constraint, pose: Transform): Transform {
@@ -138,7 +138,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             fun div(w: Float, o: Float, p: Float, cur: Float) = if (p < EPS) cur else w * o / p
             Vec3(div(world.x, c.scaleOffset.x, parent.x, pose.s.x), div(world.y, c.scaleOffset.y, parent.y, pose.s.y), div(world.z, c.scaleOffset.z, parent.z, pose.s.z))
         }
-        return Transform(pose.t, pose.r, mixPosition(pose.s, pick(pose.s, target, c.scaleAxes), c.weight))
+        return Transform(pose.t, pose.r, pick(pose.s, mix(c.restScale, target, c.weight), c.scaleAxes))
     }
 
     private fun parent(c: Constraint, pose: Transform): Transform {
@@ -156,8 +156,8 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             r = (parentRotation(c.node).conjugate() * averageRotation(each.map { it.rotation() }, c)).normalized()
         }
         return Transform(
-            mixPosition(pose.t, pick(pose.t, t, c.positionAxes), c.weight),
-            Quat.slerp(pose.r, pickRotation(pose.r, r, c.rotationAxes), c.weight),
+            pick(pose.t, mix(c.restPosition, t, c.weight), c.positionAxes),
+            pickRotation(pose.r, mix(c.restRotation, r, c.weight), c.rotationAxes),
             pose.s,
         )
     }
@@ -192,7 +192,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             (parentRotation(c.node).conjugate() * (world * c.rotationOffset)).normalized()
         }
         val axes = if (c.type == ConstraintType.LOOK_AT) ALL else c.rotationAxes
-        return Transform(pose.t, Quat.slerp(pose.r, pickRotation(pose.r, target, axes), c.weight), pose.s)
+        return Transform(pose.t, pickRotation(pose.r, mix(c.restRotation, target, c.weight), axes), pose.s)
     }
 
     // ------------------------------------------------------------ 共通
@@ -299,7 +299,10 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             return UnitySpace.eulerToQuat(if (axes[0]) t[0] else c[0], if (axes[1]) t[1] else c[1], if (axes[2]) t[2] else c[2])
         }
 
-        private fun mixPosition(a: Vec3, b: Vec3, t: Float): Vec3 = if (t >= 1f) b else a + (b - a) * t
+        /** weight が 1 未満なら、rest から求めた値へ weight の割合だけ寄せる（Unity と同じ。今の姿勢からではない） */
+        private fun mix(rest: Vec3, solved: Vec3, weight: Float): Vec3 = if (weight >= 1f) solved else rest + (solved - rest) * weight
+
+        private fun mix(rest: Quat, solved: Quat, weight: Float): Quat = if (weight >= 1f) solved else Quat.slerp(rest, solved, weight)
 
         /**
          * z が [forward]、y が [up] に近い向きの回転（Unity の LookRotation と同じ形。x = up × z、y = z × x）。

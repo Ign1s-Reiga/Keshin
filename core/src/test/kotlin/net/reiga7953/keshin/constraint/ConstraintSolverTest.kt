@@ -83,6 +83,20 @@ class ConstraintSolverTest {
     }
 
     @Test
+    fun weightBlendsFromTheRestValuesNotFromThePose() {
+        // 今の姿勢（(0, 3, 0)・ピッチ 30°）は使わず、rest と求めた値の間を取る（Unity と VRChat で測った決まり）
+        val pitch = Quat.axisAngle(Vec3(1f, 0f, 0f), (PI / 6).toFloat())
+        val p = Constraint("p", ConstraintType.POSITION, 4, 0.5f, listOf(ConstraintSource(1, 1f)), restPosition = Vec3(0f, 0f, -2f))
+        close(Vec3(0.5f, 0f, -1f), solve(avatar(listOf(p), mapOf(4 to Transform(Vec3(0f, 3f, 0f))))).at(4))
+        val r = Constraint("r", ConstraintType.ROTATION, 4, 0.5f, listOf(ConstraintSource(1, 1f)), restRotation = yaw(90f))
+        close(yaw(45f), solve(avatar(listOf(r), mapOf(4 to Transform(r = pitch)))).pose[4].r)
+        val pc = Constraint("pc", ConstraintType.PARENT, 4, 0f, listOf(ConstraintSource(1, 1f)), restPosition = Vec3(0f, 1f, 0f), restRotation = yaw(30f))
+        val s = solve(avatar(listOf(pc), mapOf(4 to Transform(Vec3(0f, 3f, 0f), pitch))))
+        close(Vec3(0f, 1f, 0f), s.at(4))
+        close(yaw(30f), s.pose[4].r)
+    }
+
+    @Test
     fun rotationCopiesTheSourceThenTheOffset() {
         val r = Constraint("r", ConstraintType.ROTATION, 4, 1f, listOf(ConstraintSource(1, 1f)), rotationOffset = Quat.axisAngle(Vec3(1f, 0f, 0f), (PI / 2).toFloat()))
         val s = solve(avatar(listOf(r), mapOf(1 to Transform(Vec3(1f, 0f, 0f), yaw(90f)))))
