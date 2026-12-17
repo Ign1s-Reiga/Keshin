@@ -17,7 +17,7 @@ namespace Keshin.Unity
     /// 木の形は tools/unity-export の書き出しスクリプトが書く JSON と同じ（値は Unity の座標系のまま。右手系への直しは Keshin.Format がする）。
     /// VRChat SDK の型は参照せず、シリアライズされた欄を名前で読む。
     /// canShow を渡すと、隠れている物体でもそれが真なら（FX のクリップで出せるなら）表示中として書く。
-    /// canEnable を渡すと、無効な PhysBone でもそれが真なら（FX のクリップで有効にできるなら）canEnable を書く
+    /// canEnable を渡すと、無効な PhysBone やコンストレイントでもそれが真なら（FX のクリップで有効にできるなら）canEnable を書く
     /// </summary>
     internal static class ComponentTrees
     {
@@ -141,23 +141,27 @@ namespace Keshin.Unity
 
         /// <summary>
         /// Unity のコンストレイントと VRChat Constraints を、階層の順に並べる。VRChat Constraints は Unity のコンストレイントと同じ形の木に、
-        /// VRChat だけの欄（solveInLocalSpace・freezeToWorld・smoothing、Target Transform で別の物体を動かすときの owner）を足す
+        /// VRChat だけの欄（solveInLocalSpace・freezeToWorld・smoothing、Target Transform で別の物体を動かすときの owner）を足す。
+        /// <paramref name="components"/> を渡すと、木の constraints と同じ順にコンストレイントの部品を入れる
         /// </summary>
-        public static Tree Constraints(GameObject avatar, Func<GameObject, bool>? canShow = null)
+        public static Tree Constraints(GameObject avatar, Func<GameObject, bool>? canShow = null, Func<Behaviour, bool>? canEnable = null, List<Behaviour>? components = null)
         {
             var list = new List<object?>();
             foreach (var c in avatar.GetComponentsInChildren<Behaviour>(true))
             {
                 if (c == null) continue;
-                if (c is IConstraint)
+                Tree? tree;
+                if (c is IConstraint) tree = Constraint(avatar.transform, c, canShow);
+                else
                 {
-                    list.Add(Constraint(avatar.transform, c, canShow));
-                    continue;
+                    var type = c.GetType().FullName!;
+                    if (!type.StartsWith(VrcConstraintPrefix, StringComparison.Ordinal)) continue;
+                    tree = VrcConstraint(avatar.transform, c, type.Substring(VrcConstraintPrefix.Length), canShow);
                 }
-                var type = c.GetType().FullName!;
-                if (!type.StartsWith(VrcConstraintPrefix, StringComparison.Ordinal)) continue;
-                var tree = VrcConstraint(avatar.transform, c, type.Substring(VrcConstraintPrefix.Length), canShow);
-                if (tree != null) list.Add(tree);
+                if (tree == null) continue;
+                tree["canEnable"] = !c.enabled && canEnable != null && canEnable(c);
+                list.Add(tree);
+                components?.Add(c);
             }
             return new Tree { ["format"] = UnityConstraints.Format, ["version"] = 1, ["constraints"] = list };
         }

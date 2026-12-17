@@ -103,12 +103,17 @@ namespace Keshin.Unity
                     var map = UnitySprings.Apply(UnitySprings.Parse(ComponentTrees.Springs(clone, canShow, canEnable, physBones), "PhysBone"), a, reader.Find, warnings);
                     for (var i = 0; i < map.Length; i++) if (map[i] >= 0) springOf[physBones[i]] = map[i];
                 });
-                var constraints = ComponentTrees.Constraints(clone, canShow);
-                Run(() => UnityConstraints.Apply(UnityConstraints.Parse(constraints, "コンストレイント"), a, reader.Find, warnings));
+                var constraintComponents = new List<Behaviour>();
+                var constraintOf = new Dictionary<Behaviour, UnityConstraints.Placed>();
+                Run(() =>
+                {
+                    var placed = UnityConstraints.Apply(UnityConstraints.Parse(ComponentTrees.Constraints(clone, canShow, canEnable, constraintComponents), "コンストレイント"), a, reader.Find, warnings);
+                    for (var i = 0; i < placed.Length; i++) constraintOf[constraintComponents[i]] = placed[i];
+                });
 
-                // FX のクリップが揺れものの有効を切り替えるので、揺れものを読んでから作る
+                // FX のクリップが揺れものとコンストレイントの有効を切り替えるので、それらを読んでから作る
                 IReadOnlyList<PoseSource> poses = Array.Empty<PoseSource>();
-                if (fx != null && (fx.Fx != null || fx.Menu != null)) poses = GimmickBuilder.Build(fx, reader, springOf, warnings);
+                if (fx != null && (fx.Fx != null || fx.Menu != null)) poses = GimmickBuilder.Build(fx, reader, springOf, constraintOf, warnings);
 
                 if (settings.Motions.Any(m => m != null)) MotionBaker.Bake(clone, reader, settings.Motions, warnings);
                 if (fx != null) HandShapeBaker.Bake(clone, reader, fx, warnings);
