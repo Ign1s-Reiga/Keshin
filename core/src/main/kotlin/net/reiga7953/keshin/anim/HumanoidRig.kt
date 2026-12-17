@@ -115,6 +115,9 @@ class HumanoidRig(private val avatar: Avatar, private val skinner: Skinner) {
 
     fun restPosition(bone: HumanBone): Vec3? = humanIndex[bone]?.let { restGlobalPos[it] }
 
+    /** 初期姿勢でのモデル空間の行列（親の拡縮も含む） */
+    fun restMatrix(bone: HumanBone): Mat4? = humanIndex[bone]?.let { restGlobal[it] }
+
     /** T ポーズでの位置（モデル空間） */
     fun tposePosition(bone: HumanBone): Vec3? = humanIndex[bone]?.let { tposeGlobalPos[it] }
 
