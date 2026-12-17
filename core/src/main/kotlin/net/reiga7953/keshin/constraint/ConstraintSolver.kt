@@ -138,21 +138,38 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     }
 
     // ------------------------------------------------------------ 種類ごとの計算
+    //
+    // localSpace（VRChat の Solve In Local Space）では、source・上のノード・自分の局所の値（親の局所空間の値）を
+    // 世界の値の代わりに使い、求めた値をそのまま自分の局所の値にする。ただし aim の nodeRotation の上の向きは、
+    // 上のノードの世界の向きを使う（VRChat で測った決まり）
 
     private fun position(c: Constraint, pose: Transform): Transform {
-        val target = if (weightless(c)) c.restPosition else toLocal(c.node, averagePosition(c)) + c.positionOffset
+        val target = when {
+            weightless(c) -> c.restPosition
+            c.localSpace -> averagePosition(c) + c.positionOffset
+            else -> toLocal(c.node, averagePosition(c)) + c.positionOffset
+        }
         return Transform(pick(pose.t, mix(c.restPosition, target, c.weight), c.positionAxes), pose.r, pose.s)
     }
 
     private fun rotation(c: Constraint, pose: Transform): Transform {
-        val average = averageRotation(c.sources.map { skinner.globals[it.node].rotation() }, c)
-        val target = if (average == null) c.restRotation else (parentRotation(c.node).conjugate() * (average * c.rotationOffset)).normalized()
+        val average = averageRotation(c.sources.map { turn(it.node, c.localSpace) }, c)
+        val target = when {
+            average == null -> c.restRotation
+            c.localSpace -> (average * c.rotationOffset).normalized()
+            else -> (parentRotation(c.node).conjugate() * (average * c.rotationOffset)).normalized()
+        }
         return Transform(pose.t, pickRotation(pose.r, mix(c.restRotation, target, c.weight), c.rotationAxes), pose.s)
     }
 
     private fun scale(c: Constraint, pose: Transform): Transform {
         val target = if (weightless(c)) {
             c.restScale
+        } else if (c.localSpace) {
+            var sum = Vec3.ZERO
+            for (s in c.sources) sum += skinner.pose[s.node].s * s.weight
+            val local = sum * (1f / weightSum(c))
+            Vec3(local.x * c.scaleOffset.x, local.y * c.scaleOffset.y, local.z * c.scaleOffset.z)
         } else {
             var sum = Vec3.ZERO
             for (s in c.sources) sum += skinner.globals[s.node].scale() * s.weight
@@ -167,16 +184,21 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     private fun parent(c: Constraint, pose: Transform): Transform {
         // source ごとに、位置は「source の位置 + source の向き × 位置のずれ」、向きは「source の向き × 回転のずれ」。
         // ずれに source の拡大は掛けない（Unity と VRChat で測った決まり）
-        val turns = c.sources.map { s -> skinner.globals[s.node].rotation() }
+        val turns = c.sources.map { s -> turn(s.node, c.localSpace) }
         val t = if (weightless(c)) {
             c.restPosition
         } else {
             var sum = Vec3.ZERO
-            for ((k, s) in c.sources.withIndex()) sum += (skinner.globals[s.node].translation() + turns[k].rotate(s.position)) * s.weight
-            toLocal(c.node, sum * (1f / weightSum(c)))
+            for ((k, s) in c.sources.withIndex()) sum += (point(s.node, c.localSpace) + turns[k].rotate(s.position)) * s.weight
+            val average = sum * (1f / weightSum(c))
+            if (c.localSpace) average else toLocal(c.node, average)
         }
         val average = averageRotation(c.sources.mapIndexed { k, s -> turns[k] * s.rotation }, c)
-        val r = if (average == null) c.restRotation else (parentRotation(c.node).conjugate() * average).normalized()
+        val r = when {
+            average == null -> c.restRotation
+            c.localSpace -> average.normalized()
+            else -> (parentRotation(c.node).conjugate() * average).normalized()
+        }
         return Transform(
             pick(pose.t, mix(c.restPosition, t, c.weight), c.positionAxes),
             pickRotation(pose.r, mix(c.restRotation, r, c.weight), c.rotationAxes),
@@ -189,17 +211,17 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
         val target = if (weightless(c)) {
             c.restRotation
         } else {
-            val self = skinner.globals[c.node].translation()
+            val self = point(c.node, c.localSpace)
             val forward = averagePosition(c) - self
             val world = if (c.type == ConstraintType.LOOK_AT) {
-                val up = if (c.upNode >= 0) skinner.globals[c.upNode].translation() - self else Vec3.UP
+                val up = if (c.upNode >= 0) point(c.upNode, c.localSpace) - self else Vec3.UP
                 val look = lookRotation(forward, up) ?: return pose
                 look * Quat.axisAngle(Z, Math.toRadians(c.roll.toDouble()).toFloat())
             } else {
                 val up = when (c.worldUp) {
                     WorldUp.SCENE -> Vec3.UP
                     WorldUp.VECTOR -> c.worldUpVector
-                    WorldUp.NODE -> skinner.globals[c.upNode].translation() - self
+                    WorldUp.NODE -> point(c.upNode, c.localSpace) - self
                     WorldUp.NODE_ROTATION -> skinner.globals[c.upNode].rotation().rotate(c.worldUpVector)
                     WorldUp.NONE -> null
                 }
@@ -211,7 +233,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
                     (lookRotation(forward, up) ?: return pose) * own.conjugate()
                 }
             }
-            (parentRotation(c.node).conjugate() * (world * c.rotationOffset)).normalized()
+            if (c.localSpace) (world * c.rotationOffset).normalized() else (parentRotation(c.node).conjugate() * (world * c.rotationOffset)).normalized()
         }
         val axes = if (c.type == ConstraintType.LOOK_AT) ALL else c.rotationAxes
         return Transform(pose.t, pickRotation(pose.r, mix(c.restRotation, target, c.weight), axes), pose.s)
@@ -227,9 +249,15 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
 
     private fun averagePosition(c: Constraint): Vec3 {
         var sum = Vec3.ZERO
-        for (s in c.sources) sum += skinner.globals[s.node].translation() * s.weight
+        for (s in c.sources) sum += point(s.node, c.localSpace) * s.weight
         return sum * (1f / weightSum(c))
     }
+
+    /** ノードの位置。[local] なら親の局所空間の位置、そうでなければモデル空間の位置 */
+    private fun point(node: Int, local: Boolean): Vec3 = if (local) skinner.pose[node].t else skinner.globals[node].translation()
+
+    /** ノードの向き。[local] なら親の局所空間の向き、そうでなければモデル空間の向き */
+    private fun turn(node: Int, local: Boolean): Quat = if (local) skinner.pose[node].r else skinner.globals[node].rotation()
 
     /**
      * source の回転の平均（Unity と VRChat で測った決まり）。重みが正の source だけを順に使う。

@@ -52,4 +52,6 @@ class Constraint(
     val upNode: Int = -1,
     /** lookAt: [upNode] がないときの、狙う軸（+Z）の周りの回転（度） */
     val roll: Float = 0f,
+    /** VRChat の Solve In Local Space。source などの局所の値を使い、求めた値をそのまま局所の値にする */
+    val localSpace: Boolean = false,
 )

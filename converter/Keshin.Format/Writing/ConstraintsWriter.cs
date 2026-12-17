@@ -6,7 +6,7 @@ namespace Keshin.Format.Writing
 {
     /// <summary>
     /// constraints.json を書く（設計書「constraints.json」）。キーは仕様の表の順。
-    /// その種類で使う欄は既定値でもすべて書き、使わない欄は書かない。
+    /// その種類で使う欄は既定値でもすべて書き、使わない欄は書かない。VRChat Constraints だけの欄（localSpace など）は既定値なら書かない。
     /// </summary>
     public static class ConstraintsWriter
     {
@@ -43,6 +43,7 @@ namespace Keshin.Format.Writing
                 { "weight", c.Weight },
                 { "sources", sources },
             };
+            if (c.LocalSpace) o.Add("localSpace", true);
             switch (c.Type)
             {
                 case ConstraintType.Position:

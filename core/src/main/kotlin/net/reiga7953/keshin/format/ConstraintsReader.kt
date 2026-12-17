@@ -28,6 +28,7 @@ internal object ConstraintsReader {
         val type = c.choice("type", TYPES)
         val node = c.namedRef("node", names, "ノード")
         val weight = c.float("weight", 0f..1f)
+        val local = c.bool("localSpace", false)
         val parent = type == ConstraintType.PARENT
         val list = c.array("sources")
         if (list.size == 0) reject("${list.path} が空です")
@@ -53,18 +54,21 @@ internal object ConstraintsReader {
                 positionAxes = c.axes("axes"),
                 restPosition = c.vec3OrNull("rest") ?: Vec3.ZERO,
                 positionOffset = c.vec3OrNull("offset") ?: Vec3.ZERO,
+                localSpace = local,
             )
             ConstraintType.ROTATION -> Constraint(
                 name, type, node, weight, sources,
                 rotationAxes = c.axes("axes"),
                 restRotation = c.quat("rest"),
                 rotationOffset = c.quat("offset"),
+                localSpace = local,
             )
             ConstraintType.SCALE -> Constraint(
                 name, type, node, weight, sources,
                 scaleAxes = c.axes("axes"),
                 restScale = c.vec3OrNull("rest") ?: Vec3.ONE,
                 scaleOffset = c.vec3OrNull("offset") ?: Vec3.ONE,
+                localSpace = local,
             )
             ConstraintType.PARENT -> Constraint(
                 name, type, node, weight, sources,
@@ -72,9 +76,12 @@ internal object ConstraintsReader {
                 rotationAxes = c.axes("rotationAxes"),
                 restPosition = c.vec3OrNull("restPosition") ?: Vec3.ZERO,
                 restRotation = c.quat("restRotation"),
+                localSpace = local,
             )
             ConstraintType.AIM -> {
                 val worldUp = c.choiceOrNull("worldUp", WORLD_UPS) ?: WorldUp.SCENE
+                // ローカルで解く none は VRChat の計算が分からない（どの式とも合わなかった）ので受け付けない
+                if (local && worldUp == WorldUp.NONE) reject("${c.at("worldUp")} が none のものは localSpace にできません")
                 val usesVector = worldUp == WorldUp.VECTOR || worldUp == WorldUp.NODE_ROTATION
                 val usesNode = worldUp == WorldUp.NODE || worldUp == WorldUp.NODE_ROTATION
                 Constraint(
@@ -87,6 +94,7 @@ internal object ConstraintsReader {
                     worldUp = worldUp,
                     worldUpVector = if (usesVector) c.nonZero("worldUpVector", Vec3.UP) else Vec3.UP,
                     upNode = if (usesNode) upNode().takeIf { it >= 0 } ?: reject("${c.at("upNode")} がありません") else -1,
+                    localSpace = local,
                 )
             }
             ConstraintType.LOOK_AT -> Constraint(
@@ -95,6 +103,7 @@ internal object ConstraintsReader {
                 rotationOffset = c.quat("offset"),
                 roll = c.floatOrNull("roll") ?: 0f,
                 upNode = upNode(),
+                localSpace = local,
             )
         }
     }

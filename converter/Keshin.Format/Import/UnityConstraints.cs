@@ -14,6 +14,8 @@ namespace Keshin.Format.Import
     /// roll はそのまま（Unity の LookRotation × AngleAxis(−roll, 前) は、右手系では前の軸の周りに +roll）</item>
     /// <item>入れるのは、有効で、物体が表示中で、Is Active が真のものだけ。Lock は見ない</item>
     /// <item>アバターの外にあるか glb に見つからない source は外し、残りが無ければコンストレイントごと入れない</item>
+    /// <item>VRChat Constraints は、Unity のコンストレイントと同じ形の木に、VRChat だけの欄（solveInLocalSpace など。無ければ偽か 0）を足して書く。
+    /// ローカルで解く、World Up が None の Aim Constraint は、VRChat の計算が分からないので入れない</item>
     /// </list>
     /// </summary>
     public static class UnityConstraints
@@ -100,6 +102,7 @@ namespace Keshin.Format.Import
                 Active = Bool(o, "active", what),
                 IsActive = Bool(o, "isActive", what),
             };
+            c.LocalSpace = OptBool(o, "solveInLocalSpace", what);
             foreach (var item in Arr(o, "sources", what))
             {
                 var s = item as IDictionary<string, object?> ?? throw new ImportException($"{what}「{name}」の sources にオブジェクトではない値があります");
@@ -177,6 +180,7 @@ namespace Keshin.Format.Import
             var disabled = new List<string>();
             var missing = new List<string>();
             var noSource = new List<string>();
+            var unknown = new List<string>();
             var lostSources = 0;
             foreach (var e in source.Constraints)
             {
@@ -185,6 +189,11 @@ namespace Keshin.Format.Import
                 if (!e.Enabled || !e.Active || !e.IsActive)
                 {
                     disabled.Add(label);
+                    continue;
+                }
+                if (c.LocalSpace && c.Type == K.ConstraintType.Aim && c.WorldUp == K.WorldUp.None)
+                {
+                    unknown.Add(label);
                     continue;
                 }
                 c.Node = Find(e.Node);
@@ -228,6 +237,7 @@ namespace Keshin.Format.Import
                 avatar.Constraints.Constraints.Add(c);
             }
             if (disabled.Count > 0) warnings.Add($"無効か、表示されていないか、Is Active が偽のコンストレイント {disabled.Count} 個は入れませんでした（{Names(disabled)}）");
+            if (unknown.Count > 0) warnings.Add($"ローカルで解く、World Up が None の Aim Constraint {unknown.Count} 個は入れませんでした（VRChat の計算が分からないため。{Names(unknown)}）");
             if (missing.Count > 0) warnings.Add($"動かすノードが glb に見つからないコンストレイント {missing.Count} 個は入れませんでした（{Names(missing)}）");
             if (lostSources > 0) warnings.Add($"アバターの外にあるか glb に見つからない source {lostSources} 個を外しました");
             if (noSource.Count > 0) warnings.Add($"source が残らなかったコンストレイント {noSource.Count} 個は入れませんでした（{Names(noSource)}）");

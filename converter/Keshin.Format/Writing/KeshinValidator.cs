@@ -753,6 +753,7 @@ namespace Keshin.Format.Writing
                             NonZero($"{what}の up", c.UpAxis);
                             if (ConstraintsWriter.UsesVector(c.WorldUp)) NonZero($"{what}の worldUpVector", c.WorldUpVector);
                             if (ConstraintsWriter.UsesNode(c.WorldUp)) UpNode(what, c, nodeOk, false);
+                            if (c.LocalSpace && c.WorldUp == WorldUp.None) Problem($"{what}は worldUp が none なので localSpace にできません");
                             break;
                         case ConstraintType.LookAt:
                             Number($"{what}の roll", c.Roll);

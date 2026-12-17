@@ -62,4 +62,22 @@ public class ConstraintsWriterTest
         Assert.False(o.TryGetProperty("worldUpVector", out _));
         Assert.False(o.TryGetProperty("upNode", out _));
     }
+
+    /// <summary>VRChat Constraints だけの欄は、既定値でなければ sources のあとに書く</summary>
+    [Fact]
+    public void WritesTheVrchatKeysOnlyWhenSet()
+    {
+        var a = TestAvatars.TwoBone();
+        var plain = new Constraint("Plain", ConstraintType.Rotation, 1);
+        plain.Sources.Add(new ConstraintSource(0, 1f));
+        a.Constraints.Constraints.Add(plain);
+        var local = new Constraint("Local", ConstraintType.Rotation, 1) { LocalSpace = true };
+        local.Sources.Add(new ConstraintSource(0, 1f));
+        a.Constraints.Constraints.Add(local);
+        var c = JsonDocument.Parse(ConstraintsWriter.Write(a)).RootElement.GetProperty("constraints");
+        string[] Keys(JsonElement e) => e.EnumerateObject().Select(p => p.Name).ToArray();
+        Assert.Equal(new[] { "name", "type", "node", "weight", "sources", "axes", "rest", "offset" }, Keys(c[0]));
+        Assert.Equal(new[] { "name", "type", "node", "weight", "sources", "localSpace", "axes", "rest", "offset" }, Keys(c[1]));
+        Assert.True(c[1].GetProperty("localSpace").GetBoolean());
+    }
 }

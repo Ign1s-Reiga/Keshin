@@ -200,6 +200,38 @@ public class ConstraintsImportTest
         Assert.Contains("ずれの数が source の数（1）と合いません", Assert.Throws<ConvertException>(() => Parse(odd)).Message);
     }
 
+    /// <summary>VRChat Constraints だけの欄。ローカルで解く、World Up が None の Aim Constraint は入れない</summary>
+    [Fact]
+    public void ReadsTheVrchatKeys()
+    {
+        var local = Rotation("Local", "Hat", "Head");
+        local["solveInLocalSpace"] = true;
+        var aim = Constraint("aim", "Aim", "Hat", "Head");
+        aim["rotationAtRest"] = TestGltf.Numbers(0, 0, 0);
+        aim["rotationOffset"] = TestGltf.Numbers(0, 0, 0);
+        aim["rotationAxis"] = new JsonArray(true, true, true);
+        aim["aimVector"] = TestGltf.Numbers(0, 0, 1);
+        aim["upVector"] = TestGltf.Numbers(0, 1, 0);
+        aim["worldUpType"] = "None";
+        aim["worldUpVector"] = TestGltf.Numbers(0, 1, 0);
+        aim["solveInLocalSpace"] = true;
+        var source = Parse(Rotation("Plain", "Hat", "Head"), local, aim);
+        Assert.False(source.Constraints[0].Constraint.LocalSpace);
+        Assert.True(source.Constraints[1].Constraint.LocalSpace);
+
+        var avatar = new Avatar();
+        avatar.Nodes.Add(new Node("Head"));
+        avatar.Nodes.Add(new Node("Hat"));
+        var warnings = new List<string>();
+        UnityConstraints.Apply(source, avatar, path => path == "Head" ? 0 : path == "Hat" ? 1 : -1, warnings);
+        Assert.Equal(new[] { "Plain", "Local" }, avatar.Constraints.Constraints.Select(c => c.Name));
+        Assert.Contains(warnings, w => w.Contains("ローカルで解く、World Up が None の Aim Constraint 1 個は入れませんでした"));
+
+        var wrong = Rotation("Wrong", "Hat", "Head");
+        wrong["solveInLocalSpace"] = 1;
+        Assert.Contains("solveInLocalSpace の型が違います", Assert.Throws<ConvertException>(() => Parse(wrong)).Message);
+    }
+
     [Fact]
     public void CliWritesConstraintsJson()
     {

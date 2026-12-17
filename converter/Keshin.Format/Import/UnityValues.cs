@@ -23,6 +23,9 @@ namespace Keshin.Format.Import
 
         public static bool Bool(IDictionary<string, object?> o, string key, string what) => Get(o, key, what) is bool b ? b : throw WrongType(key, what);
 
+        /// <summary>無ければ偽</summary>
+        public static bool OptBool(IDictionary<string, object?> o, string key, string what) => o.TryGetValue(key, out var v) && (v is bool b ? b : throw WrongType(key, what));
+
         public static IList<object?> Arr(IDictionary<string, object?> o, string key, string what) => Get(o, key, what) as IList<object?> ?? throw WrongType(key, what);
 
         public static IDictionary<string, object?>? OptObj(IDictionary<string, object?> o, string key) => o.TryGetValue(key, out var v) ? v as IDictionary<string, object?> : null;

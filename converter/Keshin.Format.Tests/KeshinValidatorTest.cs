@@ -247,5 +247,10 @@ public class KeshinValidatorTest
         Rejects("コンストレイント 4 番「NeckAim」の upNode の番号 -1 が範囲外です", a => a.Constraints.Constraints[4].UpNode = -1);
         Rejects("コンストレイント 5 番「HeadLookAt」の upNode が自分のノードを指しています", a => a.Constraints.Constraints[5].UpNode = 5);
         Rejects("コンストレイント 5 番「HeadLookAt」の roll が実数ではありません", a => a.Constraints.Constraints[5].Roll = float.NaN);
+        Rejects("コンストレイント 4 番「NeckAim」は worldUp が none なので localSpace にできません", a =>
+        {
+            a.Constraints.Constraints[4].WorldUp = WorldUp.None;
+            a.Constraints.Constraints[4].LocalSpace = true;
+        });
     }
 }

@@ -132,5 +132,8 @@ namespace Keshin.Format.Model
 
         /// <summary>lookAt: UpNode がないときの、狙う軸（+Z）の周りの回転（度）</summary>
         public float Roll { get; set; }
+
+        /// <summary>VRChat の Solve In Local Space。source などの局所の値を使い、求めた値をそのまま局所の値にする。aim の WorldUp.None とは一緒にできない</summary>
+        public bool LocalSpace { get; set; }
     }
 }

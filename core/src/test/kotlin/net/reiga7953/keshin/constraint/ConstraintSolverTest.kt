@@ -215,6 +215,24 @@ class ConstraintSolverTest {
     }
 
     @Test
+    fun localSpaceUsesTheLocalValuesAsTheyAre() {
+        // child（親は driven）を a（親は root）で動かす。driven は (0, 0, 3) にあって 90° 回っているが、局所の値はそのまま使う
+        val rest = mapOf(4 to Transform(Vec3(0f, 0f, 3f), yaw(90f)), 1 to Transform(Vec3(1f, 0f, 0f), yaw(30f)))
+        fun local(c: Constraint) = solve(avatar(listOf(c), rest)).pose[5]
+        val src = listOf(ConstraintSource(1, 1f))
+        close(Vec3(1f, 1f, 0f), local(Constraint("p", ConstraintType.POSITION, 5, 1f, src, positionOffset = Vec3(0f, 1f, 0f), localSpace = true)).t)
+        close(yaw(30f), local(Constraint("r", ConstraintType.ROTATION, 5, 1f, src, localSpace = true)).r)
+        val parent = local(Constraint("pc", ConstraintType.PARENT, 5, 1f, listOf(ConstraintSource(1, 1f, position = Vec3(0f, 0f, 1f))), localSpace = true))
+        close(Vec3(1.5f, 0f, 0.8660254f), parent.t)
+        close(yaw(30f), parent.r)
+        val look = local(Constraint("l", ConstraintType.LOOK_AT, 5, 1f, src, localSpace = true)).r
+        close(Vec3(1f, 0f, -1f).normalized(), look.rotate(Vec3(0f, 0f, 1f)))
+        // 世界の値で解けば、driven の向きと位置の分だけ違う
+        val world = solve(avatar(listOf(Constraint("p", ConstraintType.POSITION, 5, 1f, src)), rest)).pose[5].t
+        close(yaw(-90f).rotate(Vec3(1f, 0f, -3f)), world)
+    }
+
+    @Test
     fun theSecondPassDoesNotApplyTheWeightTwice() {
         val p = Constraint("p", ConstraintType.POSITION, 4, 0.5f, listOf(ConstraintSource(1, 1f)))
         val a = avatar(listOf(p))
