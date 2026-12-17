@@ -103,9 +103,8 @@ namespace Keshin.Unity
                     var map = UnitySprings.Apply(UnitySprings.Parse(ComponentTrees.Springs(clone, canShow, canEnable, physBones), "PhysBone"), a, reader.Find, warnings);
                     for (var i = 0; i < map.Length; i++) if (map[i] >= 0) springOf[physBones[i]] = map[i];
                 });
-                var (constraints, vrc) = ComponentTrees.Constraints(clone, canShow);
+                var constraints = ComponentTrees.Constraints(clone, canShow);
                 Run(() => UnityConstraints.Apply(UnityConstraints.Parse(constraints, "コンストレイント"), a, reader.Find, warnings));
-                if (vrc > 0) warnings.Add($"VRChat Constraints {vrc} 個は、まだ写しません（次の版で扱います）");
 
                 // FX のクリップが揺れものの有効を切り替えるので、揺れものを読んでから作る
                 IReadOnlyList<PoseSource> poses = Array.Empty<PoseSource>();

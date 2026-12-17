@@ -13,7 +13,7 @@ namespace Keshin.Unity
     }
 
     /// <summary>
-    /// PhysBone とそのコライダー、Unity のコンストレイントを、Keshin.Format の <see cref="UnitySprings"/>・<see cref="UnityConstraints"/> が読む値の木にする。
+    /// PhysBone とそのコライダー、Unity のコンストレイントと VRChat Constraints を、Keshin.Format の <see cref="UnitySprings"/>・<see cref="UnityConstraints"/> が読む値の木にする。
     /// 木の形は tools/unity-export の書き出しスクリプトが書く JSON と同じ（値は Unity の座標系のまま。右手系への直しは Keshin.Format がする）。
     /// VRChat SDK の型は参照せず、シリアライズされた欄を名前で読む。
     /// canShow を渡すと、隠れている物体でもそれが真なら（FX のクリップで出せるなら）表示中として書く。
@@ -136,20 +136,30 @@ namespace Keshin.Unity
             };
         }
 
-        /// <summary>Unity のコンストレイントと、まだ写さない VRChat Constraints の数</summary>
-        public static (Tree Tree, int VrcSkipped) Constraints(GameObject avatar, Func<GameObject, bool>? canShow = null)
+        /// <summary>VRChat Constraints の部品は source を 16 個までこの名前の欄に持ち、残りを overflowList に持つ</summary>
+        private const int VrcFlatSources = 16;
+
+        /// <summary>
+        /// Unity のコンストレイントと VRChat Constraints を、階層の順に並べる。VRChat Constraints は Unity のコンストレイントと同じ形の木に、
+        /// VRChat だけの欄（solveInLocalSpace・freezeToWorld・smoothing、Target Transform で別の物体を動かすときの owner）を足す
+        /// </summary>
+        public static Tree Constraints(GameObject avatar, Func<GameObject, bool>? canShow = null)
         {
             var list = new List<object?>();
             foreach (var c in avatar.GetComponentsInChildren<Behaviour>(true))
             {
-                if (c is IConstraint) list.Add(Constraint(avatar.transform, c, canShow));
+                if (c == null) continue;
+                if (c is IConstraint)
+                {
+                    list.Add(Constraint(avatar.transform, c, canShow));
+                    continue;
+                }
+                var type = c.GetType().FullName!;
+                if (!type.StartsWith(VrcConstraintPrefix, StringComparison.Ordinal)) continue;
+                var tree = VrcConstraint(avatar.transform, c, type.Substring(VrcConstraintPrefix.Length), canShow);
+                if (tree != null) list.Add(tree);
             }
-            var vrc = 0;
-            foreach (var c in avatar.GetComponentsInChildren<MonoBehaviour>(true))
-            {
-                if (c != null && c.GetType().FullName!.StartsWith(VrcConstraintPrefix, StringComparison.Ordinal)) vrc++;
-            }
-            return (new Tree { ["format"] = UnityConstraints.Format, ["version"] = 1, ["constraints"] = list }, vrc);
+            return new Tree { ["format"] = UnityConstraints.Format, ["version"] = 1, ["constraints"] = list };
         }
 
         private static Tree Constraint(Transform avatar, Behaviour c, Func<GameObject, bool>? canShow)
@@ -229,6 +239,107 @@ namespace Keshin.Unity
                     o["roll"] = l.roll;
                     o["useUpObject"] = l.useUpObject;
                     if (l.worldUpObject != null) o["worldUpObject"] = TransformPaths.OrOutside(l.worldUpObject, avatar);
+                    break;
+            }
+            return o;
+        }
+
+        /// <summary>VRChat Constraints の部品 1 つ。知らない種類なら null</summary>
+        private static Tree? VrcConstraint(Transform avatar, Behaviour c, string kind, Func<GameObject, bool>? canShow)
+        {
+            var type = kind switch
+            {
+                "VRCPositionConstraint" => "position",
+                "VRCRotationConstraint" => "rotation",
+                "VRCScaleConstraint" => "scale",
+                "VRCParentConstraint" => "parent",
+                "VRCAimConstraint" => "aim",
+                "VRCLookAtConstraint" => "lookAt",
+                _ => null,
+            };
+            if (type == null) return null;
+            var so = new SerializedObject(c);
+            SerializedProperty P(string name) => Prop(so, name, "VRChat Constraints の部品");
+            var target = P("TargetTransform").objectReferenceValue as Transform;
+            var node = target != null ? target : c.transform;
+            var sources = new List<object?>();
+            var positions = new List<object?>();
+            var rotations = new List<object?>();
+            var total = P("Sources.totalLength").intValue;
+            var overflow = P("Sources.overflowList");
+            for (var i = 0; i < total; i++)
+            {
+                SerializedProperty s;
+                if (i < VrcFlatSources) s = P($"Sources.source{i}");
+                else if (i - VrcFlatSources < overflow.arraySize) s = overflow.GetArrayElementAtIndex(i - VrcFlatSources);
+                else break;
+                SerializedProperty S(string name) => s.FindPropertyRelative(name) ?? throw new ExportException($"VRChat Constraints の source に {name} の欄がありません（VRChat SDK の版が想定と違います）");
+                var source = new Tree { ["weight"] = S("Weight").floatValue };
+                if (S("SourceTransform").objectReferenceValue is Transform t) source["node"] = TransformPaths.OrOutside(t, avatar);
+                sources.Add(source);
+                positions.Add(Vec(S("ParentPositionOffset").vector3Value));
+                rotations.Add(Vec(S("ParentRotationOffset").vector3Value));
+            }
+            var o = new Tree
+            {
+                ["type"] = type,
+                ["name"] = c.gameObject.name,
+                ["enabled"] = c.enabled,
+                ["active"] = Active(c.gameObject, canShow),
+                ["isActive"] = P("IsActive").boolValue,
+                ["locked"] = P("Locked").boolValue,
+                ["node"] = TransformPaths.OrOutside(node, avatar),
+                ["weight"] = P("GlobalWeight").floatValue,
+                ["sources"] = sources,
+                ["solveInLocalSpace"] = P("SolveInLocalSpace").boolValue,
+                ["freezeToWorld"] = P("FreezeToWorld").boolValue,
+                ["smoothing"] = P("SmoothingFactor").floatValue,
+            };
+            if (node != c.transform) o["owner"] = TransformPaths.OrOutside(c.transform, avatar);
+            List<object?> Axes3(string prefix) => new List<object?> { P(prefix + "X").boolValue, P(prefix + "Y").boolValue, P(prefix + "Z").boolValue };
+            switch (type)
+            {
+                case "position":
+                    o["translationAtRest"] = Vec(P("PositionAtRest").vector3Value);
+                    o["translationOffset"] = Vec(P("PositionOffset").vector3Value);
+                    o["translationAxis"] = Axes3("AffectsPosition");
+                    break;
+                case "rotation":
+                    o["rotationAtRest"] = Vec(P("RotationAtRest").vector3Value);
+                    o["rotationOffset"] = Vec(P("RotationOffset").vector3Value);
+                    o["rotationAxis"] = Axes3("AffectsRotation");
+                    break;
+                case "scale":
+                    o["scaleAtRest"] = Vec(P("ScaleAtRest").vector3Value);
+                    o["scaleOffset"] = Vec(P("ScaleOffset").vector3Value);
+                    o["scalingAxis"] = Axes3("AffectsScale");
+                    break;
+                case "parent":
+                    o["translationAtRest"] = Vec(P("PositionAtRest").vector3Value);
+                    o["rotationAtRest"] = Vec(P("RotationAtRest").vector3Value);
+                    o["translationOffsets"] = positions;
+                    o["rotationOffsets"] = rotations;
+                    o["translationAxis"] = Axes3("AffectsPosition");
+                    o["rotationAxis"] = Axes3("AffectsRotation");
+                    break;
+                case "aim":
+                    o["rotationAtRest"] = Vec(P("RotationAtRest").vector3Value);
+                    o["rotationOffset"] = Vec(P("RotationOffset").vector3Value);
+                    o["rotationAxis"] = Axes3("AffectsRotation");
+                    o["aimVector"] = Vec(P("AimAxis").vector3Value);
+                    o["upVector"] = Vec(P("UpAxis").vector3Value);
+                    // 名前は Unity の Aim Constraint の WorldUpType と同じ（SceneUp・ObjectUp・ObjectRotationUp・Vector・None）
+                    var worldUp = P("WorldUp");
+                    o["worldUpType"] = worldUp.enumValueIndex >= 0 && worldUp.enumValueIndex < worldUp.enumNames.Length ? worldUp.enumNames[worldUp.enumValueIndex] : worldUp.intValue.ToString();
+                    o["worldUpVector"] = Vec(P("WorldUpVector").vector3Value);
+                    if (P("WorldUpTransform").objectReferenceValue is Transform up) o["worldUpObject"] = TransformPaths.OrOutside(up, avatar);
+                    break;
+                case "lookAt":
+                    o["rotationAtRest"] = Vec(P("RotationAtRest").vector3Value);
+                    o["rotationOffset"] = Vec(P("RotationOffset").vector3Value);
+                    o["roll"] = P("Roll").floatValue;
+                    o["useUpObject"] = P("UseUpTransform").boolValue;
+                    if (P("WorldUpTransform").objectReferenceValue is Transform lookUp) o["worldUpObject"] = TransformPaths.OrOutside(lookUp, avatar);
                     break;
             }
             return o;

@@ -11,7 +11,7 @@ using UnityEngine;
 /// <item>avatar.glb（UniGLTF で X を反転して右手系にしたもの）</item>
 /// <item>humanoid.json（Humanoid の骨の名前から、根からの道筋への対応表）</item>
 /// <item>springs-unity.json（PhysBone とそのコライダー。<see cref="KeshinSpringsExport"/>）</item>
-/// <item>constraints-unity.json（Unity のコンストレイント。<see cref="KeshinConstraintsExport"/>）</item>
+/// <item>constraints-unity.json（Unity のコンストレイントと VRChat Constraints。<see cref="KeshinConstraintsExport"/>）</item>
 /// </list>
 /// Unity -batchmode -quit -executeMethod KeshinGlbExport.Export -keshinPrefab &lt;Assets/...prefab&gt; -keshinOut &lt;フォルダ&gt;
 /// 揺れものとコンストレイントだけを書き直すときは KeshinGlbExport.ExportSprings。
@@ -44,9 +44,8 @@ public static class KeshinGlbExport
             var (springCount, colliderCount) = KeshinSpringsExport.Write(go, springs);
             Debug.Log($"KESHIN: 書き出しました {springs}（PhysBone {springCount} 個、コライダー {colliderCount} 個）");
             var constraints = Path.Combine(outDir, KeshinConstraintsExport.FileName);
-            var (constraintCount, vrcCount) = KeshinConstraintsExport.Write(go, constraints);
-            Debug.Log($"KESHIN: 書き出しました {constraints}（コンストレイント {constraintCount} 個）");
-            if (vrcCount > 0) Debug.LogWarning($"KESHIN: VRChat Constraints {vrcCount} 個はまだ書き出しません");
+            var (unityCount, vrcCount) = KeshinConstraintsExport.Write(go, constraints);
+            Debug.Log($"KESHIN: 書き出しました {constraints}（Unity のコンストレイント {unityCount} 個、VRChat Constraints {vrcCount} 個）");
             if (!everything) return;
             WriteHumanoid(go, Path.Combine(outDir, "humanoid.json"));
             WriteGlb(go, Path.Combine(outDir, "avatar.glb"));
