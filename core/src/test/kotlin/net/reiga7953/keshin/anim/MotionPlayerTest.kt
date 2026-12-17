@@ -55,6 +55,50 @@ class MotionPlayerTest {
         assertEquals(1f, r.player.weight(MotionSlot.IDLE), 1e-6f)
     }
 
+    private fun assertNear(expected: Vec3, actual: Vec3) = assertTrue((expected - actual).length() < 1e-3f, "$expected / $actual")
+
+    /**
+     * バニラの角度があれば、その手足はまっすぐその向きへ伸びる。腕の xRot が −90° なら前、0 なら真下。
+     * yRot が負なら（バニラのモデルの +X、アバターの左へ）回り、脚の xRot が正なら後ろへ振る（バニラと同じ向き）
+     */
+    @Test
+    fun vanillaLimbAnglesStraightenTheLimbs() {
+        for (avatar in listOf(TestAvatars.humanoid(), TestAvatars.aPoseHumanoid())) {
+            val r = Rigged(avatar)
+            val quarter = (Math.PI / 2).toFloat()
+            r.step(MotionInput(rightArm = LimbAngles(-quarter, -0.5f, 0f), leftArm = LimbAngles(0f, 0f, 0f), rightLeg = LimbAngles(0.5f, 0f, 0f)))
+            val aim = Vec3(kotlin.math.sin(0.5f), 0f, kotlin.math.cos(0.5f))
+            assertNear(aim, r.dir(HumanBone.RIGHT_UPPER_ARM, HumanBone.RIGHT_LOWER_ARM))
+            assertNear(aim, r.dir(HumanBone.RIGHT_LOWER_ARM, HumanBone.RIGHT_HAND))
+            assertNear(Vec3(0f, -1f, 0f), r.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM))
+            assertNear(Vec3(0f, -1f, 0f), r.dir(HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND))
+            val back = Vec3(0f, -kotlin.math.cos(0.5f), -kotlin.math.sin(0.5f))
+            assertNear(back, r.dir(HumanBone.RIGHT_UPPER_LEG, HumanBone.RIGHT_LOWER_LEG))
+            assertNear(back, r.dir(HumanBone.RIGHT_LOWER_LEG, HumanBone.RIGHT_FOOT))
+        }
+    }
+
+    /** 重みが半分なら、付け根はモーションの向きとバニラの向きの間、その先の曲がりは半分になる */
+    @Test
+    fun aHalfWeightBlendsWithTheMotion() {
+        val plain = Rigged(TestAvatars.humanoid())
+        plain.step()
+        val half = Rigged(TestAvatars.humanoid())
+        half.step(MotionInput(leftArm = LimbAngles(0f, 0f, 0f, weight = 0.5f)))
+        val bentBefore = plain.bend(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND)
+        val bentAfter = half.bend(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND)
+        assertEquals(bentBefore / 2, bentAfter, 0.5)
+        val motion = plain.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM)
+        val blended = half.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM)
+        val down = Vec3(0f, -1f, 0f)
+        val angleToMotion = acos(blended.dot(motion).coerceIn(-1f, 1f))
+        val angleToDown = acos(blended.dot(down).coerceIn(-1f, 1f))
+        val whole = acos(motion.dot(down).coerceIn(-1f, 1f))
+        assertTrue(whole > 0.05f, "the idle arm is not straight down: $motion")
+        assertEquals(whole / 2, angleToMotion, 0.02f)
+        assertEquals(whole / 2, angleToDown, 0.02f)
+    }
+
     /** T ポーズのアバターと、軸の向きがばらばらな A ポーズのアバターで、腕と脚が同じ向きになる */
     @Test
     fun tPoseAndAPoseAvatarsTakeTheSamePose() {

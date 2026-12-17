@@ -40,7 +40,24 @@ data class MotionInput(
     /** 右手・左手に持ち物を持っている（ジェスチャーなしの手をグーにする。[HandShapes.setHolding]） */
     val holdingRight: Boolean = false,
     val holdingLeft: Boolean = false,
+    /** バニラのモデルが決めた腕と脚の角度。null の手足はモーションのまま（[LimbAngles]） */
+    val rightArm: LimbAngles? = null,
+    val leftArm: LimbAngles? = null,
+    val rightLeg: LimbAngles? = null,
+    val leftLeg: LimbAngles? = null,
 )
+
+/**
+ * バニラのモデル（HumanoidModel）が計算した腕か脚の角度。アバターの手足を、この角度でまっすぐ伸ばして置く（[MotionPlayer]）。
+ * 物を使うあいだの腕（弓・盾など）と、泳ぐ・エリトラの手足に使う。
+ *
+ * 角度はバニラのモデル空間（+X がモデルの左、+Y が下、−Z が前）の xRot・yRot・zRot（ラジアン）で、ModelPart と同じく X・Y・Z の順に回す。
+ * バニラの腕と脚は、角度が 0 のとき真下を向く。[weight] は 0..1 で、モーションの姿勢からこの姿勢へ寄せる割合
+ */
+class LimbAngles(val xRot: Float, val yRot: Float, val zRot: Float, val weight: Float = 1f) {
+    /** モデル空間（+X が左、+Y が上、+Z が前）での回転。バニラのモデル空間とは Y と Z が逆なので、Y と Z のまわりは逆に回す */
+    fun rotation(): Quat = Quat.axisAngle(Vec3(0f, 0f, 1f), -zRot) * Quat.axisAngle(Vec3(0f, 1f, 0f), -yRot) * Quat.axisAngle(Vec3(1f, 0f, 0f), xRot)
+}
 
 /**
  * プレイヤーの状態からモーションを選んで混ぜ、Humanoid ボーンを置く（設計書「モーション」）。
@@ -50,7 +67,7 @@ data class MotionInput(
  * 2. 重みを目標へなめらかに近づける
  * 3. 歩く・走るの位相を、バニラの脚の振りの進みで進める
  * 4. 骨ごとに、重みで回転と腰のずれを混ぜる
- * 5. 親から順にモデル空間の回転にし、頭の向きと攻撃・使用の腕振りを重ねる
+ * 5. 親から順にモデル空間の回転にし、頭の向きと攻撃・使用の腕振りを重ねる。バニラの手足の角度（[LimbAngles]）があれば、その手足をそこへ寄せる
  */
 class MotionPlayer(
     private val skinner: Skinner,
@@ -238,6 +255,18 @@ class MotionPlayer(
             // 頭の向きは首と頭で半分ずつ。首が無ければ頭が両方を持つ
             if (bone == HumanBone.NECK || bone == HumanBone.HEAD) w = half * w
             if (swing != null && bone == swingArm) w = swing * w
+            val limb = limbOf(bone, input)
+            if (limb != null && limb.weight > 0f) {
+                val k = limb.weight.coerceAtMost(1f)
+                val down = LIMB_DOWN[bone.ordinal]
+                w = if (down != null) {
+                    // 付け根の骨: T ポーズの向きから真下へ向けてから、バニラの角度で回す
+                    Quat.slerp(w, limb.rotation() * down, k)
+                } else {
+                    // その先の骨: 親に対する曲がりをなくしてまっすぐにする
+                    world[parent] * Quat.slerp(local[bone.ordinal], Quat.IDENTITY, k)
+                }
+            }
             world[bone.ordinal] = w.normalized()
         }
         rig.poseNormalized(world)
@@ -246,10 +275,29 @@ class MotionPlayer(
 
     private fun timeOf(s: MotionSlot): Float = if (library[s]?.cycle == true) phase else times[s.ordinal]
 
+    private fun limbOf(bone: HumanBone, input: MotionInput): LimbAngles? = when (bone) {
+        HumanBone.RIGHT_UPPER_ARM, HumanBone.RIGHT_LOWER_ARM, HumanBone.RIGHT_HAND -> input.rightArm
+        HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND -> input.leftArm
+        HumanBone.RIGHT_UPPER_LEG, HumanBone.RIGHT_LOWER_LEG, HumanBone.RIGHT_FOOT -> input.rightLeg
+        HumanBone.LEFT_UPPER_LEG, HumanBone.LEFT_LOWER_LEG, HumanBone.LEFT_FOOT -> input.leftLeg
+        else -> null
+    }
+
     private companion object {
         val X = Vec3(1f, 0f, 0f)
         val Y = Vec3(0f, 1f, 0f)
         val TO_RAD = (PI / 180.0).toFloat()
+
+        /**
+         * 手足の付け根の骨を、T ポーズの向き（腕は横、脚は下）から真下へ向ける回転。付け根でない骨は null。
+         * 右腕（−X）と左腕（+X）は前後の軸のまわりに回して下ろすので、手のひらは体の側を向く（バニラの腕と同じ）
+         */
+        val LIMB_DOWN: Array<Quat?> = arrayOfNulls<Quat>(HumanBone.entries.size).also {
+            it[HumanBone.RIGHT_UPPER_ARM.ordinal] = Quat.axisAngle(Vec3(0f, 0f, 1f), (PI / 2).toFloat())
+            it[HumanBone.LEFT_UPPER_ARM.ordinal] = Quat.axisAngle(Vec3(0f, 0f, 1f), (-PI / 2).toFloat())
+            it[HumanBone.RIGHT_UPPER_LEG.ordinal] = Quat.IDENTITY
+            it[HumanBone.LEFT_UPPER_LEG.ordinal] = Quat.IDENTITY
+        }
 
         /** バニラの脚の振り（limbSwing × 0.6662 ラジアン）を、周期の数へ直す係数 */
         val SWING_TO_CYCLE = (0.6662 / (2 * PI)).toFloat()

@@ -52,6 +52,9 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
     /** 最後に姿勢を計算したフレーム（AvatarRenderHook.frame） */
     var posedFrame = -1L
 
+    /** バニラがこのプレイヤーに決めた手足の角度。プレイヤーを描くたびに読み直す */
+    val vanilla = net.reiga7953.keshin.mod.client.render.VanillaBody()
+
     /**
      * 目の高さ（モデルの中でのメートル）。この目がバニラのカメラの高さに来るように拡大して描く。
      * 自分のアバターはメニューで調整して保存し、ほかの人のアバターは持ち主から届いた値を使う

@@ -80,6 +80,7 @@ object AvatarRenderHook {
         if (invisible && state.rightHandItemState.isEmpty && state.leftHandItemState.isEmpty) return
         // 変換シェーダーは接線を使う（用意しているあいだから変形しておく）
         avatar.driver.skinned.skinTangents = avatar.wantsConverted
+        avatar.vanilla.read(state)
         pose(avatar, player, e.partialTick)
         // アバターの高さは自分のモーション（しゃがみ・寝姿勢）で決まるので、AvatarRenderer.getRenderOffset が体に足すずれ（しゃがむと 2/16 ブロック下げる）を打ち消す。
         // 乗り物に乗っているときのずれ（passengerOffset）はそのまま使う
@@ -271,7 +272,7 @@ object AvatarRenderHook {
         // 長く描かれなかった（画面の外にいた）あとは、0.25 秒より先へは飛ばさない
         val dt = if (avatar.lastFrameNanos == 0L) 0f else ((now - avatar.lastFrameNanos) / 1e9f).coerceAtMost(0.25f)
         avatar.lastFrameNanos = now
-        avatar.driver.update(motionInput(player, partialTick), builtins(player), dt, placement(avatar, player, partialTick))
+        avatar.driver.update(motionInput(avatar, player, partialTick), builtins(player), dt, placement(avatar, player, partialTick))
     }
 
     /** 描くときと同じ置き方（[applyModelTransform]）。揺れものが、プレイヤーの移動と回転に遅れてついてくるのに使う */
@@ -300,7 +301,8 @@ object AvatarRenderHook {
         )
     }
 
-    fun motionInput(player: Player, partialTick: Float): MotionInput {
+    /** プレイヤーの状態。手足の角度は、最後に描いたときにバニラが決めたもの（[LoadedAvatar.vanilla]） */
+    private fun motionInput(avatar: LoadedAvatar, player: Player, partialTick: Float): MotionInput {
         val bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot)
         // Minecraft のヨーは右回りが正。アバター側は左を向くのが正なので符号を反転する
         val netHeadYaw = Mth.wrapDegrees(player.getViewYRot(partialTick) - bodyYaw)
@@ -325,6 +327,10 @@ object AvatarRenderHook {
             rightHanded = player.mainArm == HumanoidArm.RIGHT,
             holdingRight = !player.getItemHeldByArm(HumanoidArm.RIGHT).isEmpty,
             holdingLeft = !player.getItemHeldByArm(HumanoidArm.LEFT).isEmpty,
+            rightArm = avatar.vanilla.rightArm,
+            leftArm = avatar.vanilla.leftArm,
+            rightLeg = avatar.vanilla.rightLeg,
+            leftLeg = avatar.vanilla.leftLeg,
         )
     }
 
