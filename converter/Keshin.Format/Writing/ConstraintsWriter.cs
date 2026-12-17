@@ -40,9 +40,10 @@ namespace Keshin.Format.Writing
                 { "name", c.Name },
                 { "type", TypeName(c.Type) },
                 { "node", Refs.Node(a, c.Node) },
-                { "weight", c.Weight },
-                { "sources", sources },
             };
+            if (c.Owner >= 0 && c.Owner != c.Node) o.Add("owner", Refs.Node(a, c.Owner));
+            o.Add("weight", c.Weight);
+            o.Add("sources", sources);
             if (c.LocalSpace) o.Add("localSpace", true);
             if (c.FreezeToWorld) o.Add("freezeToWorld", true);
             if (c.Smoothing != 0f) o.Add("smoothing", c.Smoothing);

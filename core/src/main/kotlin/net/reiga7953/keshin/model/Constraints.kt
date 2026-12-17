@@ -58,4 +58,6 @@ class Constraint(
     val freezeToWorld: Boolean = false,
     /** VRChat の Smoothing Factor（秒）。0 ならなめらかにしない */
     val smoothing: Float = 0f,
+    /** 部品を持つノード。このノードとその祖先が表示中のときだけ解く（VRChat の Target Transform で別のノードを動かすとき以外は [node]） */
+    val owner: Int = node,
 )

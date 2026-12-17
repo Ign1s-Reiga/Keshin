@@ -15,7 +15,8 @@ namespace Keshin.Format.Import
     /// <item>入れるのは、有効で、物体が表示中で、Is Active が真のものだけ。Lock は見ない</item>
     /// <item>アバターの外にあるか glb に見つからない source は外し、残りが無ければコンストレイントごと入れない</item>
     /// <item>自分の物体を指す source はそのまま入れる（今の姿勢を使う。前のフレームの結果へ寄せる仕掛けに使われる）</item>
-    /// <item>VRChat Constraints は、Unity のコンストレイントと同じ形の木に、VRChat だけの欄（solveInLocalSpace など。無ければ偽か 0）を足して書く。
+    /// <item>VRChat Constraints は、Unity のコンストレイントと同じ形の木に、VRChat だけの欄（solveInLocalSpace・freezeToWorld・smoothing。無ければ偽か 0）を足して書く。
+    /// Target Transform で別の物体を動かすものは、node に動かす物体、owner に部品を持つ物体を書く。
     /// ローカルで解く、World Up が None の Aim Constraint は、VRChat の計算が分からないので入れない</item>
     /// </list>
     /// </summary>
@@ -51,6 +52,10 @@ namespace Keshin.Format.Import
             public K.Constraint Constraint { get; }
 
             public string Node { get; }
+
+            /// <summary>部品を持つ物体の道筋。動かす物体と違うとき（VRChat の Target Transform）だけ</summary>
+            public string? Owner { get; set; }
+
             public List<SourceEntry> Sources { get; } = new List<SourceEntry>();
 
             /// <summary>aim の worldUpObject、lookAt の（useUpObject が真のときの）worldUpObject</summary>
@@ -99,6 +104,7 @@ namespace Keshin.Format.Import
             var c = new K.Constraint(name, type, -1) { Weight = Float(o, "weight", what) };
             var entry = new Entry(c, Str(o, "node", what))
             {
+                Owner = OptStr(o, "owner"),
                 Enabled = Bool(o, "enabled", what),
                 Active = Bool(o, "active", what),
                 IsActive = Bool(o, "isActive", what),
@@ -185,6 +191,7 @@ namespace Keshin.Format.Import
             var missing = new List<string>();
             var noSource = new List<string>();
             var unknown = new List<string>();
+            var lostOwners = new List<string>();
             var lostSources = 0;
             foreach (var e in source.Constraints)
             {
@@ -205,6 +212,12 @@ namespace Keshin.Format.Import
                 {
                     missing.Add($"{label} {e.Node}");
                     continue;
+                }
+                if (e.Owner != null)
+                {
+                    c.Owner = Find(e.Owner);
+                    // 部品を持つ物体が見つからなければ、動かす物体が表示中のときに解く
+                    if (c.Owner < 0) lostOwners.Add($"{label} {e.Owner}");
                 }
                 foreach (var s in e.Sources)
                 {
@@ -244,6 +257,7 @@ namespace Keshin.Format.Import
             if (disabled.Count > 0) warnings.Add($"無効か、表示されていないか、Is Active が偽のコンストレイント {disabled.Count} 個は入れませんでした（{Names(disabled)}）");
             if (unknown.Count > 0) warnings.Add($"ローカルで解く、World Up が None の Aim Constraint {unknown.Count} 個は入れませんでした（VRChat の計算が分からないため。{Names(unknown)}）");
             if (missing.Count > 0) warnings.Add($"動かすノードが glb に見つからないコンストレイント {missing.Count} 個は入れませんでした（{Names(missing)}）");
+            if (lostOwners.Count > 0) warnings.Add($"部品を持つ物体が glb に見つからないコンストレイント {lostOwners.Count} 個は、動かす物体が表示中のときに解きます（{Names(lostOwners)}）");
             if (lostSources > 0) warnings.Add($"アバターの外にあるか glb に見つからない source {lostSources} 個を外しました");
             if (noSource.Count > 0) warnings.Add($"source が残らなかったコンストレイント {noSource.Count} 個は入れませんでした（{Names(noSource)}）");
         }

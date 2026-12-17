@@ -84,6 +84,9 @@ namespace Keshin.Format.Model
         /// <summary>動かすノード</summary>
         public int Node { get; set; }
 
+        /// <summary>部品を持つノード。このノードとその祖先が表示中のときだけ解く。-1 なら <see cref="Node"/>（VRChat の Target Transform で別のノードを動かすときだけ使う）</summary>
+        public int Owner { get; set; } = -1;
+
         /// <summary>0～1</summary>
         public float Weight { get; set; } = 1f;
 

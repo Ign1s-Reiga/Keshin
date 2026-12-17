@@ -723,6 +723,7 @@ namespace Keshin.Format.Writing
                     var what = $"コンストレイント {Label(i, c.Name ?? "")}";
                     Text($"コンストレイント {i} 番の名前", c.Name, true);
                     var nodeOk = Index($"{what}のノード", c.Node, a.Nodes.Count, "ノード");
+                    if (c.Owner != -1) Index($"{what}の部品を持つノード", c.Owner, a.Nodes.Count, "ノード");
                     Range($"{what}の weight", c.Weight, 0f, 1f);
                     Range($"{what}の smoothing", c.Smoothing, 0f, 3600f);
                     if (c.Sources.Count == 0 && !c.FreezeToWorld) Problem($"{what}に source がありません");

@@ -234,14 +234,21 @@ public class ConstraintsImportTest
         // Freeze To World は source が無くても入れる
         var frozen = Rotation("Frozen", "Hat");
         frozen["freezeToWorld"] = true;
+        frozen["owner"] = "Head";
         var lonely = Rotation("Lonely", "Hat");
+        var away = Rotation("Away", "Hat", "Head");
+        away["owner"] = "Somewhere";
         avatar.Constraints.Constraints.Clear();
         warnings.Clear();
-        UnityConstraints.Apply(Parse(frozen, lonely), avatar, path => path == "Head" ? 0 : path == "Hat" ? 1 : -1, warnings);
-        var stay = Assert.Single(avatar.Constraints.Constraints);
+        UnityConstraints.Apply(Parse(frozen, lonely, away), avatar, path => path == "Head" ? 0 : path == "Hat" ? 1 : -1, warnings);
+        Assert.Equal(new[] { "Frozen", "Away" }, avatar.Constraints.Constraints.Select(c => c.Name));
+        var stay = avatar.Constraints.Constraints[0];
         Assert.True(stay.FreezeToWorld);
         Assert.Empty(stay.Sources);
+        Assert.Equal(0, stay.Owner);
+        Assert.Equal(-1, avatar.Constraints.Constraints[1].Owner);
         Assert.Contains(warnings, w => w.Contains("source が残らなかったコンストレイント 1 個"));
+        Assert.Contains(warnings, w => w.Contains("部品を持つ物体が glb に見つからないコンストレイント 1 個は、動かす物体が表示中のときに解きます（「Away（Rotation） Somewhere」）"));
 
         var wrong = Rotation("Wrong", "Hat", "Head");
         wrong["solveInLocalSpace"] = 1;

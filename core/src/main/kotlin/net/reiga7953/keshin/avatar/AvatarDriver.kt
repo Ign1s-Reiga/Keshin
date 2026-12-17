@@ -61,8 +61,8 @@ class AvatarDriver(val avatar: Avatar) {
     /** 揺れもの（springs.json の番号）を動かすか。部品が有効で、部品を持つノードとその祖先が表示中のとき */
     private val springActive: (Int) -> Boolean = { i -> gimmicks.springEnabled(i) && gimmicks.nodeShown(avatar.springs.springs[i].owner) }
 
-    /** コンストレイント（constraints.json の番号）を解くか。動かすノード（部品を持つ物体）とその祖先が表示中のとき */
-    private val constraintActive: (Int) -> Boolean = { i -> gimmicks.nodeShown(avatar.constraints.list[i].node) }
+    /** コンストレイント（constraints.json の番号）を解くか。部品を持つノードとその祖先が表示中のとき */
+    private val constraintActive: (Int) -> Boolean = { i -> gimmicks.nodeShown(avatar.constraints.list[i].owner) }
 
     /** 今の表情（gimmick.expressions の番号）。-1 は通常 */
     var expression = -1

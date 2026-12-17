@@ -90,7 +90,7 @@ class CheckFileTest {
         val solver = ConstraintSolver(a, skinner)
         val gimmick = GimmickRuntime(a).also { it.update(0f) }
         val active = { i: Int -> gimmick.springEnabled(i) && gimmick.nodeShown(a.springs.springs[i].owner) }
-        val constraintActive = { i: Int -> gimmick.nodeShown(a.constraints.list[i].node) }
+        val constraintActive = { i: Int -> gimmick.nodeShown(a.constraints.list[i].owner) }
         println("揺れもの: ギミックの最初の状態で動くもの ${a.springs.springs.indices.count(active)} / ${a.springs.springs.size}")
         val hiddenColliders = a.springs.springs.indices.filter(active).flatMap { a.springs.springs[it].colliders.asIterable() }.distinct().filter { !gimmick.nodeShown(a.springs.colliders[it].node) }
         if (hiddenColliders.isNotEmpty()) {

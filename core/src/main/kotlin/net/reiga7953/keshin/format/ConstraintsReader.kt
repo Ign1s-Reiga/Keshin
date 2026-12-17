@@ -27,6 +27,7 @@ internal object ConstraintsReader {
         val name = c.text("name", limits.maxStringBytes, allowEmpty = false)
         val type = c.choice("type", TYPES)
         val node = c.namedRef("node", names, "ノード")
+        val owner = c["owner"]?.asNamedRef(c.at("owner"), names, "ノード") ?: node
         val weight = c.float("weight", 0f..1f)
         val local = c.bool("localSpace", false)
         val freeze = c.bool("freezeToWorld", false)
@@ -59,6 +60,7 @@ internal object ConstraintsReader {
                 localSpace = local,
                 freezeToWorld = freeze,
                 smoothing = smoothing,
+                owner = owner,
             )
             ConstraintType.ROTATION -> Constraint(
                 name, type, node, weight, sources,
@@ -68,6 +70,7 @@ internal object ConstraintsReader {
                 localSpace = local,
                 freezeToWorld = freeze,
                 smoothing = smoothing,
+                owner = owner,
             )
             ConstraintType.SCALE -> Constraint(
                 name, type, node, weight, sources,
@@ -77,6 +80,7 @@ internal object ConstraintsReader {
                 localSpace = local,
                 freezeToWorld = freeze,
                 smoothing = smoothing,
+                owner = owner,
             )
             ConstraintType.PARENT -> Constraint(
                 name, type, node, weight, sources,
@@ -87,6 +91,7 @@ internal object ConstraintsReader {
                 localSpace = local,
                 freezeToWorld = freeze,
                 smoothing = smoothing,
+                owner = owner,
             )
             ConstraintType.AIM -> {
                 val worldUp = c.choiceOrNull("worldUp", WORLD_UPS) ?: WorldUp.SCENE
@@ -107,6 +112,7 @@ internal object ConstraintsReader {
                     localSpace = local,
                     freezeToWorld = freeze,
                     smoothing = smoothing,
+                    owner = owner,
                 )
             }
             ConstraintType.LOOK_AT -> Constraint(
@@ -118,6 +124,7 @@ internal object ConstraintsReader {
                 localSpace = local,
                 freezeToWorld = freeze,
                 smoothing = smoothing,
+                owner = owner,
             )
         }
     }

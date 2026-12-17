@@ -59,7 +59,7 @@ class ConstraintsReaderTest {
                         "name" to "Move", "type" to "position", "node" to "0-Hat", "weight" to 0, "sources" to arr(obj("node" to "4-Head", "weight" to 0)), "offset" to arr(0, 0, 1),
                         "localSpace" to true, "smoothing" to 0.5,
                     ),
-                    obj("name" to "Stay", "type" to "parent", "node" to "0-Hat", "weight" to 1, "sources" to arr(), "freezeToWorld" to true),
+                    obj("name" to "Stay", "type" to "parent", "node" to "0-Hat", "owner" to "4-Head", "weight" to 1, "sources" to arr(), "freezeToWorld" to true),
                 ),
             )
         }
@@ -83,6 +83,8 @@ class ConstraintsReaderTest {
         assertEquals(false, move.freezeToWorld)
         assertEquals(true, stay.freezeToWorld)
         assertEquals(0, stay.sources.size)
+        assertEquals(0, move.owner)
+        assertEquals(4, stay.owner)
     }
 
     @Test
@@ -119,6 +121,7 @@ class ConstraintsReaderTest {
             )
         }
         assertRejects("smoothing が範囲外です (-1.0)") { constraint(0)["smoothing"] = -1f }
+        assertRejects("owner の参照 \"3-Chest\" の名前が、ノード 3 番の名前 \"Spine\" と合いません") { constraint(0)["owner"] = "3-Chest" }
         assertRejects("constraints.json が大きすぎます", KeshinLimits.DEFAULT.copy(maxConstraintsBytes = 16)) { }
     }
 }
