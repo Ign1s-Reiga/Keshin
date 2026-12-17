@@ -104,18 +104,34 @@ class ConstraintSolverTest {
     }
 
     @Test
-    fun rotationAveragesSourcesByTheirRunningWeight() {
+    fun rotationAveragesSourcesLikeUnity() {
         val r = Constraint("r", ConstraintType.ROTATION, 4, 1f, listOf(ConstraintSource(1, 1f), ConstraintSource(2, 1f)))
         val s = solve(avatar(listOf(r), mapOf(2 to Transform(Vec3(0f, 1f, 0f), yaw(90f)))))
         close(yaw(45f), s.pose[4].r)
+        // 3 つの source（a・b・target）の向き（ヨー）と重みから、Unity と VRChat で測った向き
+        fun average(yaws: List<Float>, weights: List<Float>): Quat {
+            val sources = weights.mapIndexed { k, w -> ConstraintSource(k + 1, w) }
+            val rest = yaws.withIndex().associate { (k, y) -> k + 1 to Transform(Vec3(k.toFloat(), 1f, 0f), yaw(y)) }
+            return solve(avatar(listOf(Constraint("r", ConstraintType.ROTATION, 4, 1f, sources)), rest)).pose[4].r
+        }
+        close(yaw(95.36675f), average(listOf(0f, 160f, 200f), listOf(1f, 1f, 1f)))
+        close(yaw(121.5339f), average(listOf(160f, 200f, 0f), listOf(1f, 1f, 1f)))
+        close(yaw(41.53775f), average(listOf(0f, 40f, 100f), listOf(1f, 1f, 1f)))
+        close(yaw(56.63628f), average(listOf(0f, 40f, 100f), listOf(1f, 2f, 3f)))
+        close(yaw(19.54214f), average(listOf(0f, 90f, 0f), listOf(1f, 1f, 1f)))
+        close(yaw(21.59816f), average(listOf(0f, 90f), listOf(3f, 1f)))
+        close(yaw(280f), average(listOf(0f, 200f), listOf(1f, 1f)))
+        // 重みが 0 以下の source は使わない
+        close(yaw(90f), average(listOf(0f, 90f), listOf(-1f, 2f)))
+        close(yaw(60f), average(listOf(0f, 90f, 30f), listOf(0f, 1f, 1f)))
     }
 
     @Test
     fun weightsAreDividedByTheirSum() {
-        // source が 1 つなら、重みが -1 でも 2 でも source をそのまま追う
+        // 位置は、source が 1 つなら重みが -1 でも 2 でも source をそのまま追う。回転は重みが正の source だけを使う
         for (w in listOf(-1f, 2f)) {
             val r = Constraint("r", ConstraintType.ROTATION, 4, 1f, listOf(ConstraintSource(1, w)))
-            close(yaw(60f), solve(avatar(listOf(r), mapOf(1 to Transform(Vec3(1f, 0f, 0f), yaw(60f))))).pose[4].r)
+            close(if (w > 0f) yaw(60f) else Quat.IDENTITY, solve(avatar(listOf(r), mapOf(1 to Transform(Vec3(1f, 0f, 0f), yaw(60f))))).pose[4].r)
             val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, w)))
             close(Vec3(1f, 0f, 0f), solve(avatar(listOf(p))).at(4))
         }

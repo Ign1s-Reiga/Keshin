@@ -118,12 +118,8 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     }
 
     private fun rotation(c: Constraint, pose: Transform): Transform {
-        val target = if (weightless(c)) {
-            c.restRotation
-        } else {
-            val world = averageRotation(c.sources.map { skinner.globals[it.node].rotation() }, c) * c.rotationOffset
-            (parentRotation(c.node).conjugate() * world).normalized()
-        }
+        val average = averageRotation(c.sources.map { skinner.globals[it.node].rotation() }, c)
+        val target = if (average == null) c.restRotation else (parentRotation(c.node).conjugate() * (average * c.rotationOffset)).normalized()
         return Transform(pose.t, pickRotation(pose.r, mix(c.restRotation, target, c.weight), c.rotationAxes), pose.s)
     }
 
@@ -142,19 +138,17 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
     }
 
     private fun parent(c: Constraint, pose: Transform): Transform {
-        val t: Vec3
-        val r: Quat
-        if (weightless(c)) {
-            t = c.restPosition
-            r = c.restRotation
+        // source ごとに「source の世界の姿勢 × 位置のずれ × 回転のずれ」
+        val each = c.sources.map { s -> skinner.globals[s.node] * Mat4.fromTRS(s.position, s.rotation, Vec3.ONE) }
+        val t = if (weightless(c)) {
+            c.restPosition
         } else {
-            // source ごとに「source の世界の姿勢 × 位置のずれ × 回転のずれ」
-            val each = c.sources.map { s -> skinner.globals[s.node] * Mat4.fromTRS(s.position, s.rotation, Vec3.ONE) }
             var sum = Vec3.ZERO
             for ((k, s) in c.sources.withIndex()) sum += each[k].translation() * s.weight
-            t = toLocal(c.node, sum * (1f / weightSum(c)))
-            r = (parentRotation(c.node).conjugate() * averageRotation(each.map { it.rotation() }, c)).normalized()
+            toLocal(c.node, sum * (1f / weightSum(c)))
         }
+        val average = averageRotation(each.map { it.rotation() }, c)
+        val r = if (average == null) c.restRotation else (parentRotation(c.node).conjugate() * average).normalized()
         return Transform(
             pick(pose.t, mix(c.restPosition, t, c.weight), c.positionAxes),
             pickRotation(pose.r, mix(c.restRotation, r, c.weight), c.rotationAxes),
@@ -209,20 +203,21 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
         return sum * (1f / weightSum(c))
     }
 
-    /** 重みが 0 でないものを順に、累計の割合で球面線形補間する（重みの合計で割った平均と同じ考え方） */
-    private fun averageRotation(rotations: List<Quat>, c: Constraint): Quat {
+    /**
+     * source の回転の平均（Unity と VRChat で測った決まり）。重みが正の source だけを順に使う。
+     * 最初の 1 つから始め、次の source へ「その重み ÷ 正の重みの合計」の割合だけ、近い側で線形補間して長さを 1 に戻す。
+     * 重みが正の source が無ければ null（rest を使う）
+     */
+    private fun averageRotation(rotations: List<Quat>, c: Constraint): Quat? {
+        var total = 0f
+        for (s in c.sources) if (s.weight > 0f) total += s.weight
+        if (total <= 0f) return null
         var q: Quat? = null
-        var acc = 0f
         for ((k, s) in c.sources.withIndex()) {
-            if (s.weight == 0f) continue
-            acc += s.weight
-            q = when {
-                q == null -> rotations[k]
-                kotlin.math.abs(acc) < EPS -> q
-                else -> Quat.slerp(q, rotations[k], s.weight / acc)
-            }
+            if (s.weight <= 0f) continue
+            q = if (q == null) rotations[k] else nlerp(q, rotations[k], s.weight / total)
         }
-        return q ?: Quat.IDENTITY
+        return q
     }
 
     private fun parentWorld(node: Int): Mat4 {
@@ -303,6 +298,15 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
         private fun mix(rest: Vec3, solved: Vec3, weight: Float): Vec3 = if (weight >= 1f) solved else rest + (solved - rest) * weight
 
         private fun mix(rest: Quat, solved: Quat, weight: Float): Quat = if (weight >= 1f) solved else Quat.slerp(rest, solved, weight)
+
+        /** 近い側で線形補間して長さを 1 に戻す */
+        private fun nlerp(a: Quat, b: Quat, t: Float): Quat {
+            val sign = if (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0f) -1f else 1f
+            return Quat(
+                a.x + (b.x * sign - a.x) * t, a.y + (b.y * sign - a.y) * t,
+                a.z + (b.z * sign - a.z) * t, a.w + (b.w * sign - a.w) * t,
+            ).normalized()
+        }
 
         /**
          * z が [forward]、y が [up] に近い向きの回転（Unity の LookRotation と同じ形。x = up × z、y = z × x）。
