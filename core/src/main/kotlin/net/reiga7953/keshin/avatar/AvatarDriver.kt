@@ -40,7 +40,8 @@ data class BuiltinInput(
  * 4. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
  * 5. コンストレイント（1 回目。部品が無効なものと、部品を持つノードかその祖先が隠れているものは解かない。weight と source の重みはギミックの値）
  * 6. 揺れもの（ここまでの姿勢を元の姿勢として動かす。部品が無効か、部品を持つ物体が隠れているものは止める）
- *    PhysBone のパラメーター（`<parameter>_IsGrabbed` など）は揺れものを動かしたあとに書くので、ギミックには次のフレームに出る（VRChat と同じ）
+ *    PhysBone のパラメーター（`<parameter>_IsGrabbed` など）は揺れものを動かしたあとに書くので、ギミックには次のフレームに出る（VRChat と同じ）。
+ *    どのクライアントでも揺れものから計算するので、同期するパラメーターでも送らない
  * 7. コンストレイント（2 回目。揺れものの結果を追う）
  * 8. 頂点の変形
  */
@@ -142,11 +143,11 @@ class AvatarDriver(val avatar: Avatar) {
             springs.update(placement, dt, springActive)
             springs.forEachParameter { i, grabbed, posed, angle, stretch, squish ->
                 val ix = springParams[i] ?: return@forEachParameter
-                g.setParam(ix[0], if (grabbed) 1f else 0f)
-                g.setParam(ix[1], if (posed) 1f else 0f)
-                g.setParam(ix[2], angle)
-                g.setParam(ix[3], stretch)
-                g.setParam(ix[4], squish)
+                g.setParam(ix[0], if (grabbed) 1f else 0f, local = true)
+                g.setParam(ix[1], if (posed) 1f else 0f, local = true)
+                g.setParam(ix[2], angle, local = true)
+                g.setParam(ix[3], stretch, local = true)
+                g.setParam(ix[4], squish, local = true)
             }
         }
         if (physics && constrained) {

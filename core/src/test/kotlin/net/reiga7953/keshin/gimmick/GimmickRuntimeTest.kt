@@ -239,6 +239,10 @@ class GimmickRuntimeTest {
         g.setParam("Hat", 1f); g.setParam("Stretch", 0.4f)
         assertEquals(listOf(0 to 1f), g.drainChangedSynced())
         assertTrue(g.drainChangedSynced().isEmpty())
+        // 揺れもののパラメーターのように、どのクライアントでも計算する値は送らない
+        g.setParam("Hat", 0f, local = true)
+        assertEquals(0f, g.param("Hat"))
+        assertTrue(g.drainChangedSynced().isEmpty())
     }
 
     @Test

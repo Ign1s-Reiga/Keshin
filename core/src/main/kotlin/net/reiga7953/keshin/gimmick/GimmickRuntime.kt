@@ -65,7 +65,8 @@ class GimmickRuntime(val avatar: Avatar) {
 
     fun paramIndexOf(name: String): Int = paramIndex[name] ?: -1
 
-    fun setParam(index: Int, value: Float) {
+    /** [local] なら、送るパラメーターの変化（[drainChangedSynced]）に入れない（どのクライアントでも同じように計算する値） */
+    fun setParam(index: Int, value: Float, local: Boolean = false) {
         if (index !in params.indices) return
         val v = when (gimmick.parameters[index].type) {
             ParamType.BOOL -> if (value != 0f) 1f else 0f
@@ -74,11 +75,11 @@ class GimmickRuntime(val avatar: Avatar) {
         }
         if (params[index] != v) {
             params[index] = v
-            changed += index
+            if (!local) changed += index
         }
     }
 
-    fun setParam(name: String, value: Float) = setParam(paramIndexOf(name), value)
+    fun setParam(name: String, value: Float, local: Boolean = false) = setParam(paramIndexOf(name), value, local)
 
     fun param(name: String): Float = paramIndex[name]?.let { params[it] } ?: 0f
 
