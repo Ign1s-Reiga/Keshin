@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using UnityEditor;
 using UnityEngine;
@@ -13,6 +14,7 @@ using UnityEngine;
 /// 値は Unity の座標系（左手系）のまま、欄の番号（enum の値）もそのまま書く。右手系への変換と、
 /// 何を入れるか（無効なもの、glb に無い骨）の判断は CLI がする。
 /// VRChat SDK の型は参照せず、シリアライズされた欄を名前で読む。
+/// アバター記述子の手と指のコライダーも書く（Automatic のものは記述子の値を埋め直すので、書き出し用に置いた複製を渡す）。
 /// </para>
 /// </summary>
 public static class KeshinSpringsExport
@@ -21,6 +23,13 @@ public static class KeshinSpringsExport
 
     private const string PhysBoneType = "VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone";
     private const string ColliderType = "VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider";
+    private const string DescriptorType = "VRC.SDK3.Avatars.Components.VRCAvatarDescriptor";
+
+    /// <summary>記述子の手と指のコライダーの欄（collider_ の後ろ）</summary>
+    private static readonly string[] HandNames =
+    {
+        "handL", "handR", "fingerIndexL", "fingerIndexR", "fingerMiddleL", "fingerMiddleR", "fingerRingL", "fingerRingR", "fingerLittleL", "fingerLittleR",
+    };
 
     /// <summary>数値と、鎖の位置ごとの倍率の曲線（`&lt;名前&gt;Curve`）を持つ欄</summary>
     private static readonly string[] Values =
@@ -54,6 +63,7 @@ public static class KeshinSpringsExport
         j.Key("colliders").Begin('[');
         foreach (var c in colliders) Collider(j, avatar.transform, c);
         j.End(']');
+        Hands(j, avatar);
         j.End('}');
         File.WriteAllText(path, j.ToString(), new UTF8Encoding(false));
         return (springs.Count, colliders.Count);
@@ -128,6 +138,46 @@ public static class KeshinSpringsExport
         j.Key("bonesAsSpheres").Bool(P("bonesAsSpheres").boolValue);
         j.Key("globalCollision").Num(Int(P("globalCollision")));
         j.End('}');
+    }
+
+    /// <summary>
+    /// アバター記述子の手と指のコライダー。Automatic のものは、記述子の公開の関数 UpdateAutoColliders に値を埋めさせてから読む
+    /// （VRChat のクライアントが使う値と同じにするため）。記述子が無ければ書かない
+    /// </summary>
+    private static void Hands(Json j, GameObject avatar)
+    {
+        MonoBehaviour descriptor = null;
+        foreach (var c in avatar.GetComponents<MonoBehaviour>())
+        {
+            if (c != null && c.GetType().FullName == DescriptorType)
+            {
+                descriptor = c;
+                break;
+            }
+        }
+        if (descriptor == null) return;
+        var update = descriptor.GetType().GetMethod("UpdateAutoColliders", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null)
+            ?? throw new Exception("KESHIN: アバター記述子に UpdateAutoColliders がありません（VRChat SDK の版が想定と違います）");
+        update.Invoke(descriptor, null);
+        var so = new SerializedObject(descriptor);
+        j.Key("handColliders").Begin('[');
+        foreach (var name in HandNames)
+        {
+            var p = Prop(so, "collider_" + name, "アバター記述子");
+            SerializedProperty F(string field) => p.FindPropertyRelative(field) ?? throw new Exception($"KESHIN: アバター記述子の collider_{name} に {field} の欄がありません（VRChat SDK の版が想定と違います）");
+            var t = F("transform").objectReferenceValue as Transform;
+            j.Begin('{');
+            j.Key("name").Str(name);
+            j.Key("state").Num(Int(F("state")));
+            j.Key("node").Str(t != null ? PathOf(t, avatar.transform) : "");
+            j.Key("radius").Num(F("radius").floatValue);
+            j.Key("height").Num(F("height").floatValue);
+            j.Key("position").Vec(F("position").vector3Value);
+            var q = F("rotation").quaternionValue;
+            j.Key("rotation").Begin('[').Num(q.x).Num(q.y).Num(q.z).Num(q.w).End(']');
+            j.End('}');
+        }
+        j.End(']');
     }
 
     private static SerializedProperty Prop(SerializedObject so, string name, string what) =>

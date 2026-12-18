@@ -70,14 +70,30 @@ public class SpringsImportTest
         ["globalCollision"] = 0,
     };
 
-    private static UnitySprings.Source Parse(JsonArray springs, JsonArray? colliders = null) =>
-        UnityJson.ParseSprings(Encoding.UTF8.GetBytes(new JsonObject
+    /// <summary>記述子の手と指のコライダー（Unity の値）</summary>
+    private static JsonObject Hand(string name, string node, int state = 0) => new()
+    {
+        ["name"] = name,
+        ["state"] = state,
+        ["node"] = node,
+        ["radius"] = 0.05f,
+        ["height"] = 0.15f,
+        ["position"] = TestGltf.Numbers(1, 2, 3),
+        ["rotation"] = TestGltf.Numbers(0.1f, 0.2f, 0.3f, 0.9f),
+    };
+
+    private static UnitySprings.Source Parse(JsonArray springs, JsonArray? colliders = null, JsonArray? hands = null)
+    {
+        var o = new JsonObject
         {
             ["format"] = "keshin-springs-unity",
             ["version"] = 1,
             ["springs"] = springs,
             ["colliders"] = colliders ?? new JsonArray(),
-        }.ToJsonString()), "test");
+        };
+        if (hands != null) o["handColliders"] = hands;
+        return UnityJson.ParseSprings(Encoding.UTF8.GetBytes(o.ToJsonString()), "test");
+    }
 
     private static void Close(Vector3 expected, Vector3 actual) =>
         Assert.True(Vector3.Distance(expected, actual) < 1e-5f, $"{expected} != {actual}");
@@ -92,6 +108,8 @@ public class SpringsImportTest
         p["parameter"] = "Hair";
         p["allowPosing"] = 2;
         p["poseFilter"] = new JsonObject { ["allowSelf"] = false, ["allowOthers"] = true };
+        p["allowCollision"] = 2;
+        p["collisionFilter"] = new JsonObject { ["allowSelf"] = true, ["allowOthers"] = false };
         p["pullCurve"] = new JsonArray(0f, 0.5f, null, 1f, 1f, 1f, 1f, 1f, 2f, 3f, 0f, 0f);
         var s = Parse(new JsonArray(p), new JsonArray(Collider("Head", "Head"))).Springs[0].Spring;
 
@@ -109,6 +127,7 @@ public class SpringsImportTest
         Assert.Equal("Hair", s.Parameter);
         Assert.Equal(Permission.All, s.AllowGrabbing);
         Assert.Equal(Permission.Others, s.AllowPosing);
+        Assert.Equal(Permission.Self, s.AllowCollision);
         // 段差の傾き（null）は無限大、位置が 0～1 の外のキーは落とす
         Assert.Equal(new[] { 0f, 0.5f, float.PositiveInfinity, 1f, 1f, 1f, 1f, 1f }, s.Pull.Curve);
     }
@@ -153,6 +172,33 @@ public class SpringsImportTest
         Assert.Contains(warnings, w => w.Contains("無効か、表示されていない PhysBone 2 個は入れませんでした（「Off」、「Hidden」）"));
         Assert.Contains(warnings, w => w.Contains("根元の骨が glb に見つからない PhysBone 1 個は入れませんでした（「Lost（Tail）」）"));
         Assert.Contains(warnings, w => w.Contains("コライダーへの参照 2 個を外しました"));
+    }
+
+    /// <summary>手と指のコライダーは鏡に映して入れる。無効なもの・骨の無いもの・同じ名前の 2 つ目は入れず、glb に無い骨は警告する。指は位置と回転を使わない</summary>
+    [Fact]
+    public void KeepsHandAndFingerColliders()
+    {
+        var source = Parse(new JsonArray(), hands: new JsonArray(
+            Hand("handL", "Spine/LeftHand"), Hand("handR", "Wing"), Hand("fingerIndexL", "Spine/LeftHand", state: 2), Hand("fingerIndexR", "", state: 1),
+            Hand("fingerMiddleL", "Spine/LeftHand", state: 1), Hand("handL", "Spine")));
+        var avatar = new Avatar();
+        var nodes = new[] { "Hips", "Spine", "LeftHand" };
+        foreach (var n in nodes) avatar.Nodes.Add(new Node(n));
+        var warnings = new List<string>();
+        UnitySprings.Apply(source, avatar, path => Array.IndexOf(nodes, path.Split('/').Last()), warnings);
+
+        Assert.Equal(new[] { "handL", "fingerMiddleL" }, avatar.Springs.HandColliders.Select(h => h.Name));
+        var hand = avatar.Springs.HandColliders[0];
+        Assert.Equal(2, hand.Node);
+        Assert.Equal(0.05f, hand.Radius);
+        Assert.Equal(0.15f, hand.Height);
+        Close(new Vector3(-1, 2, 3), hand.Position);
+        Assert.Equal(new Quaternion(0.1f, -0.2f, -0.3f, 0.9f), hand.Rotation);
+        var finger = avatar.Springs.HandColliders[1];
+        Assert.Equal(Vector3.Zero, finger.Position);
+        Assert.Equal(Quaternion.Identity, finger.Rotation);
+        Assert.Contains(warnings, w => w.Contains("骨が glb に見つからない手と指のコライダー 1 個は入れませんでした（「handR（Wing）」）"));
+        Assert.Contains("のどれでもありません", Assert.Throws<ConvertException>(() => Parse(new JsonArray(), hands: new JsonArray(Hand("footL", "Spine")))).Message);
     }
 
     [Fact]

@@ -12,6 +12,7 @@ import net.reiga7953.keshin.model.ImmobileType
 import net.reiga7953.keshin.model.Integration
 import net.reiga7953.keshin.model.LimitType
 import net.reiga7953.keshin.model.MultiChild
+import net.reiga7953.keshin.model.Permission
 import net.reiga7953.keshin.model.PhysBoneVersion
 import net.reiga7953.keshin.model.Spring
 import net.reiga7953.keshin.model.SpringValue
@@ -45,6 +46,9 @@ class SpringPick(val spring: Int, val point: Int, val at: Vec3, val offset: Vec3
  * 0 番（根元）は使わない
  */
 class SpringPose(val directions: Array<Vec3>, val ratios: FloatArray)
+
+/** 手と指・global のコライダーの形。a から b までの線分に [radius] の厚みを付けたもの（球なら a = b） */
+class SpringCapsule(val a: Vec3, val b: Vec3, val radius: Float)
 
 /**
  * 揺れもの（springs.json）を動かす。VRChat の PhysBone の公開されている説明をもとにした、Keshin 独自の計算
@@ -86,6 +90,18 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
     /** このフレームに動かした鎖の根元（同じ根元の 2 つ目を動かさないため） */
     private val taken = HashSet<Int>()
 
+    /**
+     * ほかのプレイヤーの手と指・global のコライダー（このアバターのモデル空間）。
+     * 次の [update] から、allowCollision がほかの人のものを許す揺れものに当たる
+     */
+    var others: List<SpringCapsule> = emptyList()
+
+    /** このアバター自身の手と指・global のコライダー（[update] の初めに、アニメーションを当てた姿勢で作る） */
+    private val selfCapsules = ArrayList<SpringCapsule>()
+
+    /** 自分の手などに当たる揺れものがあるか */
+    private val anyTouchSelf: Boolean
+
     init {
         val springs = avatar.springs.springs
         val roots = springs.map { it.root }.toHashSet()
@@ -95,6 +111,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         chains = springs.mapIndexed { i, s -> Chain(i, s, roots) }.filter { it.size > 1 }.sortedBy { order[it.rootNode] }
         chainOf = arrayOfNulls(springs.size)
         for (c in chains) chainOf[c.index] = c
+        anyTouchSelf = chains.any { it.touchSelf }
     }
 
     val isEmpty: Boolean get() = chains.isEmpty()
@@ -116,6 +133,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         val last = placement
         placement = where
         margin = FABRIK_MARGIN / max(where.scale, 1e-6f)
+        selfCapsules.clear()
+        if (anyTouchSelf) collectGlobals(selfCapsules, where.scale)
         var free: Mat4? = null
         var turn: Mat4? = null
         if (last != null) {
@@ -151,6 +170,52 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 continue
             }
             c.update(free, turn, down, steps)
+        }
+    }
+
+    /**
+     * このアバターの手と指・global のコライダーを、今の姿勢（[Skinner.globals]）のモデル空間で作る。ほかのプレイヤーの揺れものに渡すためのもの。
+     * 揺れものが無いアバターでも作れる
+     */
+    fun globalCapsules(): List<SpringCapsule> = ArrayList<SpringCapsule>().also { collectGlobals(it, placement?.scale ?: 1f) }
+
+    /**
+     * 手と指は VRChat のクライアントと同じ作り方（設計書「揺れものの掴む・伸び縮み・ポーズ」）。半径は骨の大きさの最大の倍率を掛けて 3 m まで、手の長さは 6 m まで。
+     * global のコライダーは揺れもののコライダーと同じ形（平面は無い）。[scale] はアバターの大きさで、上限を m で見るのに使う
+     */
+    private fun collectGlobals(out: MutableList<SpringCapsule>, scale: Float) {
+        val maxRadius = HAND_MAX_SIZE * 0.5f / max(scale, 1e-6f)
+        val maxHeight = HAND_MAX_SIZE / max(scale, 1e-6f)
+        val g = skinner.globals
+        for (h in avatar.springs.hands) {
+            val m = g[h.node]
+            val s = m.scale()
+            val big = max(abs(s.x), max(abs(s.y), abs(s.z)))
+            val r = min(h.radius * big, maxRadius)
+            if (h.isFinger) {
+                val parent = avatar.nodes[h.node].parent
+                if (parent < 0) continue
+                val local = avatar.nodes[h.node].rest.t
+                val length = local.length()
+                val distal = if (length > 1e-7f) local * (max(h.height - length, 0f) / length) else Vec3.ZERO
+                out += SpringCapsule(g[parent].translation(), m.transformPoint(distal), r)
+            } else {
+                val center = m.transformPoint(h.position)
+                val axis = (m.rotation() * h.rotation).rotate(Vec3.UP).normalized()
+                val half = max(min(h.height * big, maxHeight) / 2f - r, 0f)
+                out += SpringCapsule(center - axis * half, center + axis * half, r)
+            }
+        }
+        for (c in avatar.springs.colliders) {
+            if (!c.global || c.shape == ColliderShape.PLANE) continue
+            val m = g[c.node]
+            val s = m.scale()
+            val avg = (s.x + s.y + s.z) / 3f
+            val center = m.transformPoint(c.position)
+            val axis = (m.rotation() * c.rotation).rotate(Vec3.UP).normalized()
+            val r = c.radius * avg
+            val half = if (c.shape == ColliderShape.CAPSULE) max(c.height * avg / 2f - r, 0f) else 0f
+            out += SpringCapsule(center - axis * half, center + axis * half, r)
         }
     }
 
@@ -275,6 +340,10 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
 
         /** 前の刻みの骨の向き（親の元の姿勢から見た向き）。stiffness で保つ */
         private val held: Array<Vec3>
+
+        /** 自分の・ほかの人の手と指・global のコライダーに当たるか（allowCollision） */
+        val touchSelf = spring.allowCollision == Permission.ALL || spring.allowCollision == Permission.SELF
+        private val touchOthers = spring.allowCollision == Permission.ALL || spring.allowCollision == Permission.OTHERS
 
         /** 深さ優先で並べたときに最後になる点（パラメーターの angle・stretch・squish に使う） */
         private val lastPoint: Int
@@ -836,7 +905,31 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 // 骨の途中が当たったときは、点を大きめに動かして当たったところを押し出す（2 倍まで）
                 q += push * (1f / max(s, 0.5f))
             }
+            // 手と指・global のコライダー（allowCollision が許すものだけ）
+            if (touchSelf) for (cap in selfCapsules) q = pushOut(bp, q, r, rootR, cap)
+            if (touchOthers) for (cap in others) q = pushOut(bp, q, r, rootR, cap)
             return q
+        }
+
+        /** カプセルの外へ押し出す（insideBounds でも bonesAsSphere でもないコライダーと同じ） */
+        private fun pushOut(bp: Vec3, q: Vec3, r: Float, rootR: Float, cap: SpringCapsule): Vec3 {
+            val a = cap.a
+            val b = cap.b
+            val rootCore = a + (b - a) * closest(bp, bp, a, b).second
+            val rootStuck = (bp - rootCore).length() < cap.radius + rootR
+            var s = 1f
+            var t = closest(q, q, a, b).second
+            if (!rootStuck) {
+                val st = closest(bp, q, a, b)
+                s = st.first
+                t = st.second
+            }
+            val away = bp + (q - bp) * s - (a + (b - a) * t)
+            val dist = away.length()
+            val least = cap.radius + r
+            if (dist >= least) return q
+            val n = if (dist > 1e-6f) away * (1f / dist) else (q - bp).normalized().takeIf { it != Vec3.ZERO } ?: Vec3.UP
+            return q + n * ((least - dist) / max(s, 0.5f))
         }
     }
 
@@ -859,6 +952,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         /** FABRIK の回数の上限と、止める距離（m）。VRChat SDK の値 */
         const val FABRIK_ITERATIONS = 16
         const val FABRIK_MARGIN = 0.01f
+
+        /** 手と指のコライダーの大きさの上限（m）。半径はこの半分まで、長さはこれまで（VRChat の COLLIDER_MAX_SIZE） */
+        const val HAND_MAX_SIZE = 6f
 
         /** 掴んだ鎖の長さが目標に遅れる刻みの数 */
         const val LENGTH_LAG = 2

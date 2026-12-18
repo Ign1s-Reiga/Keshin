@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Reflection;
 using Keshin.Format.Import;
 using UnityEditor;
 using UnityEngine;
@@ -23,6 +24,7 @@ namespace Keshin.Unity
     {
         private const string PhysBoneType = "VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBone";
         private const string ColliderType = "VRC.SDK3.Dynamics.PhysBone.Components.VRCPhysBoneCollider";
+        private const string DescriptorType = "VRC.SDK3.Avatars.Components.VRCAvatarDescriptor";
         private const string VrcConstraintPrefix = "VRC.SDK3.Dynamics.Constraint.Components.";
 
         /// <summary>数値と、鎖の位置ごとの倍率の曲線（`&lt;名前&gt;Curve`）を持つ欄</summary>
@@ -32,7 +34,10 @@ namespace Keshin.Unity
             "maxAngleX", "maxAngleZ", "maxStretch", "maxSquish", "stretchMotion",
         };
 
-        /// <summary><paramref name="components"/> を渡すと、木の springs と同じ順に PhysBone の部品を入れる</summary>
+        /// <summary>
+        /// <paramref name="components"/> を渡すと、木の springs と同じ順に PhysBone の部品を入れる。
+        /// アバター記述子の手と指のコライダーも入れる（Automatic のものは記述子の値を埋め直すので、<paramref name="avatar"/> は書き出し用の複製を渡す）
+        /// </summary>
         public static Tree Springs(GameObject avatar, Func<GameObject, bool>? canShow = null, Func<Behaviour, bool>? canEnable = null, List<MonoBehaviour>? components = null)
         {
             var springs = new List<MonoBehaviour>();
@@ -51,7 +56,50 @@ namespace Keshin.Unity
             components?.AddRange(springs);
             var colliderList = new List<object?>();
             foreach (var c in colliders) colliderList.Add(Collider(avatar.transform, c, canShow));
-            return new Tree { ["format"] = UnitySprings.Format, ["version"] = 1, ["springs"] = springList, ["colliders"] = colliderList };
+            var tree = new Tree { ["format"] = UnitySprings.Format, ["version"] = 1, ["springs"] = springList, ["colliders"] = colliderList };
+            if (Hands(avatar) is { } hands) tree["handColliders"] = hands;
+            return tree;
+        }
+
+        /// <summary>
+        /// アバター記述子の手と指のコライダー。Automatic のものは、記述子の公開の関数 UpdateAutoColliders に値を埋めさせてから読む
+        /// （VRChat のクライアントが使う値と同じにするため）。記述子が無ければ null
+        /// </summary>
+        private static List<object?>? Hands(GameObject avatar)
+        {
+            MonoBehaviour? descriptor = null;
+            foreach (var c in avatar.GetComponents<MonoBehaviour>())
+            {
+                if (c != null && c.GetType().FullName == DescriptorType)
+                {
+                    descriptor = c;
+                    break;
+                }
+            }
+            if (descriptor == null) return null;
+            var update = descriptor.GetType().GetMethod("UpdateAutoColliders", BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null)
+                ?? throw new ExportException("アバター記述子に UpdateAutoColliders がありません（VRChat SDK の版が想定と違います）");
+            update.Invoke(descriptor, null);
+            var so = new SerializedObject(descriptor);
+            var list = new List<object?>();
+            foreach (var name in Keshin.Format.Model.HandCollider.Names)
+            {
+                var p = Prop(so, "collider_" + name, "アバター記述子");
+                SerializedProperty F(string field) => p.FindPropertyRelative(field) ?? throw new ExportException($"アバター記述子の collider_{name} に {field} の欄がありません（VRChat SDK の版が想定と違います）");
+                var t = F("transform").objectReferenceValue as Transform;
+                var q = F("rotation").quaternionValue;
+                list.Add(new Tree
+                {
+                    ["name"] = name,
+                    ["state"] = Int(F("state")),
+                    ["node"] = t != null ? TransformPaths.OrOutside(t, avatar.transform) : "",
+                    ["radius"] = F("radius").floatValue,
+                    ["height"] = F("height").floatValue,
+                    ["position"] = Vec(F("position").vector3Value),
+                    ["rotation"] = new List<object?> { q.x, q.y, q.z, q.w },
+                });
+            }
+            return list;
         }
 
         private static bool Active(GameObject go, Func<GameObject, bool>? canShow) => go.activeInHierarchy || (canShow != null && canShow(go));

@@ -685,6 +685,23 @@ namespace Keshin.Format.Writing
                 }
                 Count("global のコライダー", globals, l.MaxGlobalColliders, "個");
 
+                var handNames = new HashSet<string>();
+                for (var i = 0; i < set.HandColliders.Count; i++)
+                {
+                    var c = set.HandColliders[i];
+                    var what = $"手のコライダー {Label(i, c.Name ?? "")}";
+                    if (Array.IndexOf(HandCollider.Names, c.Name) < 0) Problem($"{what}の名前が {string.Join("・", HandCollider.Names)} のどれでもありません");
+                    else if (!handNames.Add(c.Name!)) Problem($"{what}が重なっています");
+                    Index($"{what}のノード", c.Node, a.Nodes.Count, "ノード");
+                    Number($"{what}の半径", c.Radius);
+                    Number($"{what}の長さ", c.Height);
+                    if (c.Radius < 0f || c.Height < 0f) Problem($"{what}の半径か長さが負です");
+                    if (c.IsFinger) continue;
+                    Vec($"{what}の位置", c.Position);
+                    var q = c.Rotation;
+                    if (!Finite(q.X) || !Finite(q.Y) || !Finite(q.Z) || !Finite(q.W) || q.LengthSquared() == 0f) Problem($"{what}の回転が正しいクォータニオンではありません");
+                }
+
                 for (var i = 0; i < set.Springs.Count; i++)
                 {
                     var s = set.Springs[i];

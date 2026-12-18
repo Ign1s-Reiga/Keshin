@@ -19,6 +19,7 @@ import net.reiga7953.keshin.model.TrackKind
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -277,7 +278,7 @@ class GimmickReaderTest {
         assertEquals(45f, limit.maxAngle.value)
         assertContentEquals(floatArrayOf(0f, 1f, inf, inf), limit.maxAngle.curve)
         assertEquals(Vec3(0f, 10f, 0f), limit.rotation)
-        assertTrue(hair.allowCollision)
+        assertEquals(Permission.OTHERS, hair.allowCollision)
         assertContentEquals(intArrayOf(0), hair.colliders)
         assertEquals(Permission.SELF, hair.allowGrabbing)
         assertEquals(Permission.ALL, hair.allowPosing)
@@ -292,6 +293,20 @@ class GimmickReaderTest {
         assertTrue(head.global)
         assertEquals(ColliderShape.PLANE, floor.shape)
         assertEquals(1, floor.node)
+
+        val (hand, finger) = s.hands
+        assertEquals("handL", hand.name)
+        assertEquals(7, hand.node)
+        assertEquals(0.05f, hand.radius)
+        assertEquals(0.15f, hand.height)
+        assertEquals(Vec3(0f, 0.02f, 0f), hand.position)
+        assertEquals(0.70710677f, hand.rotation.z, 1e-6f)
+        assertEquals(0.70710677f, hand.rotation.w, 1e-6f)
+        assertFalse(hand.isFinger)
+        assertEquals("fingerIndexR", finger.name)
+        assertEquals(10, finger.node)
+        assertEquals(0.08f, finger.height)
+        assertTrue(finger.isFinger)
     }
 
     @Test
@@ -317,5 +332,20 @@ class GimmickReaderTest {
         assertRejects("shape の値 \"box\" は使えません") { collider(this, 0)["shape"] = "box" }
         assertRejects("揺れものが多すぎます", KeshinLimits.DEFAULT.copy(maxSpringChains = 0)) { }
         assertRejects("コライダーが多すぎます", KeshinLimits.DEFAULT.copy(maxColliders = 1)) { }
+        assertRejects("allowCollision の値 \"friends\" は使えません") { spring(this)["allowCollision"] = "friends" }
+        val hand = { k: TestKeshin, i: Int -> k.springs.a("handColliders").at(i) }
+        assertRejects("name の値 \"footL\" は使えません") { hand(this, 0)["name"] = "footL" }
+        assertRejects("の handL が重なっています") { hand(this, 1)["name"] = "handL" }
+        assertRejects("radius が範囲外です") { hand(this, 0)["radius"] = -0.1f }
+        assertRejects("node の参照 \"7-RightHand\" の名前が") { hand(this, 0)["node"] = "7-RightHand" }
+    }
+
+    @Test
+    fun readsTheOldAllowCollision() {
+        // 古いファイルの allowCollision は真偽
+        val spring = { k: TestKeshin -> k.springs.a("springs").at(0) }
+        assertEquals(Permission.NONE, KeshinReader.read(TestKeshin().apply { spring(this)["allowCollision"] = false }.build()).springs.springs.single().allowCollision)
+        assertEquals(Permission.ALL, KeshinReader.read(TestKeshin().apply { spring(this)["allowCollision"] = true }.build()).springs.springs.single().allowCollision)
+        assertEquals(Permission.ALL, KeshinReader.read(TestKeshin().apply { spring(this).remove("allowCollision") }.build()).springs.springs.single().allowCollision)
     }
 }

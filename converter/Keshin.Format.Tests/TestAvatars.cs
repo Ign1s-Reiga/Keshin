@@ -251,12 +251,15 @@ internal static class TestAvatars
             Limit = new SpringLimit(LimitType.Angle) { MaxAngle = new SpringValue(45f, new[] { 0f, 1f, Inf, Inf }), Rotation = new Vector3(0, 10, 0) },
             AllowGrabbing = Permission.Self,
             Parameter = "Hair",
+            AllowCollision = Permission.Others,
         };
         hair.Ignore.Add(0);
         hair.Colliders.Add(0);
         s.Springs.Add(hair);
         s.Colliders.Add(new SpringCollider("Head", 4, ColliderShape.Sphere) { Radius = 0.09f, Position = new Vector3(0, 0.07f, 0), Global = true });
         s.Colliders.Add(new SpringCollider("Floor", 1, ColliderShape.Plane));
+        s.HandColliders.Add(new HandCollider("handL", 7) { Radius = 0.05f, Height = 0.15f, Position = new Vector3(0, 0.02f, 0), Rotation = new Quaternion(0, 0, 0.70710677f, 0.70710677f) });
+        s.HandColliders.Add(new HandCollider("fingerIndexR", 10) { Radius = 0.01f, Height = 0.08f });
     }
 
     private static void SampleConstraints(ConstraintSet s)

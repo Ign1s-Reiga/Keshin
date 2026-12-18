@@ -9,6 +9,7 @@ import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.AvatarMeta
 import net.reiga7953.keshin.model.ColliderShape
 import net.reiga7953.keshin.model.Gimmick
+import net.reiga7953.keshin.model.HandCollider
 import net.reiga7953.keshin.model.Humanoid
 import net.reiga7953.keshin.model.ImmobileType
 import net.reiga7953.keshin.model.Integration
@@ -52,11 +53,12 @@ class SpringSimulatorTest {
         stretch: Float = 0f,
         squish: Float = 0f,
         motion: Float = 0f,
+        allowCollision: Permission = Permission.ALL,
     ) = Spring(
         name = "s$root", version = version, root = root, ignore = IntArray(0), endpoint = endpoint, multiChild = multiChild,
         integration = integration, pull = value(pull), spring = value(keep), momentum = value(keep),
         stiffness = value(stiffness), gravity = value(gravity), gravityFalloff = value(falloff), immobile = value(immobile),
-        immobileType = immobileType, limit = limit, radius = value(radius), allowCollision = true, colliders = colliders,
+        immobileType = immobileType, limit = limit, radius = value(radius), allowCollision = allowCollision, colliders = colliders,
         stretchMotion = value(motion), maxStretch = value(stretch), maxSquish = value(squish), allowGrabbing = Permission.ALL,
         allowPosing = Permission.ALL, grabMovement = value(0f), snapToHand = false, parameter = null, isAnimated = false,
         resetWhenDisabled = false,
@@ -363,5 +365,73 @@ class SpringSimulatorTest {
         assertEquals(0.1f - 0.05f * 0.75f, lengths[60], 1e-4f)
         assertEquals(0.1f - 0.05f * 0.75f * 0.75f, lengths[61], 1e-4f)
         assertEquals(0.1f - 0.05f * 0.75f * 0.75f * 0.75f, lengths[62], 1e-4f)
+    }
+
+    /**
+     * [squishRun] と同じ髪と 4 番 Ball に、手のコライダー（Ball に付けた半径 0.05 の球）を付ける。
+     * [others] はほかのプレイヤーのコライダーとして、フレームごとに渡す
+     */
+    private fun handRun(s: Spring, hands: List<HandCollider>, ballY: (Int) -> Float, others: (Int) -> List<SpringCapsule>, frames: Int): Pair<List<Float>, SpringSimulator> {
+        val parents = listOf(-1, 0, 1, 2, -1)
+        val rests = listOf(Transform(Vec3(0f, 1f, 0f)), Transform(Vec3(0f, 0.5f, 0f)), Transform(down), Transform(down), Transform(Vec3(0f, -5f, 0f)))
+        val nodes = parents.indices.map { i -> Node(listOf("Hips", "HairRoot", "Hair1", "Hair2", "Ball")[i], parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i], -1) }
+        val a = Avatar(
+            AvatarMeta("t", "t", "t", true, 1.6f), nodes, IntArray(nodes.size) { it },
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+            Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY, Springs(listOf(s), emptyList(), hands),
+        )
+        val skinner = Skinner(a)
+        val sim = SpringSimulator(a, skinner)
+        val lengths = ArrayList<Float>()
+        for (f in 0 until frames) {
+            skinner.resetToRest()
+            skinner.pose[4] = Transform(Vec3(0f, ballY(f), 0f))
+            skinner.update()
+            sim.others = others(f)
+            sim.update(Placement.ORIGIN, SpringSimulator.STEP)
+            skinner.update()
+            lengths += (skinner.at(3) - skinner.at(2)).length()
+        }
+        return lengths to sim
+    }
+
+    @Test
+    fun handsPushSpringsThatAllowThem() {
+        // 手のコライダーも、揺れもののコライダーと同じ押し出し方（球の中心が Hair1 の 0.15 m 下なら長さ 0.08）
+        val hand = listOf(HandCollider("handL", 4, 0.05f, 0.1f, Vec3.ZERO, Quat.IDENTITY))
+        val ball = { _: Int -> 1.25f }
+        fun own(p: Permission) = handRun(spring(1, version = PhysBoneVersion.V1_1, pull = 0.2f, keep = 0.2f, radius = 0.02f, stretch = 1f, squish = 0.5f, allowCollision = p), hand, ball, { emptyList() }, 60).first.last()
+        assertEquals(0.08f, own(Permission.ALL), 1e-4f)
+        assertEquals(0.08f, own(Permission.SELF), 1e-4f)
+        assertEquals(0.1f, own(Permission.OTHERS), 1e-4f)
+        assertEquals(0.1f, own(Permission.NONE), 1e-4f)
+        // ほかのプレイヤーの手（モデル空間のカプセル）
+        val other = { _: Int -> listOf(SpringCapsule(Vec3(0f, 1.25f, 0f), Vec3(0f, 1.25f, 0f), 0.05f)) }
+        fun theirs(p: Permission) = handRun(spring(1, version = PhysBoneVersion.V1_1, pull = 0.2f, keep = 0.2f, radius = 0.02f, stretch = 1f, squish = 0.5f, allowCollision = p), emptyList(), { -5f }, other, 60).first.last()
+        assertEquals(0.08f, theirs(Permission.ALL), 1e-4f)
+        assertEquals(0.08f, theirs(Permission.OTHERS), 1e-4f)
+        assertEquals(0.1f, theirs(Permission.SELF), 1e-4f)
+        assertEquals(0.1f, theirs(Permission.NONE), 1e-4f)
+    }
+
+    @Test
+    fun handAndFingerCapsulesAreBuiltLikeVrchat() {
+        // 手: Ball（y 1.25）から (0, 0.02, 0) の位置に、Z の周りに 90° 回したカプセル（長さ 0.3、半径 0.05 なので芯は ±0.1）。
+        // 指: Hair2 の親（Hair1、y 1.4）から、Hair2 の局所の位置の向き（下）に 0.15 − 0.1 = 0.05 進んだ位置（y 1.25）まで
+        val hands = listOf(
+            HandCollider("handL", 4, 0.05f, 0.3f, Vec3(0f, 0.02f, 0f), Quat(0f, 0f, 0.70710677f, 0.70710677f)),
+            HandCollider("fingerIndexL", 3, 0.01f, 0.15f, Vec3.ZERO, Quat.IDENTITY),
+        )
+        val (_, sim) = handRun(spring(1, allowCollision = Permission.NONE), hands, { 1.25f }, { emptyList() }, 2)
+        val (hand, finger) = sim.globalCapsules()
+        close(Vec3(0.1f, 1.27f, 0f), hand.a, 1e-5f)
+        close(Vec3(-0.1f, 1.27f, 0f), hand.b, 1e-5f)
+        assertEquals(0.05f, hand.radius, 1e-6f)
+        close(Vec3(0f, 1.4f, 0f), finger.a, 1e-5f)
+        close(Vec3(0f, 1.25f, 0f), finger.b, 1e-5f)
+        assertEquals(0.01f, finger.radius, 1e-6f)
+        // 指の長さが骨より短ければ、先は骨の位置（Hair2、y 1.3）
+        val short = handRun(spring(1, allowCollision = Permission.NONE), listOf(HandCollider("fingerIndexL", 3, 0.01f, 0.05f, Vec3.ZERO, Quat.IDENTITY)), { 1.25f }, { emptyList() }, 2).second
+        close(Vec3(0f, 1.3f, 0f), short.globalCapsules().single().b, 1e-5f)
     }
 }

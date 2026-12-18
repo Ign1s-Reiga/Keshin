@@ -240,12 +240,16 @@ class TestKeshin {
                     "integration" to "advanced", "pull" to 0.2f, "pullCurve" to arr(0, 1, 0, 0, 1, 0.5f, 0, 0),
                     "spring" to 0.8f, "gravity" to 0.1f, "radius" to 0.02f, "endpoint" to arr(0, 0.1f, 0),
                     "limit" to obj("type" to "angle", "maxAngle" to 45, "maxAngleCurve" to arr(0, 1, null, null), "rotation" to arr(0, 10, 0)),
-                    "colliders" to arr(0), "allowGrabbing" to "self", "parameter" to "Hair",
+                    "colliders" to arr(0), "allowGrabbing" to "self", "parameter" to "Hair", "allowCollision" to "others",
                 ),
             ),
             "colliders" to arr(
                 obj("name" to "Head", "node" to "4-Head", "shape" to "sphere", "radius" to 0.09f, "position" to arr(0, 0.07f, 0), "global" to true),
                 obj("name" to "Floor", "node" to "1-Root", "shape" to "plane", "rotation" to arr(0, 0, 0, 1)),
+            ),
+            "handColliders" to arr(
+                obj("name" to "handL", "node" to "7-LeftHand", "radius" to 0.05f, "height" to 0.15f, "position" to arr(0, 0.02f, 0), "rotation" to arr(0, 0, 0.70710677f, 0.70710677f)),
+                obj("name" to "fingerIndexR", "node" to "10-RightHand", "radius" to 0.01f, "height" to 0.08f),
             ),
         )
 

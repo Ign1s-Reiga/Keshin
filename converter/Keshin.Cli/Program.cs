@@ -97,7 +97,7 @@ public static class Program
         w.WriteLine($"{path} に書き出しました（{bytes.ToString("N0", c)} バイト）");
         w.WriteLine($"  ノード {a.Nodes.Count}、メッシュ {a.Meshes.Count}（プリミティブ {primitives}）、ポリゴン {triangles.ToString("N0", c)}、頂点 {vertices.ToString("N0", c)}、シェイプキー {morphs}");
         w.WriteLine($"  マテリアル {a.Materials.Count}、テクスチャ {a.Images.Count} 枚（展開すると {memory.ToString("0.0", c)} MB）、基準身長 {a.Meta.BaseHeight.ToString("0.###", c)} m");
-        if (!a.Springs.IsEmpty) w.WriteLine($"  揺れもの {a.Springs.Springs.Count}、コライダー {a.Springs.Colliders.Count}");
+        if (!a.Springs.IsEmpty) w.WriteLine($"  揺れもの {a.Springs.Springs.Count}、コライダー {a.Springs.Colliders.Count}、手と指のコライダー {a.Springs.HandColliders.Count}");
         if (!a.Constraints.IsEmpty) w.WriteLine($"  コンストレイント {a.Constraints.Constraints.Count}");
     }
 

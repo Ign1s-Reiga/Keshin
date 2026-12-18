@@ -71,6 +71,9 @@ namespace Keshin.Format.Import
         {
             public List<SpringEntry> Springs { get; } = new List<SpringEntry>();
             public List<ColliderEntry> Colliders { get; } = new List<ColliderEntry>();
+
+            /// <summary>アバター記述子の手と指のコライダー（無効にしたものと、骨の無いものは入れない）。骨は道筋のまま</summary>
+            public List<(K.HandCollider Collider, string Node)> Hands { get; } = new List<(K.HandCollider, string)>();
         }
 
         /// <summary>値の木を読む。<paramref name="what"/> はメッセージに使う名前（ファイル名など）</summary>
@@ -87,6 +90,16 @@ namespace Keshin.Format.Import
             {
                 var label = $"{what} の PhysBone {source.Springs.Count} 番";
                 source.Springs.Add(Spring(Obj(s, label), label, source.Colliders.Count));
+            }
+            // 手と指のコライダーは、記述子の Automatic の値を SDK に埋めさせてから書いたもの。古い書き出しには無い
+            if (root.ContainsKey("handColliders"))
+            {
+                foreach (var h in Arr(root, "handColliders", what))
+                {
+                    var label = $"{what} の手のコライダー {source.Hands.Count} 番";
+                    var hand = Hand(Obj(h, label), label);
+                    if (hand != null) source.Hands.Add(hand.Value);
+                }
             }
             return source;
         }
@@ -118,7 +131,7 @@ namespace Keshin.Format.Import
                 Immobile = Value(o, "immobile", what),
                 ImmobileType = Int(o, "immobileType", what) == 1 ? K.ImmobileType.World : K.ImmobileType.AllMotion,
                 Radius = Value(o, "radius", what),
-                AllowCollision = Allowed(o, "allowCollision", "collisionFilter", what) != K.Permission.None,
+                AllowCollision = Allowed(o, "allowCollision", "collisionFilter", what),
                 StretchMotion = Value(o, "stretchMotion", what),
                 MaxStretch = Value(o, "maxStretch", what),
                 MaxSquish = Value(o, "maxSquish", what),
@@ -212,6 +225,33 @@ namespace Keshin.Format.Import
         }
 
         /// <summary>
+        /// 記述子の手と指のコライダー 1 つ。state は Automatic 0・Custom 1・Disabled 2 で、無効なものと骨の無いもの（node が空）は null。
+        /// 指は位置と回転を使わない（骨の並びから形を作る）ので、無くてもよい
+        /// </summary>
+        private static (K.HandCollider, string)? Hand(IDictionary<string, object?> o, string what)
+        {
+            var name = Str(o, "name", what);
+            if (Array.IndexOf(K.HandCollider.Names, name) < 0) throw new ImportException($"{what}の名前「{name}」は {string.Join("・", K.HandCollider.Names)} のどれでもありません");
+            var state = Int(o, "state", what);
+            if (state < 0 || state > 2) throw new ImportException($"{what}（{name}）の state {state} は 0〜2 ではありません");
+            var node = Str(o, "node", what);
+            if (state == 2 || node.Length == 0) return null;
+            var c = new K.HandCollider(name, -1)
+            {
+                Radius = Float(o, "radius", what),
+                Height = Float(o, "height", what),
+            };
+            if (!c.IsFinger)
+            {
+                var position = Vec(o, "position", what);
+                var rotation = Floats(o, "rotation", 4, what);
+                c.Position = new Vector3(-position.X, position.Y, position.Z);
+                c.Rotation = new Quaternion(rotation[0], -rotation[1], -rotation[2], rotation[3]);
+            }
+            return (c, node);
+        }
+
+        /// <summary>
         /// 骨をノードに当て、入れるものを選んで <paramref name="avatar"/> の揺れものにする。
         /// <paramref name="find"/> は骨の道筋からノードの番号（見つからないか、いくつも当てはまれば -1）
         /// 読んだ並びの番号から入れた揺れものの番号（入れなかったものは -1）を返す
@@ -292,12 +332,27 @@ namespace Keshin.Format.Import
             {
                 if (source.Colliders[i].Collider.Global && colliderNodes[i] >= 0) UseCollider(i);
             }
+            var lostHands = new List<string>();
+            var handNames = new HashSet<string>();
+            foreach (var (hand, path) in source.Hands)
+            {
+                if (!handNames.Add(hand.Name)) continue;
+                var node = find(path);
+                if (node < 0)
+                {
+                    lostHands.Add($"{hand.Name}（{path}）");
+                    continue;
+                }
+                hand.Node = node;
+                set.HandColliders.Add(hand);
+            }
 
             if (disabled.Count > 0) warnings.Add($"無効か、表示されていない PhysBone {disabled.Count} 個は入れませんでした（{Names(disabled)}）");
             if (startOff.Count > 0) warnings.Add($"FX のクリップで有効にする PhysBone {startOff.Count} 個は、最初は無効として入れました（{Names(startOff)}）");
             if (missing.Count > 0) warnings.Add($"根元の骨が glb に見つからない PhysBone {missing.Count} 個は入れませんでした（{Names(missing)}）");
             if (lostOwners.Count > 0) warnings.Add($"部品を持つ物体が glb に見つからない PhysBone {lostOwners.Count} 個は、根元が部品を持つものとしました（{Names(lostOwners)}）");
             if (droppedColliderRefs > 0) warnings.Add($"無効か、glb に骨が見つからないコライダーへの参照 {droppedColliderRefs} 個を外しました");
+            if (lostHands.Count > 0) warnings.Add($"骨が glb に見つからない手と指のコライダー {lostHands.Count} 個は入れませんでした（{Names(lostHands)}）");
             return map;
         }
 

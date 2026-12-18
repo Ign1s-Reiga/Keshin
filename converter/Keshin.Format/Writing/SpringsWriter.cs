@@ -29,6 +29,12 @@ namespace Keshin.Format.Writing
                 foreach (var c in set.Colliders) list.Add(Collider(a, c));
                 o.Add("colliders", list);
             }
+            if (set.HandColliders.Count > 0)
+            {
+                var list = new List<object?>();
+                foreach (var c in set.HandColliders) list.Add(Hand(a, c));
+                o.Add("handColliders", list);
+            }
             return JsonWriter.WriteUtf8(o);
         }
 
@@ -60,7 +66,7 @@ namespace Keshin.Format.Writing
             o.Add("immobileType", s.ImmobileType == ImmobileType.AllMotion ? "allMotion" : "world");
             if (s.Limit != null) o.Add("limit", Limit(s.Limit));
             Value(o, "radius", s.Radius);
-            o.Add("allowCollision", s.AllowCollision);
+            o.Add("allowCollision", PermissionName(s.AllowCollision));
             if (s.Colliders.Count > 0) o.Add("colliders", Refs.Ints(s.Colliders));
             Value(o, "stretchMotion", s.StretchMotion);
             Value(o, "maxStretch", s.MaxStretch);
@@ -98,6 +104,22 @@ namespace Keshin.Format.Writing
             { "bonesAsSphere", c.BonesAsSphere },
             { "global", c.Global },
         };
+
+        /// <summary>指は位置と回転を使わないので書かない</summary>
+        private static JsonObject Hand(Avatar a, HandCollider c)
+        {
+            var o = new JsonObject
+            {
+                { "name", c.Name },
+                { "node", Refs.Node(a, c.Node) },
+                { "radius", c.Radius },
+                { "height", c.Height },
+            };
+            if (c.IsFinger) return o;
+            o.Add("position", Refs.Vec(c.Position));
+            o.Add("rotation", Refs.Quat(c.Rotation));
+            return o;
+        }
 
         /// <summary>数値の欄と、あれば鎖の位置ごとの倍率（`&lt;名前&gt;Curve`）</summary>
         private static void Value(JsonObject o, string key, SpringValue v)

@@ -3,6 +3,7 @@ package net.reiga7953.keshin.format
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.ColliderShape
+import net.reiga7953.keshin.model.HandCollider
 import net.reiga7953.keshin.model.ImmobileType
 import net.reiga7953.keshin.model.Integration
 import net.reiga7953.keshin.model.LimitType
@@ -28,7 +29,26 @@ internal object SpringsReader {
         val springs = o.arrayOrNull("springs")?.limit(limits.maxSpringChains, "揺れもの")?.objects()?.map { s ->
             readSpring(s, nodeNames, colliders.size, limits)
         } ?: emptyList()
-        return Springs(springs, colliders)
+        return Springs(springs, colliders, readHands(o, nodeNames))
+    }
+
+    /** アバター記述子の手と指のコライダー。名前ごとに 1 つまで。指は位置と回転を使わない */
+    private fun readHands(o: JsonObject, nodeNames: List<String>): List<HandCollider> {
+        val list = o.arrayOrNull("handColliders")?.limit(HandCollider.NAMES.size, "手と指のコライダー")?.objects() ?: return emptyList()
+        val seen = HashSet<String>()
+        return list.map { c ->
+            val name = c.choice("name", HAND_NAMES)
+            if (!seen.add(name)) reject("${c.at("name")} の $name が重なっています")
+            val finger = name.startsWith("finger")
+            HandCollider(
+                name,
+                c.namedRef("node", nodeNames, "ノード"),
+                c.float("radius", 0f..Float.MAX_VALUE),
+                c.float("height", 0f..Float.MAX_VALUE),
+                if (finger) Vec3.ZERO else c.vec3OrNull("position") ?: Vec3.ZERO,
+                if (finger) Quat.IDENTITY else c.arrayOrNull("rotation")?.unitQuat() ?: Quat.IDENTITY,
+            )
+        }
     }
 
     private fun readColliders(o: JsonObject, nodeNames: List<String>, limits: KeshinLimits): List<SpringCollider> {
@@ -91,7 +111,12 @@ internal object SpringsReader {
             immobileType = s.choiceOrNull("immobileType", IMMOBILE_TYPES) ?: ImmobileType.ALL_MOTION,
             limit = limit,
             radius = value(s, "radius"),
-            allowCollision = s.bool("allowCollision", true),
+            // 古いファイルは真偽（真ならだれのものにも当たる）
+            allowCollision = when (val v = s["allowCollision"]) {
+                null -> Permission.ALL
+                is JsonBool -> if (v.value) Permission.ALL else Permission.NONE
+                else -> s.choice("allowCollision", PERMISSIONS)
+            },
             colliders = s.arrayOrNull("colliders")?.let { arr ->
                 arr.indexArray(colliderCount, "コライダー").also { it.requireDistinct(arr.path, "コライダー") }
             } ?: IntArray(0),
@@ -116,4 +141,5 @@ internal object SpringsReader {
     private val PERMISSIONS = mapOf("all" to Permission.ALL, "self" to Permission.SELF, "others" to Permission.OTHERS, "none" to Permission.NONE)
     private val LIMIT_TYPES = mapOf("none" to LimitType.NONE, "angle" to LimitType.ANGLE, "hinge" to LimitType.HINGE, "polar" to LimitType.POLAR)
     private val SHAPES = mapOf("sphere" to ColliderShape.SPHERE, "capsule" to ColliderShape.CAPSULE, "plane" to ColliderShape.PLANE)
+    private val HAND_NAMES = HandCollider.NAMES.associateWith { it }
 }

@@ -29,7 +29,7 @@ public class SpringsWriterTest
         a.Springs.Springs.Add(hair);
 
         Assert.Equal(
-            """{"springs":[{"name":"Hair","version":"1.1","root":"0-root","ignore":["1-tip"],"endpoint":[0,0.5,0],"multiChild":"ignore","integration":"simplified","pull":0.25,"spring":0.75,"momentum":0,"stiffness":0,"gravity":0.125,"gravityFalloff":0,"immobile":0,"immobileType":"allMotion","limit":{"type":"angle","maxAngle":45,"maxPitch":0,"maxYaw":0,"rotation":[0,0,0]},"radius":0.03125,"radiusCurve":[0,1,0,0,1,0.5,0,0],"allowCollision":true,"colliders":[0],"stretchMotion":0,"maxStretch":0,"maxSquish":0,"allowGrabbing":"all","allowPosing":"all","grabMovement":0,"snapToHand":false,"parameter":"Hair","isAnimated":false,"resetWhenDisabled":false}],"colliders":[{"name":"Head","node":"1-tip","shape":"sphere","radius":0.0625,"height":0,"position":[0,0.125,0],"rotation":[0,0,0,1],"insideBounds":false,"bonesAsSphere":false,"global":true}]}""",
+            """{"springs":[{"name":"Hair","version":"1.1","root":"0-root","ignore":["1-tip"],"endpoint":[0,0.5,0],"multiChild":"ignore","integration":"simplified","pull":0.25,"spring":0.75,"momentum":0,"stiffness":0,"gravity":0.125,"gravityFalloff":0,"immobile":0,"immobileType":"allMotion","limit":{"type":"angle","maxAngle":45,"maxPitch":0,"maxYaw":0,"rotation":[0,0,0]},"radius":0.03125,"radiusCurve":[0,1,0,0,1,0.5,0,0],"allowCollision":"all","colliders":[0],"stretchMotion":0,"maxStretch":0,"maxSquish":0,"allowGrabbing":"all","allowPosing":"all","grabMovement":0,"snapToHand":false,"parameter":"Hair","isAnimated":false,"resetWhenDisabled":false}],"colliders":[{"name":"Head","node":"1-tip","shape":"sphere","radius":0.0625,"height":0,"position":[0,0.125,0],"rotation":[0,0,0,1],"insideBounds":false,"bonesAsSphere":false,"global":true}]}""",
             Encoding.UTF8.GetString(SpringsWriter.Write(a)));
     }
 
@@ -45,7 +45,7 @@ public class SpringsWriterTest
             Integration = Integration.Advanced,
             ImmobileType = ImmobileType.World,
             Limit = new SpringLimit(LimitType.Polar) { MaxPitch = 10f, MaxYaw = new SpringValue(20f, new[] { 0f, 1f, 0f, 0f }) },
-            AllowCollision = false,
+            AllowCollision = Permission.Others,
             AllowGrabbing = Permission.Self,
             AllowPosing = Permission.None,
             SnapToHand = true,
@@ -60,7 +60,7 @@ public class SpringsWriterTest
         Assert.Equal("world", s.GetProperty("immobileType").GetString());
         Assert.Equal("polar", s.GetProperty("limit").GetProperty("type").GetString());
         Assert.Equal(4, s.GetProperty("limit").GetProperty("maxYawCurve").GetArrayLength());
-        Assert.False(s.GetProperty("allowCollision").GetBoolean());
+        Assert.Equal("others", s.GetProperty("allowCollision").GetString());
         Assert.Equal("self", s.GetProperty("allowGrabbing").GetString());
         Assert.Equal("none", s.GetProperty("allowPosing").GetString());
         Assert.False(s.TryGetProperty("ignore", out _));
@@ -87,5 +87,18 @@ public class SpringsWriterTest
         Assert.Equal("1-tip", springs[0].GetProperty("owner").GetString());
         Assert.False(springs[1].TryGetProperty("owner", out _));
         Assert.False(springs[2].TryGetProperty("owner", out _));
+    }
+
+    /// <summary>手と指のコライダー。指は位置と回転を書かない。手と指だけでも springs.json を書く</summary>
+    [Fact]
+    public void WritesHandAndFingerColliders()
+    {
+        var a = TestAvatars.TwoBone();
+        a.Springs.HandColliders.Add(new HandCollider("handL", 0) { Radius = 0.0625f, Height = 0.125f, Position = new Vector3(0, 0.25f, 0) });
+        a.Springs.HandColliders.Add(new HandCollider("fingerIndexL", 1) { Radius = 0.03125f, Height = 0.0625f, Position = new Vector3(1, 2, 3) });
+        Assert.False(a.Springs.IsEmpty);
+        Assert.Equal(
+            """{"handColliders":[{"name":"handL","node":"0-root","radius":0.0625,"height":0.125,"position":[0,0.25,0],"rotation":[0,0,0,1]},{"name":"fingerIndexL","node":"1-tip","radius":0.03125,"height":0.0625}]}""",
+            Encoding.UTF8.GetString(SpringsWriter.Write(a)));
     }
 }

@@ -252,6 +252,11 @@ public class KeshinValidatorTest
         Rejects("揺れもの 0 番「Hair」の radiusCurve の 1 番目のキーの位置 1.5 が範囲外です（0～1）",
             a => a.Springs.Springs[0].Radius = new SpringValue(0.03125f, new[] { 0f, 1f, 0f, 0f, 1.5f, 0.5f, 0f, 0f }));
         Rejects("揺れもの 0 番「Hair」の parameter が空です", a => a.Springs.Springs[0].Parameter = "");
+        Rejects("手のコライダー 0 番「footL」の名前が handL・handR", a => a.Springs.HandColliders.Add(new HandCollider("footL", 1)));
+        Rejects("手のコライダー 1 番「handL」が重なっています", a => a.Springs.HandColliders.AddRange(new[] { new HandCollider("handL", 1), new HandCollider("handL", 1) }));
+        Rejects("手のコライダー 0 番「fingerIndexR」の半径か長さが負です", a => a.Springs.HandColliders.Add(new HandCollider("fingerIndexR", 1) { Height = -1f }));
+        Rejects("手のコライダー 0 番「handL」のノードの番号 30 が範囲外です", a => a.Springs.HandColliders.Add(new HandCollider("handL", 30)));
+        Rejects("手のコライダー 0 番「handL」の回転が正しいクォータニオンではありません", a => a.Springs.HandColliders.Add(new HandCollider("handL", 1) { Rotation = new Quaternion(0, 0, 0, 0) }));
         Rejects("揺れもの 0 番「Hair」の pull が実数ではありません（NaN）", a => a.Springs.Springs[0].Pull = float.NaN);
         Rejects("揺れもの 0 番「Hair」の endpoint に実数でない値があります", a => a.Springs.Springs[0].Endpoint = new Vector3(float.PositiveInfinity, 0, 0));
         Rejects("揺れもの 0 番「Hair」の limit.maxAngle が実数ではありません", a => a.Springs.Springs[0].Limit!.MaxAngle = float.NaN);

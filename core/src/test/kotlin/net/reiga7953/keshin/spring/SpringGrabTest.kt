@@ -47,7 +47,7 @@ class SpringGrabTest {
         name = "s$root", version = version, root = root, ignore = IntArray(0), endpoint = null, multiChild = MultiChild.IGNORE,
         integration = Integration.SIMPLIFIED, pull = value(pull), spring = value(keep), momentum = value(keep),
         stiffness = value(0f), gravity = value(gravity), gravityFalloff = value(0f), immobile = value(0f),
-        immobileType = ImmobileType.ALL_MOTION, limit = null, radius = value(radius, radiusCurve), allowCollision = true, colliders = IntArray(0),
+        immobileType = ImmobileType.ALL_MOTION, limit = null, radius = value(radius, radiusCurve), allowCollision = Permission.ALL, colliders = IntArray(0),
         stretchMotion = value(motion), maxStretch = value(stretch), maxSquish = value(squish), allowGrabbing = Permission.ALL,
         allowPosing = Permission.ALL, grabMovement = value(grabMovement), snapToHand = snap, parameter = null, isAnimated = false,
         resetWhenDisabled = false,

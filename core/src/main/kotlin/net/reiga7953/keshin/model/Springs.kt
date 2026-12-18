@@ -8,7 +8,8 @@ import net.reiga7953.keshin.math.Vec3
  * 計算は後で PhysBone に合わせて別に設計する。
  */
 
-class Springs(val springs: List<Spring>, val colliders: List<SpringCollider>) {
+/** [hands] はアバター記述子の手と指のコライダー（自分とほかのプレイヤーの揺れものに当たる） */
+class Springs(val springs: List<Spring>, val colliders: List<SpringCollider>, val hands: List<HandCollider> = emptyList()) {
     companion object {
         val EMPTY = Springs(emptyList(), emptyList())
     }
@@ -70,7 +71,8 @@ class Spring(
     /** なければ制限なし */
     val limit: SpringLimit?,
     val radius: SpringValue,
-    val allowCollision: Boolean,
+    /** 手と指のコライダーと global のコライダーに当たるか（自分のものか、ほかのプレイヤーのものか）。[colliders] にはいつも当たる */
+    val allowCollision: Permission,
     /** 当たるコライダーの番号 */
     val colliders: IntArray,
     val stretchMotion: SpringValue,
@@ -104,3 +106,16 @@ class SpringCollider(
     /** ほかのプレイヤーの揺れものにも当たるか */
     val global: Boolean,
 )
+
+/**
+ * アバター記述子の手と指のコライダー。[name] は handL・handR・fingerIndexL … fingerLittleR。
+ * 手は [node] の骨に付いたカプセル（[position]・[rotation]、Y 方向に両端の丸みを含めて [height]）。
+ * 指は、骨の親の位置から、骨から見て（元の姿勢の骨の局所の位置の向き）×（[height] − その長さ）の位置までのカプセル（VRChat のクライアントと同じ作り方）
+ */
+class HandCollider(val name: String, val node: Int, val radius: Float, val height: Float, val position: Vec3, val rotation: Quat) {
+    val isFinger: Boolean get() = name.startsWith("finger")
+
+    companion object {
+        val NAMES = listOf("handL", "handR", "fingerIndexL", "fingerIndexR", "fingerMiddleL", "fingerMiddleR", "fingerRingL", "fingerRingR", "fingerLittleL", "fingerLittleR")
+    }
+}

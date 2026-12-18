@@ -14,8 +14,11 @@ namespace Keshin.Format.Model
 
         public List<SpringCollider> Colliders { get; } = new List<SpringCollider>();
 
+        /// <summary>アバター記述子の手と指のコライダー（自分とほかのプレイヤーの揺れものに当たる）。名前ごとに 1 つまで</summary>
+        public List<HandCollider> HandColliders { get; } = new List<HandCollider>();
+
         /// <summary>何もなければ springs.json を書かない</summary>
-        public bool IsEmpty => Springs.Count == 0 && Colliders.Count == 0;
+        public bool IsEmpty => Springs.Count == 0 && Colliders.Count == 0 && HandColliders.Count == 0;
     }
 
     /// <summary>数値の欄と、鎖の位置ごとの倍率の曲線（`&lt;名前&gt;Curve`）</summary>
@@ -138,7 +141,9 @@ namespace Keshin.Format.Model
         public SpringLimit? Limit { get; set; }
 
         public SpringValue Radius { get; set; } = 0f;
-        public bool AllowCollision { get; set; } = true;
+
+        /// <summary>手と指のコライダーと global のコライダーに当たるか（自分のものか、ほかのプレイヤーのものか）。<see cref="Colliders"/> にはいつも当たる</summary>
+        public Permission AllowCollision { get; set; } = Permission.All;
 
         /// <summary>当たるコライダーの番号（<see cref="SpringSet.Colliders"/> の中の位置）</summary>
         public List<int> Colliders { get; } = new List<int>();
@@ -192,5 +197,43 @@ namespace Keshin.Format.Model
 
         /// <summary>ほかのプレイヤーの揺れものにも当たるか（Sphere と Capsule だけ。4 つまで）</summary>
         public bool Global { get; set; }
+    }
+
+    /// <summary>
+    /// アバター記述子の手と指のコライダー。手は <see cref="Node"/> の骨に付いたカプセル（<see cref="Position"/>・<see cref="Rotation"/>、Y 方向に <see cref="Height"/>）。
+    /// 指は、骨の親の位置から、骨から見て（読み込んだときの骨の局所の位置の向き）×（<see cref="Height"/> − その長さ）の位置までのカプセル（VRChat のクライアントと同じ作り方）。
+    /// 半径と長さは骨の大きさを掛けた値で 3 m・6 m まで
+    /// </summary>
+    public sealed class HandCollider
+    {
+        /// <summary>使える名前（VRChat の記述子の欄の名前から collider_ を除いたもの）</summary>
+        public static readonly string[] Names =
+        {
+            "handL", "handR", "fingerIndexL", "fingerIndexR", "fingerMiddleL", "fingerMiddleR", "fingerRingL", "fingerRingR", "fingerLittleL", "fingerLittleR",
+        };
+
+        public HandCollider(string name, int node)
+        {
+            Name = name;
+            Node = node;
+        }
+
+        public string Name { get; set; }
+
+        /// <summary>骨のノードの番号</summary>
+        public int Node { get; set; }
+
+        public float Radius { get; set; }
+
+        /// <summary>手はカプセルの長さ（両端の丸みを含む）。指は骨の親から先までの長さ</summary>
+        public float Height { get; set; }
+
+        /// <summary>手だけ</summary>
+        public Vector3 Position { get; set; } = Vector3.Zero;
+
+        /// <summary>手だけ</summary>
+        public Quaternion Rotation { get; set; } = Quaternion.Identity;
+
+        public bool IsFinger => Name.StartsWith("finger", System.StringComparison.Ordinal);
     }
 }
