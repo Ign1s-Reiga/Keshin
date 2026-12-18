@@ -40,6 +40,7 @@ data class BuiltinInput(
  * 4. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
  * 5. コンストレイント（1 回目。部品が無効なものと、部品を持つノードかその祖先が隠れているものは解かない。weight と source の重みはギミックの値）
  * 6. 揺れもの（ここまでの姿勢を元の姿勢として動かす。部品が無効か、部品を持つ物体が隠れているものは止める）
+ *    PhysBone のパラメーター（`<parameter>_IsGrabbed` など）は揺れものを動かしたあとに書くので、ギミックには次のフレームに出る（VRChat と同じ）
  * 7. コンストレイント（2 回目。揺れものの結果を追う）
  * 8. 頂点の変形
  */
@@ -53,6 +54,11 @@ class AvatarDriver(val avatar: Avatar) {
     val poses = LyingPoses(avatar)
     val gimmicks = GimmickRuntime(avatar)
     val springs = SpringSimulator(avatar, skinned.skinner)
+
+    /** 揺れものごとの PhysBone のパラメーター（[SPRING_SUFFIXES] の順）のギミックの番号。名前の頭が無いか、どれもギミックに無ければ null */
+    private val springParams: Array<IntArray?> = Array(avatar.springs.springs.size) { i ->
+        avatar.springs.springs[i].parameter?.let { p -> SPRING_SUFFIXES.map { gimmicks.paramIndexOf(p + it) }.toIntArray() }?.takeIf { ix -> ix.any { it >= 0 } }
+    }
     val constraints = ConstraintSolver(avatar, skinned.skinner)
 
     /** 持ち物を付ける場所。[update] の後の姿勢で読む */
@@ -132,7 +138,17 @@ class AvatarDriver(val avatar: Avatar) {
             g.constraintWeights(constraints.weights, constraints.sourceWeights)
             constraints.solveBeforeSprings(dt, placement, constraintActive)
         }
-        if (physics) springs.update(placement, dt, springActive)
+        if (physics) {
+            springs.update(placement, dt, springActive)
+            springs.forEachParameter { i, grabbed, posed, angle, stretch, squish ->
+                val ix = springParams[i] ?: return@forEachParameter
+                g.setParam(ix[0], if (grabbed) 1f else 0f)
+                g.setParam(ix[1], if (posed) 1f else 0f)
+                g.setParam(ix[2], angle)
+                g.setParam(ix[3], stretch)
+                g.setParam(ix[4], squish)
+            }
+        }
         if (physics && constrained) {
             skinned.skinner.update()
             constraints.solveAfterSprings(constraintActive)
@@ -159,6 +175,9 @@ class AvatarDriver(val avatar: Avatar) {
         const val GESTURE_RIGHT = "GestureRight"
         const val GESTURE_LEFT_WEIGHT = "GestureLeftWeight"
         const val GESTURE_RIGHT_WEIGHT = "GestureRightWeight"
+
+        /** PhysBone のパラメーターの名前の後ろ（頭は揺れものの parameter） */
+        val SPRING_SUFFIXES = listOf("_IsGrabbed", "_IsPosed", "_Angle", "_Stretch", "_Squish")
 
         /** VRChat が用意するパラメーター（アバター側で作る必要がない） */
         val BUILTIN_NAMES = setOf(

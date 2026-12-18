@@ -35,6 +35,18 @@ class Placement(val x: Double, val y: Double, val z: Double, val rotation: Quat,
 }
 
 /**
+ * [SpringSimulator.pick] で見つけた、掴める骨。[spring] は springs.json の番号、[point] は鎖の中の点（骨の先）の番号。
+ * [at] は光線の上で骨にいちばん近い点、[offset] は骨の先の点との差（snapToHand なら 0）、[distance] は光線と骨の距離。どれもモデル空間
+ */
+class SpringPick(val spring: Int, val point: Int, val at: Vec3, val offset: Vec3, val distance: Float)
+
+/**
+ * ポーズした鎖の形。点ごとに、親の骨の元の姿勢から見た骨の向き（[directions]）と、骨の長さ ÷ 元の長さ（[ratios]）。
+ * 0 番（根元）は使わない
+ */
+class SpringPose(val directions: Array<Vec3>, val ratios: FloatArray)
+
+/**
  * 揺れもの（springs.json）を動かす。VRChat の PhysBone の公開されている説明をもとにした、Keshin 独自の計算
  * （設計書「揺れものの計算」）。
  *
@@ -52,11 +64,21 @@ class Placement(val x: Double, val y: Double, val z: Double, val rotation: Quat,
  *
  * 伸び縮み（maxStretch・maxSquish・stretchMotion）は、VRChat を Unity で動かして測った決まり（設計書「揺れものの掴む・伸び縮み・ポーズ」）。
  * 骨の長さは元の長さとの比で持ち、骨を書くときに局所の位置をその比だけ伸ばす。
+ *
+ * 掴む・ポーズも同じく測った決まり。掴んだ骨までの鎖は、長さを目標までの距離に合わせて（最小と最大に収めて）FABRIK で置き、
+ * grabMovement の割合だけその位置へ寄せる（1 未満のときの動きは測れなかったので Keshin の決め方）。
+ * ポーズすると、そのときの骨の向きと長さが元の姿勢の代わりになり、重力が効かなくなる。
  */
 class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) {
     private val chains: List<Chain>
+
+    /** springs.json の番号の順の鎖（骨が 1 本も無い揺れものは null） */
+    private val chainOf: Array<Chain?>
     private var placement: Placement? = null
     private var accumulator = 0f
+
+    /** FABRIK を止める、骨の先と目標の距離（モデル空間） */
+    private var margin = FABRIK_MARGIN
 
     /** このフレームに動かした骨のモデル空間の姿勢。入れ子の揺れものとコライダーの位置に使う */
     private val moved = HashMap<Int, Mat4>()
@@ -71,6 +93,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         avatar.nodeOrder.forEachIndexed { i, n -> order[n] = i }
         // 並べ替えは安定なので、同じ根元の鎖は springs.json の順のまま
         chains = springs.mapIndexed { i, s -> Chain(i, s, roots) }.filter { it.size > 1 }.sortedBy { order[it.rootNode] }
+        chainOf = arrayOfNulls(springs.size)
+        for (c in chains) chainOf[c.index] = c
     }
 
     val isEmpty: Boolean get() = chains.isEmpty()
@@ -91,6 +115,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         if (chains.isEmpty()) return
         val last = placement
         placement = where
+        margin = FABRIK_MARGIN / max(where.scale, 1e-6f)
         var free: Mat4? = null
         var turn: Mat4? = null
         if (last != null) {
@@ -127,6 +152,53 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             }
             c.update(free, turn, down, steps)
         }
+    }
+
+    /**
+     * 光線（[origin] から [direction] へ [length]）と交わる骨のうち、光線との距離がいちばん短いものを選ぶ（同じなら springs.json の先のもの）。
+     * 骨は、両端の点の半径の先細りのカプセルで、どちらかの端の半径が 0 の骨と、ほかの人が掴んでいる鎖は選ばない。
+     * [allowed] は選んでよい揺れもの（springs.json の番号）。どれもモデル空間で、直前の [update] の位置で調べる
+     */
+    fun pick(origin: Vec3, direction: Vec3, length: Float, allowed: (Int) -> Boolean = ALL): SpringPick? {
+        val dir = direction.normalized()
+        if (dir == Vec3.ZERO || length <= 0f) return null
+        val end = origin + dir * length
+        var best: SpringPick? = null
+        for (c in chainOf) {
+            if (c == null || !allowed(c.index)) continue
+            val hit = c.pick(origin, end) ?: continue
+            if (best == null || hit.distance < best.distance) best = hit
+        }
+        return best
+    }
+
+    /** [spring] の点 [point]（骨の先）を掴み、[target]（モデル空間）へ動かし始める。掴めなければ偽 */
+    fun grab(spring: Int, point: Int, target: Vec3): Boolean = chainOf.getOrNull(spring)?.grab(point, target) ?: false
+
+    /** 掴んでいる骨の目標を動かす */
+    fun moveGrab(spring: Int, target: Vec3) {
+        chainOf.getOrNull(spring)?.moveGrab(target)
+    }
+
+    /** 離す。[pose] ならそのときの形でポーズして、その形を返す。ポーズせずに離すとポーズも解ける */
+    fun release(spring: Int, pose: Boolean): SpringPose? = chainOf.getOrNull(spring)?.release(pose)
+
+    /** ポーズを当てる（ほかの人がポーズした形を受け取ったときなど）。null ならポーズを解く。形の点の数が合わなければ何もしない */
+    fun setPose(spring: Int, pose: SpringPose?) {
+        chainOf.getOrNull(spring)?.setPose(pose)
+    }
+
+    fun isGrabbed(spring: Int): Boolean = chainOf.getOrNull(spring)?.grabbed ?: false
+
+    fun isPosed(spring: Int): Boolean = chainOf.getOrNull(spring)?.posed ?: false
+
+    /**
+     * PhysBone のパラメーターの値を渡す（直前の [update] で動かした鎖だけ）。
+     * angle は根元から最後の骨（点の並びを深さ優先にしたときの最後）の先への向きと、元の姿勢のその向きのなす角 ÷ 180°、
+     * stretch・squish は根元から最後の骨までの長さの合計が、最大・最小にどれだけ近いか（0〜1）
+     */
+    fun forEachParameter(out: (spring: Int, grabbed: Boolean, posed: Boolean, angle: Float, stretch: Float, squish: Float) -> Unit) {
+        for (c in chains) if (c.awake) c.parameters(out)
     }
 
     /** 揺れものの計算を反映したモデル空間の姿勢（このフレームにまだ計算していない骨はアニメーションのまま） */
@@ -203,6 +275,32 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
 
         /** 前の刻みの骨の向き（親の元の姿勢から見た向き）。stiffness で保つ */
         private val held: Array<Vec3>
+
+        /** 深さ優先で並べたときに最後になる点（パラメーターの angle・stretch・squish に使う） */
+        private val lastPoint: Int
+
+        /** 掴んでいる点。掴んでいなければ -1 */
+        private var grabPoint = -1
+        private var grabTarget = Vec3.ZERO
+
+        /** 鎖の長さを決める目標。[LENGTH_LAG] 刻み前のものから順に並べる */
+        private val lengthTargets = Array(LENGTH_LAG + 1) { Vec3.ZERO }
+
+        /** 根元から掴んでいる点までの点の番号 */
+        private var grabPath = IntArray(0)
+        private val onGrabPath: BooleanArray
+        private val ikPos: Array<Vec3>
+        private val grabMovement = spring.grabMovement.value.coerceIn(0f, 1f)
+
+        var posed = false
+            private set
+        private val poseDir: Array<Vec3>
+        private val poseRatio: FloatArray
+
+        val grabbed: Boolean get() = grabPoint >= 0
+
+        /** 直前の [update] で動かしたか（点の位置が使えるか） */
+        val awake: Boolean get() = lastParent != null
 
         /** 置き直したときの、元の姿勢の向きと重力のなす角（gravityFalloff に使う） */
         private val restAngle: FloatArray
@@ -283,6 +381,17 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             prev = Array(size) { Vec3.ZERO }
             ratio = FloatArray(size) { 1f }
             held = Array(size) { Vec3.UP }
+            var last = 0
+            while (true) {
+                val kids = (1 until size).filter { parent[it] == last }
+                if (kids.isEmpty()) break
+                last = kids.last()
+            }
+            lastPoint = last
+            onGrabPath = BooleanArray(size)
+            ikPos = Array(size) { Vec3.ZERO }
+            poseDir = Array(size) { Vec3.UP }
+            poseRatio = FloatArray(size) { 1f }
             restAngle = FloatArray(size)
             rotMemo = Array(size) { Quat.IDENTITY }
             rotStamp = IntArray(size) { -1 }
@@ -291,6 +400,103 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         /** このフレームは動かさない。次に動かすときは点を置き直す */
         fun sleep() {
             lastParent = null
+            // 止まった揺れものは掴めない（ポーズはそのまま）
+            grabPoint = -1
+            onGrabPath.fill(false)
+        }
+
+        fun pick(a: Vec3, b: Vec3): SpringPick? {
+            if (grabbed || !awake) return null
+            var best: SpringPick? = null
+            for (k in 1 until size) {
+                if (pinned[k]) continue
+                val p = parent[k]
+                val r0 = radius[p] * radiusScale
+                val r1 = radius[k] * radiusScale
+                if (r0 <= 0f || r1 <= 0f) continue
+                val (s, t) = closest(a, b, pos[p], pos[k])
+                val onRay = a + (b - a) * s
+                val onBone = pos[p] + (pos[k] - pos[p]) * t
+                val d = (onRay - onBone).length()
+                if (d >= r0 + (r1 - r0) * t) continue
+                if (best == null || d < best.distance) best = SpringPick(index, k, onRay, if (spring.snapToHand) Vec3.ZERO else pos[k] - onRay, d)
+            }
+            return best
+        }
+
+        fun grab(point: Int, target: Vec3): Boolean {
+            if (grabbed || point !in 1 until size || pinned[point]) return false
+            val path = ArrayList<Int>()
+            var k = point
+            while (k >= 0) {
+                path += k
+                k = parent[k]
+            }
+            grabPath = path.reversed().toIntArray()
+            onGrabPath.fill(false)
+            for (n in grabPath) onGrabPath[n] = true
+            // 長さは、掴む前の骨の先の位置から目標へ遅れて付いていく
+            lengthTargets.fill(if (awake) pos[point] else target)
+            grabPoint = point
+            grabTarget = target
+            return true
+        }
+
+        fun moveGrab(target: Vec3) {
+            if (grabbed) grabTarget = target
+        }
+
+        fun release(pose: Boolean): SpringPose? {
+            if (!grabbed) return null
+            grabPoint = -1
+            onGrabPath.fill(false)
+            if (!pose) {
+                posed = false
+                return null
+            }
+            stamp++
+            for (k in 1 until size) {
+                val d = (pos[k] - pos[parent[k]]).normalized()
+                poseDir[k] = if (d == Vec3.ZERO) poseDir[k] else base(parent[k]).conjugate().rotate(d).normalized()
+                poseRatio[k] = ratio[k]
+            }
+            posed = true
+            return SpringPose(poseDir.copyOf(), poseRatio.copyOf())
+        }
+
+        fun setPose(pose: SpringPose?) {
+            if (pose == null) {
+                posed = false
+                return
+            }
+            if (pose.directions.size != size || pose.ratios.size != size) return
+            for (k in 1 until size) {
+                poseDir[k] = pose.directions[k].normalized().takeIf { it != Vec3.ZERO } ?: Vec3.UP
+                poseRatio[k] = pose.ratios[k].coerceIn(1f - squish[k], 1f + stretch[k])
+            }
+            posed = true
+        }
+
+        fun parameters(out: (spring: Int, grabbed: Boolean, posed: Boolean, angle: Float, stretch: Float, squish: Float) -> Unit) {
+            val now = pos[lastPoint] - pos[0]
+            val rest = anim[lastPoint] - anim[0]
+            val angle = if (now.length() < 1e-7f || rest.length() < 1e-7f) 0f else angle(now, rest) / PI_F
+            var length = 0f
+            var restLength = 0f
+            var lo = 0f
+            var hi = 0f
+            var k = lastPoint
+            while (k > 0) {
+                val l = segLen[k]
+                length += l * ratio[k]
+                restLength += l
+                lo += l * (1f - squish[k])
+                hi += l * (1f + stretch[k])
+                k = parent[k]
+            }
+            val stretched = if (length > restLength && hi > restLength) ((length - restLength) / (hi - restLength)).coerceIn(0f, 1f) else 0f
+            val squished = if (length < restLength && lo < restLength) ((restLength - length) / (restLength - lo)).coerceIn(0f, 1f) else 0f
+            out(index, grabbed, posed, angle.coerceIn(0f, 1f), stretched, squished)
         }
 
         /** [free] が null なら点を置き直す */
@@ -395,6 +601,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
 
         private fun step(down: Vec3) {
             stamp++
+            val grabbing = grabbed
+            if (grabbing) solveGrab()
             for (k in 1 until size) {
                 val p = parent[k]
                 val bp = pos[p]
@@ -405,22 +613,37 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 }
                 val base = base(p)
                 val len = segLen[k]
-                val restDir = base.rotate(mul(scaleW[p], lt[k])).normalized()
-                // gravityFalloff: 置き直したときより重力に対して傾くほど、重力が戻る（90° で全部）
-                val tilt = min(abs(angle(restDir, down) - restAngle[k]) / HALF_PI, 1f)
-                val g = gravity[k] * (1f - falloff[k] * (1f - tilt))
-                // 1.1 の重力は、向かう先を下（負なら上）へ g の割合だけ倒す。1.0 は力として足す
-                val targetDir = if (v11 && g != 0f) towards(restDir, if (g > 0f) down else -down, abs(g)) else restDir
-                val target = bp + targetDir * len
+                // ポーズしていれば、ポーズの向きと長さが元の姿勢の代わり
+                val restDir = if (posed) base.rotate(poseDir[k]).normalized() else base.rotate(mul(scaleW[p], lt[k])).normalized()
+                val rest = if (posed) len * poseRatio[k] else len
                 val cur = pos[k]
-                var next = cur + (cur - prev[k]) * keep[k] + (target - cur) * pull[k]
-                if (!v11 && g != 0f) next += down * (g * len)
-                // stiffness: 親から見た前の刻みの向きを、その割合だけ保つ（動きを抑える）
-                if (stiffness[k] > 0f) next = lerp(next, bp + base.rotate(held[k]) * len, stiffness[k])
-                next = limit(k, p, base, bp, next)
-                var length = lengthAfterMotion(k, len * ratio[k], (next - bp).length(), len)
+                var next: Vec3
+                var length: Float
+                var fallback: Vec3
+                if (grabbing && onGrabPath[k]) {
+                    // 掴んでいる骨までの鎖: FABRIK の位置を目標に pull と spring で追い、grabMovement の割合だけ寄せる
+                    val goal = ikPos[k]
+                    next = lerp(cur + (cur - prev[k]) * keep[k] + (goal - cur) * pull[k], goal, grabMovement)
+                    next = limit(k, p, base, bp, next)
+                    length = (next - bp).length().coerceIn(len * (1f - squish[k]), len * (1f + stretch[k]))
+                    fallback = restDir
+                } else {
+                    // gravityFalloff: 置き直したときより重力に対して傾くほど、重力が戻る（90° で全部）。ポーズの間は重力が効かない
+                    val tilt = min(abs(angle(restDir, down) - restAngle[k]) / HALF_PI, 1f)
+                    val g = if (posed) 0f else gravity[k] * (1f - falloff[k] * (1f - tilt))
+                    // 1.1 の重力は、向かう先を下（負なら上）へ g の割合だけ倒す。1.0 は力として足す
+                    val targetDir = if (v11 && g != 0f) towards(restDir, if (g > 0f) down else -down, abs(g)) else restDir
+                    val target = bp + targetDir * rest
+                    next = cur + (cur - prev[k]) * keep[k] + (target - cur) * pull[k]
+                    if (!v11 && g != 0f) next += down * (g * len)
+                    // stiffness: 親から見た前の刻みの向きを、その割合だけ保つ（動きを抑える）
+                    if (stiffness[k] > 0f) next = lerp(next, bp + base.rotate(held[k]) * rest, stiffness[k])
+                    next = limit(k, p, base, bp, next)
+                    length = lengthAfterMotion(k, len * ratio[k], (next - bp).length(), rest)
+                    fallback = targetDir
+                }
                 var d = (next - bp).normalized()
-                if (d == Vec3.ZERO) d = targetDir
+                if (d == Vec3.ZERO) d = fallback
                 // 押し出したあと骨の長さに戻すと少し入り込むので、2 回繰り返す。押されて縮む（伸びる）ことは stretchMotion によらない
                 repeat(2) {
                     val pushed = collide(k, p, bp, bp + d * length, length)
@@ -436,6 +659,58 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 ratio[k] = if (len > 0f) length / len else 1f
                 held[k] = base.conjugate().rotate(d)
             }
+        }
+
+        /**
+         * 根元から掴んでいる点までの鎖を、目標へ届くように置く（[ikPos]）。長さの合計は根元から目標までの距離を最小と最大に収めたもので、
+         * 骨ごとには伸び縮みできる分に比例して配る（どの骨も同じ割合なら、元の長さに比例する）。
+         * 長さに使う目標は [LENGTH_LAG] 刻み前のもの（VRChat でも長さは目標より遅れて変わり、伸ばす途中の曲がり方がこれで 0.1 mm ほどまで合う）。
+         * FABRIK は先から根元へ、根元から先へを 1 回とし、骨の先が目標から [margin] より近くなるまで最大 [FABRIK_ITERATIONS] 回。今の位置から始める
+         */
+        private fun solveGrab() {
+            val path = grabPath
+            val n = path.size - 1
+            var rest = 0f
+            var lo = 0f
+            var hi = 0f
+            var up = 0f
+            var downward = 0f
+            for (i in 1..n) {
+                val k = path[i]
+                val l = segLen[k]
+                rest += l
+                lo += l * (1f - squish[k])
+                hi += l * (1f + stretch[k])
+                up += l * stretch[k]
+                downward += l * squish[k]
+            }
+            val root = pos[0]
+            for (i in 0 until LENGTH_LAG) lengthTargets[i] = lengthTargets[i + 1]
+            lengthTargets[LENGTH_LAG] = grabTarget
+            val total = (lengthTargets[0] - root).length().coerceIn(lo, hi)
+            val lengths = FloatArray(n + 1)
+            for (i in 1..n) {
+                val k = path[i]
+                val l = segLen[k]
+                lengths[i] = when {
+                    total > rest && up > 0f -> l + (total - rest) * (l * stretch[k] / up)
+                    total < rest && downward > 0f -> l - (rest - total) * (l * squish[k] / downward)
+                    else -> l
+                }
+            }
+            val pts = Array(n + 1) { pos[path[it]] }
+            fun toward(from: Vec3, to: Vec3, length: Float, fallback: Vec3): Vec3 {
+                val d = (to - from).normalized()
+                return from + (if (d == Vec3.ZERO) fallback else d) * length
+            }
+            for (iteration in 0 until FABRIK_ITERATIONS) {
+                pts[n] = grabTarget
+                for (i in n - 1 downTo 0) pts[i] = toward(pts[i + 1], pts[i], lengths[i + 1], Vec3.UP)
+                pts[0] = root
+                for (i in 1..n) pts[i] = toward(pts[i - 1], pts[i], lengths[i], -Vec3.UP)
+                if ((pts[n] - grabTarget).length() < margin) break
+            }
+            for (i in path.indices) ikPos[path[i]] = pts[i]
         }
 
         /**
@@ -580,6 +855,13 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
 
         /** これより短い骨（m）は向きが決まらないので計算しない */
         const val MIN_LENGTH = 1e-4f
+
+        /** FABRIK の回数の上限と、止める距離（m）。VRChat SDK の値 */
+        const val FABRIK_ITERATIONS = 16
+        const val FABRIK_MARGIN = 0.01f
+
+        /** 掴んだ鎖の長さが目標に遅れる刻みの数 */
+        const val LENGTH_LAG = 2
 
         private val DOWN = Vec3(0f, -1f, 0f)
         private const val PI_F = PI.toFloat()
