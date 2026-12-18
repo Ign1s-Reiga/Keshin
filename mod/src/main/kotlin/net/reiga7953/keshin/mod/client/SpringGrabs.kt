@@ -9,10 +9,14 @@ import net.reiga7953.keshin.spring.Placement
 import net.reiga7953.keshin.spring.SpringPick
 import net.reiga7953.keshin.spring.SpringPose
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.client.renderer.RenderPipelines
+import net.minecraft.resources.Identifier
 import net.minecraft.world.level.ClipContext
 import net.minecraft.world.phys.HitResult
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.neoforge.client.event.InputEvent
+import java.util.Locale
 import java.util.UUID
 import net.minecraft.world.phys.Vec3 as WorldVec3
 
@@ -23,6 +27,8 @@ import net.minecraft.world.phys.Vec3 as WorldVec3
  * - 掴んだ点は、カメラから見た奥行きを保ったまま画面の真ん中に付いてくる（VRChat SDK の PhysBoneGrabHelper と同じ。掴んだときの骨の先とのずれは世界の向きのまま足す）
  * - 掴んでいる間に右クリックすると、ポーズして離す（ポーズできない揺れものは、ただ離す）。ホイールは使わない
  * - 一人称のときは自分のアバターは掴まない
+ * - バニラは三人称で照準を描かないので、G を押している間だけ三人称でも照準を出す（[renderCrosshair]）
+ * - 掴んでいるか（掴めなかったときは、いちばん近い骨までの距離）をアクションバーに出す
  * - 掴む・動かす・離すはサーバーを通して、持ち主を見ている人へ伝わる。届いた操作は、その揺れものの許可（allowGrabbing・allowPosing）を確かめてから当てる
  */
 object SpringGrabs {
@@ -35,9 +41,15 @@ object SpringGrabs {
     /** ほかの人の目標は、届いた位置へこの時間をかけて寄せる（1 tick） */
     private const val REMOTE_BLEND_NANOS = 50_000_000L
 
+    /** 掴んでいる間、アクションバーの表示を出し直す間隔（tick。表示は 3 秒で消える） */
+    private const val MESSAGE_TICKS = 40
+
+    private val CROSSHAIR = Identifier.withDefaultNamespace("hud/crosshair")
+
     private class Held(val owner: UUID, val hash: String, val spring: Int, val point: Int, val depth: Double, val offset: WorldVec3) {
         var target = Vec3.ZERO
         var sent = Vec3.ZERO
+        var shownTicks = 0
     }
 
     private class Remote(var from: Vec3, var to: Vec3, var since: Long) {
@@ -73,12 +85,27 @@ object SpringGrabs {
         if (la == null || la.hash != h.hash || !la.driver.springs.isGrabbed(h.spring)) {
             held = null
             send(h, GrabAction.RELEASE, h.target)
+            ClientAvatarManager.toast("message.keshin.grab.released", name(h))
             return
+        }
+        if (++h.shownTicks >= MESSAGE_TICKS) {
+            h.shownTicks = 0
+            ClientAvatarManager.toast("message.keshin.grab.holding", name(h))
         }
         if ((h.target - h.sent).length() > SEND_EPS) {
             send(h, GrabAction.MOVE, h.target)
             h.sent = h.target
         }
+    }
+
+    /** 揺れものの名前（PhysBone の物体の名前） */
+    private fun name(h: Held): String = ClientAvatarManager.loaded[h.owner]?.takeIf { it.hash == h.hash }?.avatar?.springs?.springs?.getOrNull(h.spring)?.name ?: "?"
+
+    /** G を押している間、三人称でも画面の真ん中に照準を出す（GUI の層） */
+    fun renderCrosshair(g: GuiGraphicsExtractor) {
+        val mc = Minecraft.getInstance()
+        if (mc.player == null || mc.gui.screen() != null || mc.options.cameraType.isFirstPerson || !KeshinKeys.GRAB.isDown) return
+        g.blitSprite(RenderPipelines.CROSSHAIR, CROSSHAIR, (g.guiWidth() - 15) / 2, (g.guiHeight() - 15) / 2, 15, 15)
     }
 
     /** 掴んでいる間の右クリックは、物を使う代わりにポーズして離す */
@@ -104,6 +131,8 @@ object SpringGrabs {
         if (hit.type != HitResult.Type.MISS) reach = hit.location.distanceTo(origin)
         val firstPerson = mc.options.cameraType.isFirstPerson
         var best: Candidate? = null
+        // 掴めなかったときに出す、いちばん近い骨の太さの外側までの距離（m）
+        var nearest = Double.POSITIVE_INFINITY
         for ((id, la) in ClientAvatarManager.loaded) {
             if (id == player.uuid && firstPerson) continue
             if (level.getPlayerByUUID(id) == null) continue
@@ -112,11 +141,25 @@ object SpringGrabs {
             val springs = la.avatar.springs.springs
             val o = toModel(where, origin)
             val d = where.rotation.conjugate().rotate(Vec3(dir.x.toFloat(), dir.y.toFloat(), dir.z.toFloat()))
-            val pick = la.driver.springs.pick(o, d, (reach / where.scale).toFloat()) { springs[it].allowGrabbing.allows(self) } ?: continue
+            val length = (reach / where.scale).toFloat()
+            val allowed = { i: Int -> springs[i].allowGrabbing.allows(self) }
+            val pick = la.driver.springs.pick(o, d, length, allowed)
+            if (pick == null) {
+                nearest = minOf(nearest, la.driver.springs.gap(o, d, length, allowed).toDouble() * where.scale)
+                continue
+            }
             val distance = pick.distance.toDouble() * where.scale
             if (best == null || distance < best.distance) best = Candidate(id, la, pick, distance)
         }
-        val b = best ?: return
+        val b = best
+        if (b == null) {
+            when {
+                nearest.isFinite() -> ClientAvatarManager.toast("message.keshin.grab.missed", String.format(Locale.ROOT, "%.1f", nearest * 100.0))
+                firstPerson && ClientAvatarManager.loaded[player.uuid] != null -> ClientAvatarManager.toast("message.keshin.grab.first_person")
+                else -> ClientAvatarManager.toast("message.keshin.grab.nothing")
+            }
+            return
+        }
         val where = b.avatar.placement ?: return
         val target = b.pick.at + b.pick.offset
         if (!b.avatar.driver.springs.grab(b.pick.spring, b.pick.point, target)) return
@@ -126,6 +169,7 @@ object SpringGrabs {
         h.sent = target
         held = h
         send(h, GrabAction.GRAB, target)
+        ClientAvatarManager.toast("message.keshin.grab.holding", name(h))
     }
 
     /** 離す。[pose] でも、その揺れものがポーズを許さなければただ離す */
@@ -140,7 +184,13 @@ object SpringGrabs {
         val self = h.owner == Minecraft.getInstance().player?.uuid
         val canPose = pose && la.avatar.springs.springs.getOrNull(h.spring)?.allowPosing?.allows(self) == true
         val shape = la.driver.springs.release(h.spring, canPose)
-        if (shape != null) send(h, GrabAction.POSE, h.target, flatten(shape)) else send(h, GrabAction.RELEASE, h.target)
+        if (shape != null) {
+            send(h, GrabAction.POSE, h.target, flatten(shape))
+            ClientAvatarManager.toast("message.keshin.grab.posed", name(h))
+        } else {
+            send(h, GrabAction.RELEASE, h.target)
+            ClientAvatarManager.toast(if (pose) "message.keshin.grab.cannot_pose" else "message.keshin.grab.released", name(h))
+        }
     }
 
     private fun send(h: Held, action: Int, target: Vec3, pose: FloatArray = FloatArray(0)) {
@@ -173,6 +223,7 @@ object SpringGrabs {
             if (h.owner != p.owner || h.spring != p.spring) return
             held = null
             ClientAvatarManager.loaded[p.owner]?.takeIf { it.hash == h.hash }?.driver?.springs?.release(p.spring, false)
+            ClientAvatarManager.toast("message.keshin.grab.taken")
             return
         }
         if (p.grabber == me || p.action !in GrabAction.GRAB..GrabAction.POSE) return

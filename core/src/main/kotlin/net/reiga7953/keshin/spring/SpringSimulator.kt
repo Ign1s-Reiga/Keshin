@@ -237,6 +237,19 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         return best
     }
 
+    /**
+     * 掴めなかったときの手がかり。光線（[pick] と同じ）から、選んでよい揺れものの骨の太さの外側までの、いちばん短い距離（モデル空間）。
+     * 交わっていれば 0 以下、掴める骨が無ければ無限大
+     */
+    fun gap(origin: Vec3, direction: Vec3, length: Float, allowed: (Int) -> Boolean = ALL): Float {
+        val dir = direction.normalized()
+        if (dir == Vec3.ZERO || length <= 0f) return Float.POSITIVE_INFINITY
+        val end = origin + dir * length
+        var best = Float.POSITIVE_INFINITY
+        for (c in chainOf) if (c != null && allowed(c.index)) best = min(best, c.gap(origin, end))
+        return best
+    }
+
     /** [spring] の点 [point]（骨の先）を掴み、[target]（モデル空間）へ動かし始める。掴めなければ偽 */
     fun grab(spring: Int, point: Int, target: Vec3): Boolean = chainOf.getOrNull(spring)?.grab(point, target) ?: false
 
@@ -489,6 +502,22 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 val d = (onRay - onBone).length()
                 if (d >= r0 + (r1 - r0) * t) continue
                 if (best == null || d < best.distance) best = SpringPick(index, k, onRay, if (spring.snapToHand) Vec3.ZERO else pos[k] - onRay, d)
+            }
+            return best
+        }
+
+        fun gap(a: Vec3, b: Vec3): Float {
+            if (grabbed || !awake) return Float.POSITIVE_INFINITY
+            var best = Float.POSITIVE_INFINITY
+            for (k in 1 until size) {
+                if (pinned[k]) continue
+                val p = parent[k]
+                val r0 = radius[p] * radiusScale
+                val r1 = radius[k] * radiusScale
+                if (r0 <= 0f || r1 <= 0f) continue
+                val (s, t) = closest(a, b, pos[p], pos[k])
+                val d = (a + (b - a) * s - (pos[p] + (pos[k] - pos[p]) * t)).length() - (r0 + (r1 - r0) * t)
+                if (d < best) best = d
             }
             return best
         }

@@ -267,6 +267,9 @@ class SpringGrabTest {
         close(Vec3(0f, -0.05f, -0.019f), hit.offset)
         // 半径より離れていれば掴めない。骨の継ぎ目はちょうど根元側の骨
         assertNull(r.sim.pick(root + Vec3(1f, -0.15f, 0.03f), Vec3(-1f, 0f, 0f), 10f))
+        // 掴めなかったときは、骨の太さの外側までの距離が分かる
+        assertEquals(0.01f, r.sim.gap(root + Vec3(1f, -0.15f, 0.03f), Vec3(-1f, 0f, 0f), 10f), 1e-5f)
+        assertTrue(r.sim.gap(root + Vec3(1f, -0.15f, 0.019f), Vec3(-1f, 0f, 0f), 10f) < 0f)
         assertEquals(1, r.sim.pick(root + Vec3(1f, -0.1f, 0f), Vec3(-1f, 0f, 0f), 10f)?.point)
         // 届かない長さ
         assertNull(r.sim.pick(root + Vec3(1f, -0.15f, 0f), Vec3(-1f, 0f, 0f), 0.5f))

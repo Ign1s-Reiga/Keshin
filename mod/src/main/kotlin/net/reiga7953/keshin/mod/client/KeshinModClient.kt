@@ -48,6 +48,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         modBus.addListener(RegisterGuiLayersEvent::class.java) { e ->
             // 後から登録したものが上に描かれるので、メニューを最後にする
             e.registerAboveAll(KeshinMod.id("face_mirror")) { graphics, _ -> FaceMirror.renderHud(graphics) }
+            e.registerAboveAll(KeshinMod.id("grab_crosshair")) { graphics, _ -> SpringGrabs.renderCrosshair(graphics) }
             e.registerAboveAll(KeshinMod.id("action_menu")) { graphics, delta -> ActionMenuOverlay.render(graphics, delta) }
         }
         modBus.addListener(EntityRenderersEvent.RegisterRenderers::class.java) { e ->
