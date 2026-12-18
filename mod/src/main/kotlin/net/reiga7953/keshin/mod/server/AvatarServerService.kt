@@ -46,6 +46,7 @@ import java.util.concurrent.Executors
  * - 保管庫はワールドフォルダの `keshin/avatars/<hash>.keshin`（中継用の本体）
  * - 知らせるのは「見えている人」だけ。中継で送る量は 1 tick ・1 人あたりの上限つき
  * - ギミックのパラメーター・表情・目の高さは最新の値を覚えておき、あとから見えるようになった人にも送る。エモートは一度きり
+ * - 揺れものを掴む操作は [SpringGrabService] が仲介する（ポーズはここと同じく、あとから見えるようになった人にも送る）
  */
 object AvatarServerService {
 
@@ -84,6 +85,9 @@ object AvatarServerService {
     /** プレイヤー → アバターごとの設定（ActionKind.EYE_HEIGHT・ActionKind.SHADER の種類 → 値） */
     private val avatarSettings = HashMap<UUID, HashMap<Int, Int>>()
 
+    /** そのプレイヤーが今知らせているアバターの識別子 */
+    fun avatarOf(player: UUID): String? = selected[player]?.avatarId
+
     fun registerEvents(bus: IEventBus) {
         bus.addListener(ServerStartedEvent::class.java) { e ->
             server = e.server
@@ -96,6 +100,7 @@ object AvatarServerService {
             server = null; store = null
             selected.clear(); uploads.clear(); outgoing.clear(); budgets.clear(); params.clear(); expressions.clear(); avatarSettings.clear()
             PeerRelay.clear()
+            SpringGrabService.clear()
         }
         bus.addListener(PlayerEvent.PlayerLoggedInEvent::class.java) { e ->
             val player = e.entity as? ServerPlayer ?: return@addListener
@@ -107,6 +112,8 @@ object AvatarServerService {
             selected.remove(id); uploads.remove(id); outgoing.remove(id); budgets.remove(id)
             params.remove(id); expressions.remove(id); avatarSettings.remove(id)
             PeerRelay.forget(id)
+            SpringGrabService.forgetGrabber(id)
+            SpringGrabService.forgetOwner(id)
         }
         // 誰かが見えるようになったら、その人のアバターを教える
         bus.addListener(PlayerEvent.StartTracking::class.java) { e ->
@@ -120,6 +127,7 @@ object AvatarServerService {
             }
             expressions[target.uuid]?.let { (kind, value) -> send(viewer, AvatarActionS2C(target.uuid, kind, value)) }
             avatarSettings[target.uuid]?.forEach { (kind, value) -> send(viewer, AvatarActionS2C(target.uuid, kind, value)) }
+            SpringGrabService.sendPoses(viewer, target.uuid, pub.avatarId)
         }
         bus.addListener(ServerTickEvent.Post::class.java) { _ -> pumpDownloads() }
     }
@@ -141,6 +149,7 @@ object AvatarServerService {
         if (p.manifest.isEmpty()) {
             selected.remove(player.uuid); uploads.remove(player.uuid)
             params.remove(player.uuid); expressions.remove(player.uuid); avatarSettings.remove(player.uuid)
+            SpringGrabService.forgetOwner(player.uuid)
             sendToTracking(player, AvatarAnnounceS2C.none(player.uuid), andSelf = true)
             return
         }
@@ -249,6 +258,7 @@ object AvatarServerService {
     private fun setAvatar(player: ServerPlayer, pub: Published, store: HashStore) {
         if (selected[player.uuid]?.avatarId != pub.avatarId) {
             params.remove(player.uuid); expressions.remove(player.uuid); avatarSettings.remove(player.uuid)
+            SpringGrabService.forgetOwner(player.uuid)
         }
         selected[player.uuid] = pub
         uploads.remove(player.uuid)

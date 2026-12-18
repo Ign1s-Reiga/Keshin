@@ -49,6 +49,9 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
     /** 前のフレームの時刻（ナノ秒）。経過時間の計算に使う */
     var lastFrameNanos = 0L
 
+    /** 最後に姿勢を計算したときの置き方（揺れものを掴むときに、世界とモデル空間を行き来するのに使う） */
+    var placement: net.reiga7953.keshin.spring.Placement? = null
+
     /** 最後に姿勢を計算したフレーム（AvatarRenderHook.frame） */
     var posedFrame = -1L
 
@@ -185,6 +188,7 @@ object ClientAvatarManager {
             mine = null; uploadBytes = null; uploadQueue.clear()
             selectedEntry = null; loadingEntry = null
             loaded.remove(selfId)?.close()
+            SpringGrabs.forget(selfId)
             ClientNetwork.sendToServer(AvatarPublishC2S(ByteArray(0)))
             return
         }
@@ -250,6 +254,7 @@ object ClientAvatarManager {
         loaded.entries.removeIf { (id, a) -> (id != selfId).also { if (it) a.close() } }
         wanted.clear(); fetching.clear(); downloads.clear(); requested.clear(); rejected.clear(); uploadQueue.clear(); uploadBytes = null
         pendingParams.clear(); pendingExpression.clear(); pendingEyeHeight.clear(); pendingConverted.clear()
+        SpringGrabs.clear()
         rules = AvatarRulesS2C.DEFAULT
     }
 
@@ -469,6 +474,7 @@ object ClientAvatarManager {
             wanted.remove(p.player)
             loaded.remove(p.player)?.close()
             ClientP2p.peerLeft(p.player)
+            SpringGrabs.forget(p.player)
             return
         }
         val manifest = try {
@@ -484,6 +490,7 @@ object ClientAvatarManager {
         if (current != null) {
             loaded.remove(p.player)?.close()
             pendingParams.remove(p.player); pendingExpression.remove(p.player); pendingEyeHeight.remove(p.player); pendingConverted.remove(p.player)
+            SpringGrabs.forget(p.player)
         }
         if (p.avatarId in rejected) return
         val fileHash = manifest.fileHashHex
@@ -610,6 +617,7 @@ object ClientAvatarManager {
 
     private fun replace(id: UUID, avatar: LoadedAvatar) {
         loaded.put(id, avatar)?.let { old -> if (old !== avatar) old.close() }
+        SpringGrabs.onLoaded(id, avatar)
     }
 
     fun toast(key: String, vararg args: Any) {

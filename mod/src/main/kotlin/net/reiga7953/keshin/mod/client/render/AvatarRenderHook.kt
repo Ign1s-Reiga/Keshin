@@ -10,6 +10,7 @@ import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.LoadedAvatar
+import net.reiga7953.keshin.mod.client.SpringGrabs
 import net.reiga7953.keshin.mod.mixin.LivingEntityRendererAccessor
 import net.reiga7953.keshin.model.AlphaMode
 import net.reiga7953.keshin.model.Material
@@ -324,7 +325,11 @@ object AvatarRenderHook {
         // 長く描かれなかった（画面の外にいた）あとは、0.25 秒より先へは飛ばさない
         val dt = if (avatar.lastFrameNanos == 0L) 0f else ((now - avatar.lastFrameNanos) / 1e9f).coerceAtMost(0.25f)
         avatar.lastFrameNanos = now
-        avatar.driver.update(motionInput(avatar, player, partialTick), builtins(player), dt, placement(avatar, player, partialTick))
+        val where = placement(avatar, player, partialTick)
+        avatar.placement = where
+        // 掴んでいる揺れものの目標を、このフレームのカメラと置き方に合わせる
+        SpringGrabs.beforeUpdate(player.uuid, avatar, where)
+        avatar.driver.update(motionInput(avatar, player, partialTick), builtins(player), dt, where)
     }
 
     /** 描くときと同じ置き方（[applyModelTransform]）。揺れものが、プレイヤーの移動と回転に遅れてついてくるのに使う（重力の向きもこれで決まる） */

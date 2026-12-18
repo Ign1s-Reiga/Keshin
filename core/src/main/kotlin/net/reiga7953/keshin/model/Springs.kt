@@ -35,6 +35,9 @@ enum class ImmobileType { ALL_MOTION, WORLD }
 
 enum class Permission { ALL, SELF, OTHERS, NONE }
 
+/** 持ち主自身（[self]）か、ほかの人（[self] が偽）に許すか */
+fun Permission.allows(self: Boolean): Boolean = this == Permission.ALL || (this == Permission.SELF && self) || (this == Permission.OTHERS && !self)
+
 enum class LimitType { NONE, ANGLE, HINGE, POLAR }
 
 class SpringLimit(

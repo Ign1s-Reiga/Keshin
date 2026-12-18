@@ -3,6 +3,7 @@ package net.reiga7953.keshin.mod.network
 import net.reiga7953.keshin.mod.server.AvatarServerService
 import net.reiga7953.keshin.mod.server.HeightService
 import net.reiga7953.keshin.mod.server.PeerRelay
+import net.reiga7953.keshin.mod.server.SpringGrabService
 import net.minecraft.server.level.ServerPlayer
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
 
@@ -13,7 +14,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
  */
 object KeshinNetwork {
     /** サーバーとクライアントで食い違ったら接続を断る。形式を変えたら上げる。 */
-    private const val PROTOCOL = "4"
+    private const val PROTOCOL = "5"
 
     fun register(event: RegisterPayloadHandlersEvent) {
         val r = event.registrar(PROTOCOL).optional() // 片方に Mod がなくても接続はできるように
@@ -27,6 +28,7 @@ object KeshinNetwork {
         r.playToServer(P2pStateC2S.TYPE, P2pStateC2S.CODEC) { p, ctx -> PeerRelay.onState(ctx.player() as ServerPlayer, p) }
         r.playToServer(PeerOfferC2S.TYPE, PeerOfferC2S.CODEC) { p, ctx -> PeerRelay.onOffer(ctx.player() as ServerPlayer, p) }
         r.playToServer(PeerAnswerC2S.TYPE, PeerAnswerC2S.CODEC) { p, ctx -> PeerRelay.onAnswer(ctx.player() as ServerPlayer, p) }
+        r.playToServer(SpringGrabC2S.TYPE, SpringGrabC2S.CODEC) { p, ctx -> SpringGrabService.onGrab(ctx.player() as ServerPlayer, p) }
 
         // クライアント宛て: 型と形式だけ登録し、処理はクライアント側で付ける（26.2 要確認）
         r.playToClient(AvatarUploadRequestS2C.TYPE, AvatarUploadRequestS2C.CODEC)
@@ -38,5 +40,6 @@ object KeshinNetwork {
         r.playToClient(AvatarRulesS2C.TYPE, AvatarRulesS2C.CODEC)
         r.playToClient(PeerOfferS2C.TYPE, PeerOfferS2C.CODEC)
         r.playToClient(PeerAnswerS2C.TYPE, PeerAnswerS2C.CODEC)
+        r.playToClient(SpringGrabS2C.TYPE, SpringGrabS2C.CODEC)
     }
 }

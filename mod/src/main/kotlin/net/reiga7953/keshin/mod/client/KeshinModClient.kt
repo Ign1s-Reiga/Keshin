@@ -42,6 +42,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             e.registerCategory(KeshinKeys.CATEGORY)
             e.register(KeshinKeys.ACTION_MENU)
             e.register(KeshinKeys.AVATAR_SCREEN)
+            e.register(KeshinKeys.GRAB)
         }
         modBus.addListener(RegisterClientPayloadHandlersEvent::class.java, ClientNetwork::register)
         modBus.addListener(RegisterGuiLayersEvent::class.java) { e ->
@@ -66,10 +67,12 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             ActionMenuController.tick()
             AvatarScreen.openOnKey()
             ClientAvatarManager.tick()
+            SpringGrabs.tick()
         }
         bus.addListener(ClientPlayerNetworkEvent.LoggingIn::class.java) { _ -> ClientAvatarManager.onJoin() }
         bus.addListener(ClientPlayerNetworkEvent.LoggingOut::class.java) { _ -> ClientAvatarManager.onLeave() }
         ActionMenuController.registerInputEvents(bus)
+        SpringGrabs.registerInputEvents(bus)
         AvatarRenderHook.register(bus)
     }
 }
@@ -82,4 +85,7 @@ object KeshinKeys {
 
     /** アバター選択画面を開く（開いているときは閉じる） */
     val AVATAR_SCREEN = KeyMapping("key.keshin.avatar_screen", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, CATEGORY)
+
+    /** 押している間、画面の真ん中の揺れものを掴む（[SpringGrabs]） */
+    val GRAB = KeyMapping("key.keshin.grab", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, CATEGORY)
 }

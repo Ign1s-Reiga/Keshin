@@ -9,6 +9,7 @@ import net.reiga7953.keshin.mod.network.AvatarUploadRequestS2C
 import net.reiga7953.keshin.mod.network.P2pInfoS2C
 import net.reiga7953.keshin.mod.network.PeerAnswerS2C
 import net.reiga7953.keshin.mod.network.PeerOfferS2C
+import net.reiga7953.keshin.mod.network.SpringGrabS2C
 import net.minecraft.client.Minecraft
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.neoforged.neoforge.client.network.ClientPacketDistributor
@@ -25,6 +26,7 @@ object ClientNetwork {
         event.register(AvatarRulesS2C.TYPE) { p, _ -> ClientAvatarManager.onRules(p) }
         event.register(PeerOfferS2C.TYPE) { p, _ -> ClientP2p.onOffer(p.from, p.offer) }
         event.register(PeerAnswerS2C.TYPE) { p, _ -> ClientP2p.onAnswer(p.from, p.accept, p.offer) }
+        event.register(SpringGrabS2C.TYPE) { p, _ -> SpringGrabs.onGrab(p) }
     }
 
     /** サーバーに Keshin が入っているときだけ送る（入っていないサーバーに送ると切断される）。 */

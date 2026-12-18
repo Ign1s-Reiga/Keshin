@@ -308,6 +308,83 @@ data class AvatarActionS2C(val player: UUID, val kind: Int, val value: Int) : Cu
     }
 }
 
+// ---------------------------------------------------------------------- 揺れものを掴む
+
+/**
+ * 揺れものの掴み方（設計書「揺れものの掴む・伸び縮み・ポーズ」）。目標はアバターの持ち主のモデル空間の位置。
+ * 掴む人のクライアントが自分で動かし、サーバーが持ち主を見ている人（持ち主も）へ配る。掴めるかどうかの許可は、受け取ったクライアントが確かめる
+ */
+object GrabAction {
+    /** 掴み始める（[SpringGrabC2S.point] の点を [SpringGrabC2S.target] へ） */
+    const val GRAB = 0
+
+    /** 目標を動かす */
+    const val MOVE = 1
+
+    /** ポーズせずに離す（ポーズも解ける） */
+    const val RELEASE = 2
+
+    /** ポーズして離す。形は [SpringGrabC2S.pose] */
+    const val POSE = 3
+
+    /** ほかの人が先に掴んでいたので掴めなかった（サーバーから掴もうとした人へだけ） */
+    const val DENY = 4
+
+    val RANGE = GRAB..DENY
+}
+
+/** ポーズの形の数の上限（点ごとに向き 3 つと長さの比 1 つ。PhysBone の 1 つの鎖の点は 256 まで） */
+const val MAX_POSE_FLOATS = 256 * 4
+
+private fun FriendlyByteBuf.writePose(pose: FloatArray) {
+    writeVarInt(pose.size)
+    for (f in pose) writeFloat(f)
+}
+
+private fun FriendlyByteBuf.readPose(): FloatArray {
+    val n = readVarInt()
+    require(n in 0..MAX_POSE_FLOATS && n % 4 == 0) { "bad pose: $n" }
+    return FloatArray(n) { readFloat() }
+}
+
+/** [owner] のアバター（識別子 [hash]）の揺れもの [spring]（springs.json の番号）を掴む・動かす・離す */
+class SpringGrabC2S(
+    val owner: UUID, val hash: String, val spring: Int, val action: Int, val point: Int,
+    val x: Float, val y: Float, val z: Float, val pose: FloatArray,
+) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<SpringGrabC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<SpringGrabC2S>(KeshinMod.id("spring_grab_up"))
+        val CODEC = codec<SpringGrabC2S>(
+            { b, p ->
+                b.writeUUID(p.owner); b.writeUtf(p.hash, HASH_LEN); b.writeVarInt(p.spring); b.writeVarInt(p.action); b.writeVarInt(p.point)
+                b.writeFloat(p.x); b.writeFloat(p.y); b.writeFloat(p.z); b.writePose(p.pose)
+            },
+            { b -> SpringGrabC2S(b.readUUID(), b.readUtf(HASH_LEN), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readFloat(), b.readFloat(), b.readFloat(), b.readPose()) },
+        )
+    }
+}
+
+/** [grabber] が [owner] のアバターの揺れものを掴んだ・動かした・離した。ポーズは、あとから見えるようになった人にも送る */
+class SpringGrabS2C(
+    val owner: UUID, val grabber: UUID, val hash: String, val spring: Int, val action: Int, val point: Int,
+    val x: Float, val y: Float, val z: Float, val pose: FloatArray,
+) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<SpringGrabS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<SpringGrabS2C>(KeshinMod.id("spring_grab_down"))
+        val CODEC = codec<SpringGrabS2C>(
+            { b, p ->
+                b.writeUUID(p.owner); b.writeUUID(p.grabber); b.writeUtf(p.hash, HASH_LEN); b.writeVarInt(p.spring); b.writeVarInt(p.action); b.writeVarInt(p.point)
+                b.writeFloat(p.x); b.writeFloat(p.y); b.writeFloat(p.z); b.writePose(p.pose)
+            },
+            { b -> SpringGrabS2C(b.readUUID(), b.readUUID(), b.readUtf(HASH_LEN), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readFloat(), b.readFloat(), b.readFloat(), b.readPose()) },
+        )
+    }
+}
+
 // ---------------------------------------------------------------------- P2P の仲介
 
 /** P2P の申し込みや返事の中身（候補と公開鍵）の上限 */
