@@ -52,6 +52,9 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
     /** 最後に姿勢を計算したときの置き方（揺れものを掴むときに、世界とモデル空間を行き来するのに使う） */
     var placement: net.reiga7953.keshin.spring.Placement? = null
 
+    /** 最後に姿勢を計算したときの、手と指・global のコライダーの世界の形（ほかの人の揺れものに当てる。[HandContacts]） */
+    var handCapsules: List<HandContacts.WorldCapsule> = emptyList()
+
     /** 最後に姿勢を計算したフレーム（AvatarRenderHook.frame） */
     var posedFrame = -1L
 

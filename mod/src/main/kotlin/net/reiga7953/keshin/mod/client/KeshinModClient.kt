@@ -62,6 +62,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             val partialTick = e.partialTick.getGameTimeDeltaPartialTick(false)
             FaceMirror.render(partialTick)
             WallMirrors.render(partialTick)
+            HandContacts.poseSelf(partialTick)
         }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
             ActionMenuController.tick()

@@ -9,6 +9,7 @@ import net.reiga7953.keshin.avatar.BuiltinInput
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
+import net.reiga7953.keshin.mod.client.HandContacts
 import net.reiga7953.keshin.mod.client.LoadedAvatar
 import net.reiga7953.keshin.mod.client.SpringGrabs
 import net.reiga7953.keshin.mod.mixin.LivingEntityRendererAccessor
@@ -329,7 +330,10 @@ object AvatarRenderHook {
         avatar.placement = where
         // 掴んでいる揺れものの目標を、このフレームのカメラと置き方に合わせる
         SpringGrabs.beforeUpdate(player.uuid, avatar, where)
+        // 近くの人の手と指を揺れものに当てる
+        HandContacts.beforeUpdate(player.uuid, avatar, where)
         avatar.driver.update(motionInput(avatar, player, partialTick), builtins(player), dt, where)
+        HandContacts.afterUpdate(avatar, where)
     }
 
     /** 描くときと同じ置き方（[applyModelTransform]）。揺れものが、プレイヤーの移動と回転に遅れてついてくるのに使う（重力の向きもこれで決まる） */
