@@ -49,6 +49,9 @@ class Placement(val x: Double, val y: Double, val z: Double, val rotation: Quat,
  * 揺れものは [update] の active で止められる（部品が無効なときや、部品を持つ物体が隠れているとき）。
  * 止まった鎖は骨を書かないので、骨はアニメーションの姿勢のままになる。動き出すときは点を今の姿勢に置き直す。
  * 同じ根元の揺れものがいくつかあれば、動かせるもののうち最初の 1 つだけを動かす。
+ *
+ * 伸び縮み（maxStretch・maxSquish・stretchMotion）は、VRChat を Unity で動かして測った決まり（設計書「揺れものの掴む・伸び縮み・ポーズ」）。
+ * 骨の長さは元の長さとの比で持ち、骨を書くときに局所の位置をその比だけ伸ばす。
  */
 class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) {
     private val chains: List<Chain>
@@ -171,6 +174,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         private val falloff: FloatArray
         private val immobile: FloatArray
         private val radius: FloatArray
+        private val stretch: FloatArray
+        private val squish: FloatArray
+        private val motion: FloatArray
         private val maxAngle: FloatArray
         private val maxPitch: FloatArray
         private val maxYaw: FloatArray
@@ -191,6 +197,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         // 点の状態
         private val pos: Array<Vec3>
         private val prev: Array<Vec3>
+
+        /** 骨（親の点から点 k まで）の今の長さ ÷ 元の長さ */
+        private val ratio: FloatArray
 
         /** 前の刻みの骨の向き（親の元の姿勢から見た向き）。stiffness で保つ */
         private val held: Array<Vec3>
@@ -254,6 +263,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             falloff = FloatArray(size) { v(spring.gravityFalloff, it).coerceIn(0f, 1f) }
             immobile = FloatArray(size) { v(spring.immobile, it).coerceIn(0f, 1f) }
             radius = FloatArray(size) { max(v(spring.radius, it), 0f) }
+            stretch = FloatArray(size) { max(v(spring.maxStretch, it), 0f) }
+            squish = FloatArray(size) { v(spring.maxSquish, it).coerceIn(0f, 1f) }
+            motion = FloatArray(size) { if (v11) v(spring.stretchMotion, it).coerceIn(0f, 1f) else 0f }
             val limit = spring.limit
             maxAngle = FloatArray(size) { if (limit == null) PI_F else radians(v(limit.maxAngle, it)) }
             maxPitch = FloatArray(size) { if (limit == null) PI_F else radians(v(limit.maxPitch, it)) }
@@ -269,6 +281,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             segLen = FloatArray(size)
             pos = Array(size) { Vec3.ZERO }
             prev = Array(size) { Vec3.ZERO }
+            ratio = FloatArray(size) { 1f }
             held = Array(size) { Vec3.UP }
             restAngle = FloatArray(size)
             rotMemo = Array(size) { Quat.IDENTITY }
@@ -296,6 +309,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 for (k in 0 until size) {
                     pos[k] = anim[k]
                     prev[k] = anim[k]
+                    ratio[k] = 1f
                     if (k == 0) continue
                     held[k] = mul(scaleW[parent[k]], lt[k]).normalized()
                     restAngle[k] = angle(anim[k] - anim[parent[k]], down)
@@ -404,18 +418,47 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 // stiffness: 親から見た前の刻みの向きを、その割合だけ保つ（動きを抑える）
                 if (stiffness[k] > 0f) next = lerp(next, bp + base.rotate(held[k]) * len, stiffness[k])
                 next = limit(k, p, base, bp, next)
+                var length = lengthAfterMotion(k, len * ratio[k], (next - bp).length(), len)
                 var d = (next - bp).normalized()
                 if (d == Vec3.ZERO) d = targetDir
-                // 押し出したあと骨の長さに戻すと少し入り込むので、2 回繰り返す
+                // 押し出したあと骨の長さに戻すと少し入り込むので、2 回繰り返す。押されて縮む（伸びる）ことは stretchMotion によらない
                 repeat(2) {
-                    val pushed = collide(k, p, bp, bp + d * len, len)
-                    val e = (pushed - bp).normalized()
-                    if (e != Vec3.ZERO) d = e
+                    val pushed = collide(k, p, bp, bp + d * length, length)
+                    val e = pushed - bp
+                    val el = e.length()
+                    if (el > 1e-7f) {
+                        d = e * (1f / el)
+                        length = el.coerceIn(len * (1f - squish[k]), len * (1f + stretch[k]))
+                    }
                 }
                 prev[k] = cur
-                pos[k] = bp + d * len
+                pos[k] = bp + d * length
+                ratio[k] = if (len > 0f) length / len else 1f
                 held[k] = base.conjugate().rotate(d)
             }
+        }
+
+        /**
+         * 自由に動かした点と親の点の距離 [f] から、骨の新しい長さを決める（今の長さ [current]、戻る先の長さ [rest]）。
+         * 1.1: [rest] へ戻る向きはそのまま使い、[rest] を越える分と、[rest] から離れる向きは stretchMotion の割合だけ使う。
+         * 1.0: stretchMotion は効かず、刻みごとに 1 − pull ÷ 2 の割合で [rest] へ戻る。どちらも最小と最大に収める
+         */
+        private fun lengthAfterMotion(k: Int, current: Float, f: Float, rest: Float): Float {
+            val len = segLen[k]
+            val lo = len * (1f - squish[k])
+            val hi = len * (1f + stretch[k])
+            if (hi <= lo) return len
+            val s = motion[k]
+            val next = if (v11) {
+                if ((f - current) * (rest - current) > 0f) {
+                    if (abs(f - current) <= abs(rest - current)) f else rest + (f - rest) * s
+                } else {
+                    current + (f - current) * s
+                }
+            } else {
+                rest + (current - rest) * (1f - pull[k] / 2f)
+            }
+            return next.coerceIn(lo, hi)
         }
 
         /** 根元が動いたあとの、付いて動く点の位置と骨の長さを直す（刻みのないフレームでも） */
@@ -432,7 +475,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 var d = (pos[k] - bp).normalized()
                 val base = base(p)
                 if (d == Vec3.ZERO) d = base.rotate(mul(scaleW[p], lt[k])).normalized()
-                val fixed = bp + d * segLen[k]
+                val fixed = bp + d * (segLen[k] * ratio[k])
                 prev[k] += fixed - pos[k]
                 pos[k] = fixed
                 held[k] = base.conjugate().rotate(d)
@@ -446,7 +489,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 if (n < 0) continue
                 val r = rot(k)
                 val parentR = if (k == 0) parentRot else rot(parent[k])
-                skinner.pose[n] = Transform(lt[k], (parentR.conjugate() * r).normalized(), ls[k])
+                skinner.pose[n] = Transform(lt[k] * ratio[k], (parentR.conjugate() * r).normalized(), ls[k])
                 moved[n] = Mat4.fromTRS(pos[k], r, scaleW[k])
             }
         }

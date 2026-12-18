@@ -49,12 +49,15 @@ class SpringSimulatorTest {
         colliders: IntArray = IntArray(0),
         endpoint: Vec3? = null,
         multiChild: MultiChild = MultiChild.IGNORE,
+        stretch: Float = 0f,
+        squish: Float = 0f,
+        motion: Float = 0f,
     ) = Spring(
         name = "s$root", version = version, root = root, ignore = IntArray(0), endpoint = endpoint, multiChild = multiChild,
         integration = integration, pull = value(pull), spring = value(keep), momentum = value(keep),
         stiffness = value(stiffness), gravity = value(gravity), gravityFalloff = value(falloff), immobile = value(immobile),
         immobileType = immobileType, limit = limit, radius = value(radius), allowCollision = true, colliders = colliders,
-        stretchMotion = value(0f), maxStretch = value(0f), maxSquish = value(0f), allowGrabbing = Permission.ALL,
+        stretchMotion = value(motion), maxStretch = value(stretch), maxSquish = value(squish), allowGrabbing = Permission.ALL,
         allowPosing = Permission.ALL, grabMovement = value(0f), snapToHand = false, parameter = null, isAnimated = false,
         resetWhenDisabled = false,
     )
@@ -305,5 +308,60 @@ class SpringSimulatorTest {
         val ceiling = SpringCollider("ceiling", 0, ColliderShape.PLANE, 0f, 0f, Vec3(0f, 0.45f, 0f), Quat(1f, 0f, 0f, 0f), true, false, false)
         val s = run(avatar(down, listOf(spring(1, pull = 0.2f, keep = 0.5f, colliders = intArrayOf(0))), listOf(ceiling)), 120)
         close(Vec3(0f, 1.3f, 0f), s.at(3), 1e-3f)
+    }
+
+    /**
+     * 下へ 2 本垂れる髪（1 番 HairRoot (0, 1.5, 0)、2 番 Hair1、3 番 Hair2）と、毎フレーム [ballY] の高さに置く半径 0.05 の球（4 番 Ball）。
+     * 1 フレームをちょうど 1 刻みにして、Hair2 の骨（Hair1 から Hair2 まで）の長さを並べて返す
+     */
+    private fun squishRun(s: Spring, ballY: (Int) -> Float, frames: Int): List<Float> {
+        val parents = listOf(-1, 0, 1, 2, -1)
+        val rests = listOf(Transform(Vec3(0f, 1f, 0f)), Transform(Vec3(0f, 0.5f, 0f)), Transform(down), Transform(down), Transform(Vec3(0f, -5f, 0f)))
+        val nodes = parents.indices.map { i -> Node(listOf("Hips", "HairRoot", "Hair1", "Hair2", "Ball")[i], parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i], -1) }
+        val ball = SpringCollider("ball", 4, ColliderShape.SPHERE, 0.05f, 0f, Vec3.ZERO, Quat.IDENTITY, false, false, false)
+        val a = Avatar(
+            AvatarMeta("t", "t", "t", true, 1.6f), nodes, IntArray(nodes.size) { it },
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+            Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY, Springs(listOf(s), listOf(ball)),
+        )
+        val skinner = Skinner(a)
+        val sim = SpringSimulator(a, skinner)
+        val lengths = ArrayList<Float>()
+        for (f in 0 until frames) {
+            skinner.resetToRest()
+            skinner.pose[4] = Transform(Vec3(0f, ballY(f), 0f))
+            skinner.update()
+            sim.update(Placement.ORIGIN, SpringSimulator.STEP)
+            skinner.update()
+            lengths += (skinner.at(3) - skinner.at(2)).length()
+        }
+        return lengths
+    }
+
+    @Test
+    fun aColliderPushingAlongTheBoneSquishesIt() {
+        // Unity で測った値: 球の中心が Hair1 の 0.15 m 下なら長さ 0.08（球の半径 0.05 + 骨の半径 0.02 だけ上へ押す）、0.12 m 下なら最小の 0.05
+        val s = spring(1, version = PhysBoneVersion.V1_1, pull = 0.2f, keep = 0.2f, radius = 0.02f, colliders = intArrayOf(0), stretch = 1f, squish = 0.5f)
+        val ball = { f: Int -> if (f < 60) 1.25f else if (f < 120) 1.28f else -5f }
+        val lengths = squishRun(s, ball, 300)
+        assertEquals(0.08f, lengths[59], 1e-4f)
+        assertEquals(0.05f, lengths[119], 1e-4f)
+        // 球が離れると元の長さへ戻り、stretchMotion 0 なので行き過ぎない
+        assertTrue(lengths.drop(120).all { it <= 0.1f + 1e-5f }, "${lengths.drop(120).max()}")
+        assertEquals(0.1f, lengths.last(), 1e-4f)
+        // 縮まない揺れものは押されても長さを変えない
+        val stiff = squishRun(spring(1, version = PhysBoneVersion.V1_1, pull = 0.2f, keep = 0.2f, radius = 0.02f, colliders = intArrayOf(0)), ball, 120)
+        assertTrue(stiff.all { kotlin.math.abs(it - 0.1f) < 1e-4f }, "$stiff")
+    }
+
+    @Test
+    fun version10LengthsGoBackByHalfThePullEachStep() {
+        // Unity で測った値: 1.0 は刻みごとに元の長さとの差が (1 − pull ÷ 2) 倍になる（spring にはよらない）
+        val s = spring(1, pull = 0.5f, keep = 0.8f, radius = 0.02f, colliders = intArrayOf(0), stretch = 1f, squish = 0.5f)
+        val lengths = squishRun(s, { f -> if (f < 60) 1.28f else -5f }, 64)
+        assertEquals(0.05f, lengths[59], 1e-4f)
+        assertEquals(0.1f - 0.05f * 0.75f, lengths[60], 1e-4f)
+        assertEquals(0.1f - 0.05f * 0.75f * 0.75f, lengths[61], 1e-4f)
+        assertEquals(0.1f - 0.05f * 0.75f * 0.75f * 0.75f, lengths[62], 1e-4f)
     }
 }
