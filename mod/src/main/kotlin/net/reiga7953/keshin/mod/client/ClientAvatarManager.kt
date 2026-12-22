@@ -90,9 +90,12 @@ class LoadedAvatar(val hash: String, val avatar: Avatar, val own: Boolean = fals
      */
     val wantsConverted: Boolean get() = useConverted && converted != null && (own || KeshinClientConfig.convertedForOthers())
 
-    /** テクスチャは描画スレッドで初めて使うときに作る（AvatarTextures）。外すときに消し、変換シェーダーのパイプラインも返す */
+    /**
+     * テクスチャは描画スレッドで初めて使うときに作る（AvatarTextures）。外すときに消し、変換シェーダーのパイプラインも返す。
+     * テクスチャはアバター（[hash]）ごとなので、同じアバターをほかの人も着ていれば消さない（その人が使い続ける）
+     */
     fun close() {
-        AvatarTextures.release(hash)
+        if (ClientAvatarManager.loaded.values.none { it !== this && it.hash == hash }) AvatarTextures.release(hash)
         converted?.release()
     }
 }
