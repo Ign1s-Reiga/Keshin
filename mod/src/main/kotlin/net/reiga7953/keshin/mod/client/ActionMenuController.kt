@@ -55,6 +55,7 @@ object ActionMenuController {
             RadialMenu.Item("emote", "menu.keshin.emote", "emote", page = ::emotePage),
             RadialMenu.Item("gimmick", "menu.keshin.gimmick", "gimmick", page = { gimmickPage(0) }),
             RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", action = { FaceMirror.toggle() }),
+            RadialMenu.Item("npc", "menu.keshin.npc", "avatar", page = ::npcPage),
             RadialMenu.Item("camera", "menu.keshin.camera", "camera", action = { notYet() }),
             RadialMenu.Item("settings", "menu.keshin.settings", "settings", action = { notYet() }),
             RadialMenu.Item("close", "menu.keshin.close", "close", action = { menu.close() }),
@@ -67,6 +68,14 @@ object ActionMenuController {
         val items = entries.map { e -> RadialMenu.Item("avatar:${e.displayName}", LITERAL + e.displayName, "avatar", action = { ClientAvatarManager.select(e) }) } +
             RadialMenu.Item("vanilla", "menu.keshin.vanilla_skin", "close", action = { ClientAvatarManager.select(null) })
         return RadialMenu.Page("menu.keshin.avatars", items)
+    }
+
+    /** 試し用の NPC（[TestNpc]）。avatars フォルダのアバターを選ぶと、それを着せて自分の前に出す */
+    private fun npcPage(): RadialMenu.Page {
+        val entries = ClientAvatarManager.folder.list().take(RadialMenu.MAX_ITEMS - 1)
+        val items = entries.map { e -> RadialMenu.Item("npc:${e.displayName}", LITERAL + e.displayName, "avatar", action = { TestNpc.spawn(e) }) } +
+            RadialMenu.Item("npc:remove", "menu.keshin.npc_remove", "close", action = { TestNpc.remove() })
+        return RadialMenu.Page("menu.keshin.npc", items)
     }
 
     private fun heightPage() = RadialMenu.Page(

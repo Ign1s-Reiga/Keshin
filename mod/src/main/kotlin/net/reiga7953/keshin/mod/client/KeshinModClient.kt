@@ -70,6 +70,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             AvatarScreen.openOnKey()
             ClientAvatarManager.tick()
             SpringGrabs.tick()
+            TestNpc.tick()
         }
         bus.addListener(ClientPlayerNetworkEvent.LoggingIn::class.java) { _ -> ClientAvatarManager.onJoin() }
         bus.addListener(ClientPlayerNetworkEvent.LoggingOut::class.java) { _ -> ClientAvatarManager.onLeave() }

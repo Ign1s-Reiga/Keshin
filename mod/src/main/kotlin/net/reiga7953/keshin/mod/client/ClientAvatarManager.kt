@@ -261,12 +261,53 @@ object ClientAvatarManager {
         wanted.clear(); fetching.clear(); downloads.clear(); requested.clear(); rejected.clear(); uploadQueue.clear(); uploadBytes = null
         pendingParams.clear(); pendingExpression.clear(); pendingEyeHeight.clear(); pendingConverted.clear()
         SpringGrabs.clear()
+        TestNpc.clear()
         rules = AvatarRulesS2C.DEFAULT
     }
 
     /** サーバーの決まり（入ったときに届く） */
     fun onRules(p: AvatarRulesS2C) {
         rules = p
+    }
+
+    // ------------------------------------------------------------------ 試し用の NPC
+
+    /**
+     * 試し用の NPC（[TestNpc]）に [entry] のアバターを着せる。読めたら描画スレッドで [done] を呼ぶ。
+     * 自分が着ているのと同じファイルなら、読み込んだものとテクスチャを使い回す（読み直さない）。
+     * 自分にしか見えないので、規約の申告は確かめない（大きさの上限はサーバーの決まりで確かめる）
+     */
+    fun loadForNpc(id: UUID, entry: LocalAvatarFolder.Entry, done: () -> Unit) {
+        val me = self
+        if (me != null && selectedEntry?.path == entry.path) {
+            replace(id, LoadedAvatar(me.hash, me.avatar, own = true).also { it.eyeHeight = me.eyeHeight; it.useConverted = me.useConverted })
+            done()
+            return
+        }
+        val mc = Minecraft.getInstance()
+        val r = rules
+        loader.execute {
+            try {
+                val bytes = Files.readAllBytes(entry.path)
+                val avatar = KeshinReader.read(bytes, r.limits())
+                val hash = AvatarManifest.build(bytes).id
+                mc.execute {
+                    replace(id, LoadedAvatar(hash, avatar, own = true).also { loadSettings(it) })
+                    done()
+                }
+            } catch (e: KeshinFormatException) {
+                mc.execute { toast("message.keshin.avatar_invalid", e.message ?: "") }
+            } catch (e: Exception) {
+                KeshinMod.LOGGER.error("試し用の NPC のアバターを読めませんでした: {}", entry.path, e)
+                mc.execute { toast("message.keshin.avatar_invalid", e.toString()) }
+            }
+        }
+    }
+
+    /** 試し用の NPC を消した */
+    fun forgetNpc(id: UUID) {
+        loaded.remove(id)?.close()
+        SpringGrabs.forget(id)
     }
 
     /** サーバーの UDP 受付のポート。住所はゲームの接続先（26.2 要確認: Connection#getRemoteAddress） */

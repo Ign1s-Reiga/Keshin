@@ -196,6 +196,8 @@ object SpringGrabs {
     }
 
     private fun send(h: Held, action: Int, target: Vec3, pose: FloatArray = FloatArray(0)) {
+        // 試し用の NPC はサーバーにいないので送らない
+        if (TestNpc.isNpc(h.owner)) return
         ClientNetwork.sendToServer(SpringGrabC2S(h.owner, h.hash, h.spring, action, h.point, target.x, target.y, target.z, pose))
     }
 
