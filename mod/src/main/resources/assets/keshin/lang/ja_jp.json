@@ -12,7 +12,7 @@
   "message.keshin.grab.cannot_pose": "ポーズできない揺れものなので、離しました：%s",
   "message.keshin.grab.missed": "画面の真ん中に掴める揺れものがありません（いちばん近い骨まで %s cm）",
   "message.keshin.grab.nothing": "掴める揺れものが近くにありません",
-  "message.keshin.grab.first_person": "一人称では自分のアバターは掴めません（F5 で三人称にしてください）",
+  "message.keshin.grab.first_person": "一人称では自分のアバターは掴めません（F5 で前から見る視点にしてください）",
   "message.keshin.grab.taken": "ほかの人が先に掴んでいます",
   "menu.keshin.root": "メニュー",
   "menu.keshin.avatars": "アバター",

@@ -12,7 +12,7 @@
   "message.keshin.grab.cannot_pose": "This spring can't be posed, so it was released: %s",
   "message.keshin.grab.missed": "No grabbable spring at the center of the screen (nearest bone: %s cm)",
   "message.keshin.grab.nothing": "No grabbable spring nearby",
-  "message.keshin.grab.first_person": "You can't grab your own avatar in first person (press F5 for third person)",
+  "message.keshin.grab.first_person": "You can't grab your own avatar in first person (press F5 to look at yourself from the front)",
   "message.keshin.grab.taken": "Someone else is already holding it",
   "menu.keshin.root": "Menu",
   "menu.keshin.avatars": "Avatars",

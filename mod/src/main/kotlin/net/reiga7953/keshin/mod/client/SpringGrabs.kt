@@ -8,6 +8,7 @@ import net.reiga7953.keshin.model.allows
 import net.reiga7953.keshin.spring.Placement
 import net.reiga7953.keshin.spring.SpringPick
 import net.reiga7953.keshin.spring.SpringPose
+import net.minecraft.client.CameraType
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.renderer.RenderPipelines
@@ -27,7 +28,8 @@ import net.minecraft.world.phys.Vec3 as WorldVec3
  * - 掴んだ点は、カメラから見た奥行きを保ったまま画面の真ん中に付いてくる（VRChat SDK の PhysBoneGrabHelper と同じ。掴んだときの骨の先とのずれは世界の向きのまま足す）
  * - 掴んでいる間に右クリックすると、ポーズして離す（ポーズできない揺れものは、ただ離す）。ホイールは使わない
  * - 一人称のときは自分のアバターは掴まない
- * - バニラは三人称で照準を描かないので、G を押している間だけ三人称でも照準を出す（[renderCrosshair]）
+ * - バニラは一人称でしか照準を描かないので、前から自分を見る視点（二人称）では G を押している間だけ照準を出す（[renderCrosshair]）。
+ *   後ろから見る三人称はバニラと同じく出さない
  * - 掴んでいるか（掴めなかったときは、いちばん近い骨までの距離）をアクションバーに出す
  * - 掴む・動かす・離すはサーバーを通して、持ち主を見ている人へ伝わる。届いた操作は、その揺れものの許可（allowGrabbing・allowPosing）を確かめてから当てる
  */
@@ -101,10 +103,10 @@ object SpringGrabs {
     /** 揺れものの名前（PhysBone の物体の名前） */
     private fun name(h: Held): String = ClientAvatarManager.loaded[h.owner]?.takeIf { it.hash == h.hash }?.avatar?.springs?.springs?.getOrNull(h.spring)?.name ?: "?"
 
-    /** G を押している間、三人称でも画面の真ん中に照準を出す（GUI の層） */
+    /** 前から自分を見る視点（二人称）で G を押している間、画面の真ん中に照準を出す（GUI の層） */
     fun renderCrosshair(g: GuiGraphicsExtractor) {
         val mc = Minecraft.getInstance()
-        if (mc.player == null || mc.gui.screen() != null || mc.options.cameraType.isFirstPerson || !KeshinKeys.GRAB.isDown) return
+        if (mc.player == null || mc.gui.screen() != null || mc.options.cameraType != CameraType.THIRD_PERSON_FRONT || !KeshinKeys.GRAB.isDown) return
         g.blitSprite(RenderPipelines.CROSSHAIR, CROSSHAIR, (g.guiWidth() - 15) / 2, (g.guiHeight() - 15) / 2, 15, 15)
     }
 
