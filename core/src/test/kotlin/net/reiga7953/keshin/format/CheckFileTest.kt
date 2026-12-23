@@ -14,6 +14,7 @@ import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.ControlType
 import net.reiga7953.keshin.model.Shading
+import net.reiga7953.keshin.model.allows
 import net.reiga7953.keshin.scale.HeightScale
 import net.reiga7953.keshin.shading.ToonLight
 import net.reiga7953.keshin.shading.ToonShading
@@ -39,6 +40,8 @@ import kotlin.test.assertTrue
  * 1 フレームの時間と骨の長さの狂い、コンストレイントで動くノードがいちばん大きく動いた距離を出す。
  * 動く揺れものが当たるコライダーのうち、最初の状態で隠れているノードに付いたものの数も出す
  * （コライダーの部品を持つ物体はファイルに無いので、Keshin ではそのまま当たる）。
+ * 自分が掴める揺れもの（allowGrabbing が自分を許し、太さのある骨があるもの）の数と、そのうち見えるメッシュを動かす骨が無いため Mod では掴めないもの
+ * （骨が動かす隠れたメッシュと一緒に）も出す。
  * コンストレイントがあれば、初期姿勢のまま解いたときに、動かすノードが初期姿勢からどれだけずれるかを出す
  * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
  * アバター自身のモーションがあれば、状態ごとに Mod と同じ流し方で 2 秒動かし、足首の高さ（いちばん低いところ）と腰の高さの幅を出す
@@ -135,6 +138,14 @@ class CheckFileTest {
         if (worstNode >= 0) {
             val p = a.nodes[worstNode].parent
             println("  いちばんずれた骨: ${a.nodes[worstNode].name}（親 ${a.nodes[p].name}、親の拡大 ${skinner.globals[p].scale()}、初期の長さ ${(rest[worstNode] - rest[p]).length()} m）")
+        }
+        val grabbable = a.springs.springs.indices.filter { a.springs.springs[it].allowGrabbing.allows(true) && sim.pickable(it) }
+        val unseen = grabbable.filter { !sim.pickable(it) { m -> gimmick.meshVisible(m) } }
+        println("自分が掴める揺れもの（最初の状態）: 許可と骨の太さで ${grabbable.size} 個、そのうち見えるメッシュを動かす骨が無いもの ${unseen.size} 個")
+        for (s in unseen) {
+            val meshes = sim.meshesMovedBy(s)
+            val what = if (meshes.isEmpty()) "動かすメッシュ無し" else "動かすメッシュ " + meshes.take(4).joinToString("、") { "「${a.nodes[a.meshes[it].node].name}」" } + if (meshes.size > 4) " など ${meshes.size} 個" else ""
+            println("  「${a.springs.springs[s].name}」: $what")
         }
         for (n in constrained.sortedByDescending { moved[it] }.take(8)) {
             println("  コンストレイントで動くノード ${a.nodes[n].name}: 初期姿勢からいちばん離れた距離 ${"%.4f".format(moved[n])} m")

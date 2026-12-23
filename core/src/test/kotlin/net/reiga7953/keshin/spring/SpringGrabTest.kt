@@ -1,6 +1,7 @@
 package net.reiga7953.keshin.spring
 
 import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.math.Mat4
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Transform
 import net.reiga7953.keshin.math.Vec3
@@ -10,10 +11,13 @@ import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.Humanoid
 import net.reiga7953.keshin.model.ImmobileType
 import net.reiga7953.keshin.model.Integration
+import net.reiga7953.keshin.model.Mesh
 import net.reiga7953.keshin.model.MultiChild
 import net.reiga7953.keshin.model.Node
 import net.reiga7953.keshin.model.Permission
 import net.reiga7953.keshin.model.PhysBoneVersion
+import net.reiga7953.keshin.model.Primitive
+import net.reiga7953.keshin.model.Skin
 import net.reiga7953.keshin.model.Spring
 import net.reiga7953.keshin.model.SpringValue
 import net.reiga7953.keshin.model.Springs
@@ -55,12 +59,14 @@ class SpringGrabTest {
 
     /**
      * 0 番 Hips (0, 1, 0)。鎖ごとに、根元（[roots] の位置）から下へ [lengths] の骨をつなぐ。
-     * 鎖 c の根元のノードは [rootNode]（c）で、点 k はその k 番下のノード
+     * 鎖 c の根元のノードは [rootNode]（c）で、点 k はその k 番下のノード。
+     * メッシュは、[skinned] のノードごとに頂点の重みをそのノードだけに置いた 1 つ（メッシュを持つノードは最後に足す）と、
+     * [attached] のノードごとにそのノードに付けたスキンの無い 1 つ（番号はこの順）
      */
     private class Chains(val roots: List<Vec3>, val lengths: FloatArray) {
         fun rootNode(c: Int) = 1 + c * (lengths.size + 1)
 
-        fun avatar(springs: List<Spring>): Avatar {
+        fun avatar(springs: List<Spring>, skinned: List<Int> = emptyList(), attached: List<Int> = emptyList()): Avatar {
             val parents = mutableListOf(-1)
             val rests = mutableListOf(Transform(Vec3(0f, 1f, 0f)))
             for (r in roots) {
@@ -71,10 +77,25 @@ class SpringGrabTest {
                     rests += Transform(Vec3(0f, -l, 0f))
                 }
             }
-            val nodes = parents.indices.map { i -> Node("n$i", parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i], -1) }
+            val bones = parents.size
+            repeat(skinned.size) {
+                parents += 0
+                rests += Transform(Vec3.ZERO)
+            }
+            val holders = HashMap<Int, Int>()
+            skinned.indices.forEach { holders[bones + it] = it }
+            attached.forEachIndexed { i, n -> holders[n] = skinned.size + i }
+            val nodes = parents.indices.map { i -> Node("n$i", parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i], holders[i] ?: -1) }
+            val skins = if (skinned.isEmpty()) emptyList() else listOf(Skin(IntArray(bones) { it }, List(bones) { Mat4.identity() }))
+            fun triangle(joint: Int?) = Primitive(
+                -1, FloatArray(9), FloatArray(9), FloatArray(6), null, null,
+                joint?.let { j -> IntArray(12) { j } }, joint?.let { FloatArray(12) { if (it % 4 == 0) 1f else 0f } }, intArrayOf(0, 1, 2), emptyList(),
+            )
+            val meshes = skinned.mapIndexed { i, n -> Mesh(bones + i, 0, listOf(triangle(n)), emptyList(), FloatArray(0), i, 0) } +
+                attached.mapIndexed { i, n -> Mesh(n, -1, listOf(triangle(null)), emptyList(), FloatArray(0), skinned.size + i, 0) }
             return Avatar(
                 AvatarMeta("t", "t", "t", true, 1.6f), nodes, IntArray(nodes.size) { it },
-                emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+                skins, meshes, emptyList(), emptyList(), emptyList(),
                 Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY, Springs(springs, emptyList()),
             )
         }
@@ -302,5 +323,41 @@ class SpringGrabTest {
         val snapped = assertNotNull(snap.sim.pick(root + Vec3(1f, -0.15f, -0.005f), Vec3(-1f, 0f, 0f), 10f))
         assertEquals(0, snapped.spring)
         close(Vec3.ZERO, snapped.offset)
+    }
+
+    @Test
+    fun pickOnlyTakesBonesThatMoveAShownMesh() {
+        // 鎖 0（x 0）: メッシュ 0 は点 1 のノードに重み、メッシュ 2 は点 2 のノードに付いたスキンの無いもの。
+        // 鎖 1（x −0.3）: メッシュ 1 は根元のノードに重み。根元から点 1 までの骨だけがメッシュ 1 を動かし、点 1 から点 2 までの骨は何も動かさない
+        val c = Chains(listOf(root, root + Vec3(-0.3f, 0f, 0f)), floatArrayOf(0.1f, 0.1f))
+        val a = c.avatar(listOf(spring(c.rootNode(0)), spring(c.rootNode(1))), skinned = listOf(c.rootNode(0) + 1, c.rootNode(1)), attached = listOf(c.rootNode(0) + 2))
+        val r = Run(a)
+        r.frame()
+        r.frame()
+        val visible = booleanArrayOf(true, true, true)
+        val shown = { m: Int -> visible[m] }
+        val back = Vec3(0f, 0f, -1f)
+        fun ray(x: Float, y: Float) = root + Vec3(x, y, 1f)
+        // 鎖 1 の根元側の骨は、メッシュ 1 が見えていれば選び、隠れていれば選ばない（鎖 0 までの距離は 0.3 − 半径 0.02）
+        assertEquals(1, r.sim.pick(ray(-0.3f, -0.05f), back, 10f, shown = shown)?.point)
+        assertTrue(r.sim.pickable(1, shown))
+        visible[1] = false
+        assertNull(r.sim.pick(ray(-0.3f, -0.05f), back, 10f, shown = shown))
+        assertEquals(0.28f, r.sim.gap(ray(-0.3f, -0.05f), back, 10f, shown = shown), 1e-5f)
+        assertFalse(r.sim.pickable(1, shown))
+        // 何も動かさない骨は、メッシュが見えていても選ばない。shown を渡さなければ今までどおり選ぶ
+        visible[1] = true
+        assertNull(r.sim.pick(ray(-0.3f, -0.15f), back, 10f, shown = shown))
+        assertEquals(2, r.sim.pick(ray(-0.3f, -0.15f), back, 10f)?.point)
+        // 鎖 0 は、点 2 に付いたメッシュ 2 が見えていればどちらの骨も選べる。メッシュ 0 は点 1 の下の骨にも数える
+        visible[0] = false
+        assertEquals(1, r.sim.pick(ray(0f, -0.05f), back, 10f, shown = shown)?.point)
+        assertEquals(2, r.sim.pick(ray(0f, -0.15f), back, 10f, shown = shown)?.point)
+        visible[0] = true
+        visible[2] = false
+        assertEquals(2, r.sim.pick(ray(0f, -0.15f), back, 10f, shown = shown)?.point)
+        visible[0] = false
+        assertNull(r.sim.pick(ray(0f, -0.15f), back, 10f, shown = shown))
+        assertFalse(r.sim.pickable(0, shown))
     }
 }

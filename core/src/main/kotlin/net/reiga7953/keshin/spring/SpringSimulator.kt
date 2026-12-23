@@ -17,6 +17,7 @@ import net.reiga7953.keshin.model.PhysBoneVersion
 import net.reiga7953.keshin.model.Spring
 import net.reiga7953.keshin.model.SpringValue
 import net.reiga7953.keshin.skin.Skinner
+import java.util.BitSet
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -72,6 +73,10 @@ class SpringCapsule(val a: Vec3, val b: Vec3, val radius: Float)
  * 掴む・ポーズも同じく測った決まり。掴んだ骨までの鎖は、長さを目標までの距離に合わせて（最小と最大に収めて）FABRIK で置き、
  * grabMovement の割合だけその位置へ寄せる（1 未満のときの動きは測れなかったので Keshin の決め方）。
  * ポーズすると、そのときの骨の向きと長さが元の姿勢の代わりになり、重力が効かなくなる。
+ *
+ * 掴む骨を選ぶとき（[pick]・[gap]）は、見えるメッシュを動かす骨だけに絞れる。骨（親の点から点 k まで）が動かすメッシュは、
+ * 点 k のノードとその下のノード、親の点のノードの、どれかに頂点の重みがあるメッシュと、そのノードに付いたスキンの無いメッシュ
+ * （Keshin の決め方。部品を持つ物体が見えていても、骨が動かすメッシュが隠れている揺れものは掴めない）。
  */
 class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) {
     private val chains: List<Chain>
@@ -101,6 +106,12 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
 
     /** 自分の手などに当たる揺れものがあるか */
     private val anyTouchSelf: Boolean
+
+    /** ノードごとの、そのノードが動かすメッシュ（頂点の重みがあるか、スキンの無いメッシュを持つ）。無ければ null */
+    private val ownMeshes: Array<BitSet?> = if (avatar.springs.springs.isEmpty()) emptyArray() else meshesByNode(avatar)
+
+    /** ノードごとの、そのノードとその下のノードが動かすメッシュ。無ければ null */
+    private val belowMeshes: Array<BitSet?> = if (avatar.springs.springs.isEmpty()) emptyArray() else below(avatar, ownMeshes)
 
     init {
         val springs = avatar.springs.springs
@@ -222,33 +233,40 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
     /**
      * 光線（[origin] から [direction] へ [length]）と交わる骨のうち、光線との距離がいちばん短いものを選ぶ（同じなら springs.json の先のもの）。
      * 骨は、両端の点の半径の先細りのカプセルで、どちらかの端の半径が 0 の骨と、ほかの人が掴んでいる鎖は選ばない。
-     * [allowed] は選んでよい揺れもの（springs.json の番号）。どれもモデル空間で、直前の [update] の位置で調べる
+     * [allowed] は選んでよい揺れもの（springs.json の番号）。[shown] を渡すと、それが真になるメッシュ（メッシュの番号）を動かす骨だけを選ぶ。
+     * どれもモデル空間で、直前の [update] の位置で調べる
      */
-    fun pick(origin: Vec3, direction: Vec3, length: Float, allowed: (Int) -> Boolean = ALL): SpringPick? {
+    fun pick(origin: Vec3, direction: Vec3, length: Float, allowed: (Int) -> Boolean = ALL, shown: ((Int) -> Boolean)? = null): SpringPick? {
         val dir = direction.normalized()
         if (dir == Vec3.ZERO || length <= 0f) return null
         val end = origin + dir * length
         var best: SpringPick? = null
         for (c in chainOf) {
             if (c == null || !allowed(c.index)) continue
-            val hit = c.pick(origin, end) ?: continue
+            val hit = c.pick(origin, end, shown) ?: continue
             if (best == null || hit.distance < best.distance) best = hit
         }
         return best
     }
 
     /**
-     * 掴めなかったときの手がかり。光線（[pick] と同じ）から、選んでよい揺れものの骨の太さの外側までの、いちばん短い距離（モデル空間）。
+     * 掴めなかったときの手がかり。光線（[pick] と同じ）から、選んでよい揺れもの（[allowed]・[shown] も [pick] と同じ）の骨の太さの外側までの、いちばん短い距離（モデル空間）。
      * 交わっていれば 0 以下、掴める骨が無ければ無限大
      */
-    fun gap(origin: Vec3, direction: Vec3, length: Float, allowed: (Int) -> Boolean = ALL): Float {
+    fun gap(origin: Vec3, direction: Vec3, length: Float, allowed: (Int) -> Boolean = ALL, shown: ((Int) -> Boolean)? = null): Float {
         val dir = direction.normalized()
         if (dir == Vec3.ZERO || length <= 0f) return Float.POSITIVE_INFINITY
         val end = origin + dir * length
         var best = Float.POSITIVE_INFINITY
-        for (c in chainOf) if (c != null && allowed(c.index)) best = min(best, c.gap(origin, end))
+        for (c in chainOf) if (c != null && allowed(c.index)) best = min(best, c.gap(origin, end, shown))
         return best
     }
+
+    /** [spring] に、今 [pick] で選べる骨があるか（[shown] は [pick] と同じ） */
+    fun pickable(spring: Int, shown: ((Int) -> Boolean)? = null): Boolean = chainOf.getOrNull(spring)?.pickable(shown) ?: false
+
+    /** [spring] の骨が動かすメッシュの番号（点ごとのものを合わせたもの。クラスの説明の決め方） */
+    fun meshesMovedBy(spring: Int): IntArray = chainOf.getOrNull(spring)?.allMeshes() ?: IntArray(0)
 
     /** [spring] の点 [point]（骨の先）を掴み、[target]（モデル空間）へ動かし始める。掴めなければ偽 */
     fun grab(spring: Int, point: Int, target: Vec3): Boolean = chainOf.getOrNull(spring)?.grab(point, target) ?: false
@@ -360,6 +378,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
 
         /** 深さ優先で並べたときに最後になる点（パラメーターの angle・stretch・squish に使う） */
         private val lastPoint: Int
+
+        /** 点ごとの、その点までの骨が動かすメッシュの番号（クラスの説明の決め方。根元の 0 番は空） */
+        private val meshes: Array<IntArray>
 
         /** 掴んでいる点。掴んでいなければ -1 */
         private var grabPoint = -1
@@ -477,6 +498,13 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             restAngle = FloatArray(size)
             rotMemo = Array(size) { Quat.IDENTITY }
             rotStamp = IntArray(size) { -1 }
+            meshes = Array(size) { k ->
+                if (k == 0) return@Array IntArray(0)
+                val bits = BitSet()
+                if (node[k] >= 0) belowMeshes[node[k]]?.let { bits.or(it) }
+                ownMeshes[node[parent[k]]]?.let { bits.or(it) }
+                bits.stream().toArray()
+            }
         }
 
         /** このフレームは動かさない。次に動かすときは点を置き直す */
@@ -487,15 +515,20 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             onGrabPath.fill(false)
         }
 
-        fun pick(a: Vec3, b: Vec3): SpringPick? {
+        /** 点 k までの骨を選べるか。親に付いて動く点と、どちらかの端の半径が 0 の骨は選ばない。[shown] があれば見えるメッシュを動かす骨だけ */
+        private fun selectable(k: Int, shown: ((Int) -> Boolean)?): Boolean {
+            if (pinned[k] || radius[parent[k]] * radiusScale <= 0f || radius[k] * radiusScale <= 0f) return false
+            return shown == null || meshes[k].any { shown(it) }
+        }
+
+        fun pick(a: Vec3, b: Vec3, shown: ((Int) -> Boolean)?): SpringPick? {
             if (grabbed || !awake) return null
             var best: SpringPick? = null
             for (k in 1 until size) {
-                if (pinned[k]) continue
+                if (!selectable(k, shown)) continue
                 val p = parent[k]
                 val r0 = radius[p] * radiusScale
                 val r1 = radius[k] * radiusScale
-                if (r0 <= 0f || r1 <= 0f) continue
                 val (s, t) = closest(a, b, pos[p], pos[k])
                 val onRay = a + (b - a) * s
                 val onBone = pos[p] + (pos[k] - pos[p]) * t
@@ -506,21 +539,24 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             return best
         }
 
-        fun gap(a: Vec3, b: Vec3): Float {
+        fun gap(a: Vec3, b: Vec3, shown: ((Int) -> Boolean)?): Float {
             if (grabbed || !awake) return Float.POSITIVE_INFINITY
             var best = Float.POSITIVE_INFINITY
             for (k in 1 until size) {
-                if (pinned[k]) continue
+                if (!selectable(k, shown)) continue
                 val p = parent[k]
                 val r0 = radius[p] * radiusScale
                 val r1 = radius[k] * radiusScale
-                if (r0 <= 0f || r1 <= 0f) continue
                 val (s, t) = closest(a, b, pos[p], pos[k])
                 val d = (a + (b - a) * s - (pos[p] + (pos[k] - pos[p]) * t)).length() - (r0 + (r1 - r0) * t)
                 if (d < best) best = d
             }
             return best
         }
+
+        fun pickable(shown: ((Int) -> Boolean)?): Boolean = !grabbed && awake && (1 until size).any { selectable(it, shown) }
+
+        fun allMeshes(): IntArray = meshes.flatMap { it.asIterable() }.distinct().sorted().toIntArray()
 
         fun grab(point: Int, target: Vec3): Boolean {
             if (grabbed || point !in 1 until size || pinned[point]) return false
@@ -1073,6 +1109,45 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 s = ((b - c) / a).coerceIn(0f, 1f)
             }
             return s to t
+        }
+
+        /** ノードごとに、そのノードが動かすメッシュ。スキンのあるメッシュは頂点の重みが 0 より大きい骨、スキンの無いメッシュはそれを持つノード */
+        private fun meshesByNode(avatar: Avatar): Array<BitSet?> {
+            val out = arrayOfNulls<BitSet>(avatar.nodes.size)
+            fun mark(node: Int, mesh: Int) {
+                if (node !in out.indices) return
+                (out[node] ?: BitSet().also { out[node] = it }).set(mesh)
+            }
+            for ((m, mesh) in avatar.meshes.withIndex()) {
+                val skin = avatar.skins.getOrNull(mesh.skin)
+                if (skin == null) {
+                    mark(mesh.node, m)
+                    continue
+                }
+                val used = BooleanArray(skin.joints.size)
+                for (p in mesh.primitives) {
+                    val j = p.joints ?: continue
+                    val w = p.weights ?: continue
+                    for (i in 0 until min(j.size, w.size)) if (w[i] > 0f && j[i] in used.indices) used[j[i]] = true
+                }
+                for (i in used.indices) if (used[i]) mark(skin.joints[i], m)
+            }
+            return out
+        }
+
+        /** ノードごとに、そのノードとその下のノードが動かすメッシュ（[Avatar.nodeOrder] は親が先なので、後ろから順に子の分を足す） */
+        private fun below(avatar: Avatar, own: Array<BitSet?>): Array<BitSet?> {
+            val out = arrayOfNulls<BitSet>(avatar.nodes.size)
+            for (i in avatar.nodeOrder.indices.reversed()) {
+                val n = avatar.nodeOrder[i]
+                var bits = own[n]?.clone() as BitSet?
+                for (c in avatar.nodes[n].children) {
+                    val sub = out.getOrNull(c) ?: continue
+                    bits = (bits ?: BitSet()).also { it.or(sub) }
+                }
+                out[n] = bits
+            }
+            return out
         }
 
         private const val EPS = 1e-12f

@@ -24,7 +24,8 @@ import net.minecraft.world.phys.Vec3 as WorldVec3
 /**
  * 揺れものを掴む（設計書「揺れものの掴む・伸び縮み・ポーズ」）。
  *
- * - G を押している間、押したときに画面の真ん中（カメラの向き）にあった骨を掴む。届くのは 10 m までで、ブロックの向こうは掴めない
+ * - G を押している間、押したときに画面の真ん中（カメラの向き）にあった揺れものの骨を掴む。届くのは 10 m までで、ブロックの向こうは掴めない。
+ *   掴めるのは、今見えているメッシュを動かす骨だけ（隠れた服などの揺れものは、部品を持つ物体が見えていても掴まない）
  * - 掴んだ点は、カメラから見た奥行きを保ったまま画面の真ん中に付いてくる（VRChat SDK の PhysBoneGrabHelper と同じ。掴んだときの骨の先とのずれは世界の向きのまま足す）
  * - 掴んでいる間に右クリックすると、ポーズして離す（ポーズできない揺れものは、ただ離す）。ホイールは使わない
  * - 一人称のときは自分のアバターは掴まない
@@ -145,9 +146,11 @@ object SpringGrabs {
             val d = where.rotation.conjugate().rotate(Vec3(dir.x.toFloat(), dir.y.toFloat(), dir.z.toFloat()))
             val length = (reach / where.scale).toFloat()
             val allowed = { i: Int -> springs[i].allowGrabbing.allows(self) }
-            val pick = la.driver.springs.pick(o, d, length, allowed)
+            val visible = la.driver.skinned.meshVisible
+            val shown = { m: Int -> visible[m] }
+            val pick = la.driver.springs.pick(o, d, length, allowed, shown)
             if (pick == null) {
-                nearest = minOf(nearest, la.driver.springs.gap(o, d, length, allowed).toDouble() * where.scale)
+                nearest = minOf(nearest, la.driver.springs.gap(o, d, length, allowed, shown).toDouble() * where.scale)
                 continue
             }
             val distance = pick.distance.toDouble() * where.scale
