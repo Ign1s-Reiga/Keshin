@@ -334,6 +334,8 @@ object AvatarRenderHook {
         HandContacts.beforeUpdate(player.uuid, avatar, where)
         avatar.driver.update(motionInput(avatar, player, partialTick), builtins(player), dt, where)
         HandContacts.afterUpdate(avatar, where)
+        // 掴んでいる揺れものを囲む箱を、動かしたあとの位置で作る
+        SpringGrabs.afterUpdate(player.uuid, avatar, where)
     }
 
     /** 描くときと同じ置き方（[applyModelTransform]）。揺れものが、プレイヤーの移動と回転に遅れてついてくるのに使う（重力の向きもこれで決まる） */

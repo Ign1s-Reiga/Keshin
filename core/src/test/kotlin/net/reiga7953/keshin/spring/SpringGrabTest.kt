@@ -360,4 +360,30 @@ class SpringGrabTest {
         assertNull(r.sim.pick(ray(0f, -0.15f), back, 10f, shown = shown))
         assertFalse(r.sim.pickable(0, shown))
     }
+
+    @Test
+    fun forEachPointGivesTheChainAsItIsNow() {
+        val c = Chains(listOf(root), floatArrayOf(0.1f, 0.1f))
+        val r = Run(c.avatar(listOf(spring(c.rootNode(0), radius = 0.03f))))
+        r.frame()
+        fun points(): List<Pair<Vec3, Float>> = ArrayList<Pair<Vec3, Float>>().also { out -> r.sim.forEachPoint(0) { p, radius -> out += p to radius } }
+        // 根元から先まで、点の位置と骨の半径
+        val rest = points()
+        assertEquals(3, rest.size)
+        for ((i, y) in listOf(0f, -0.1f, -0.2f).withIndex()) {
+            close(root + Vec3(0f, y, 0f), rest[i].first)
+            assertEquals(0.03f, rest[i].second, 1e-7f)
+        }
+        // 掴んで動かすと、今の位置（骨を書いたあとのノードの位置）を渡す
+        assertTrue(r.sim.grab(0, 2, root + Vec3(0.2f, 0f, 0f)))
+        repeat(20) { r.frame() }
+        val held = points()
+        for (k in 0..2) close(r.at(c.rootNode(0) + k), held[k].first)
+        assertTrue(held[2].first.x > root.x + 0.15f, "${held[2].first}")
+        // 止まった鎖は何も渡さない
+        r.skinner.resetToRest()
+        r.skinner.update()
+        r.sim.update(Placement.ORIGIN, SpringSimulator.STEP) { false }
+        assertTrue(points().isEmpty())
+    }
 }

@@ -1,6 +1,7 @@
 package net.reiga7953.keshin.mod.client
 
 import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
 import net.reiga7953.keshin.mod.network.GrabAction
 import net.reiga7953.keshin.mod.network.SpringGrabC2S
 import net.reiga7953.keshin.mod.network.SpringGrabS2C
@@ -12,9 +13,12 @@ import net.minecraft.client.CameraType
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.renderer.RenderPipelines
+import net.minecraft.gizmos.GizmoStyle
+import net.minecraft.gizmos.Gizmos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.level.ClipContext
 import net.minecraft.world.phys.HitResult
+import net.minecraft.world.phys.AABB
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.neoforge.client.event.InputEvent
 import java.util.Locale
@@ -32,6 +36,7 @@ import net.minecraft.world.phys.Vec3 as WorldVec3
  * - バニラは一人称でしか照準を描かないので、前から自分を見る視点（二人称）では G を押している間だけ照準を出す（[renderCrosshair]）。
  *   後ろから見る三人称はバニラと同じく出さない
  * - 掴んでいるか（掴めなかったときは、いちばん近い骨までの距離）をアクションバーに出す
+ * - 自分が掴んでいる間は、その揺れもの全体（根元から先までのすべての点と骨の太さ）を囲む白い線の箱を出す（[submitBox]。世界の軸に沿った箱）
  * - 掴む・動かす・離すはサーバーを通して、持ち主を見ている人へ伝わる。届いた操作は、その揺れものの許可（allowGrabbing・allowPosing）を確かめてから当てる
  */
 object SpringGrabs {
@@ -47,12 +52,22 @@ object SpringGrabs {
     /** 掴んでいる間、アクションバーの表示を出し直す間隔（tick。表示は 3 秒で消える） */
     private const val MESSAGE_TICKS = 40
 
+    /** 掴んでいる揺れものを囲む箱を、骨の太さの外へさらに広げる幅（m） */
+    private const val BOX_MARGIN = 0.02
+
+    /** 掴んでいる揺れものを囲む箱の線（白） */
+    private val BOX_STYLE = GizmoStyle.stroke(-1)
+
     private val CROSSHAIR = Identifier.withDefaultNamespace("hud/crosshair")
 
     private class Held(val owner: UUID, val hash: String, val spring: Int, val point: Int, val depth: Double, val offset: WorldVec3) {
         var target = Vec3.ZERO
         var sent = Vec3.ZERO
         var shownTicks = 0
+
+        /** 揺れものを囲む箱（世界の座標）と、それを作ったフレーム（[AvatarRenderHook.frame]） */
+        var box: AABB? = null
+        var boxFrame = -1L
     }
 
     private class Remote(var from: Vec3, var to: Vec3, var since: Long) {
@@ -220,6 +235,42 @@ object SpringGrabs {
         if (remotes.isEmpty()) return
         val now = System.nanoTime()
         for ((key, r) in remotes) if (key.first == owner) la.driver.springs.moveGrab(key.second, r.value(now))
+    }
+
+    /** アバターを動かしたあとに呼ぶ（AvatarRenderHook.pose）。自分が掴んでいる揺れものなら、囲む箱を今の点の位置で作る */
+    fun afterUpdate(owner: UUID, la: LoadedAvatar, where: Placement) {
+        val h = held ?: return
+        if (h.owner != owner || h.hash != la.hash) return
+        var minX = Double.POSITIVE_INFINITY
+        var minY = Double.POSITIVE_INFINITY
+        var minZ = Double.POSITIVE_INFINITY
+        var maxX = Double.NEGATIVE_INFINITY
+        var maxY = Double.NEGATIVE_INFINITY
+        var maxZ = Double.NEGATIVE_INFINITY
+        la.driver.springs.forEachPoint(h.spring) { p, radius ->
+            val w = toWorld(where, p)
+            val e = radius * where.scale + BOX_MARGIN
+            minX = minOf(minX, w.x - e)
+            minY = minOf(minY, w.y - e)
+            minZ = minOf(minZ, w.z - e)
+            maxX = maxOf(maxX, w.x + e)
+            maxY = maxOf(maxY, w.y + e)
+            maxZ = maxOf(maxZ, w.z + e)
+        }
+        if (minX > maxX) return
+        h.box = AABB(minX, minY, minZ, maxX, maxY, maxZ)
+        h.boxFrame = AvatarRenderHook.frame
+    }
+
+    /**
+     * 掴んでいる揺れものを囲む箱を出す（SubmitCustomGeometryEvent。世界を描くとき、バニラが Gizmo をまとめる直前）。
+     * このフレームに持ち主のアバターを動かしていなければ（画面の外など）出さない
+     */
+    fun submitBox() {
+        val h = held ?: return
+        val box = h.box ?: return
+        if (h.boxFrame != AvatarRenderHook.frame) return
+        Gizmos.cuboid(box, BOX_STYLE)
     }
 
     /** サーバーから届いた、ほかの人の操作 */

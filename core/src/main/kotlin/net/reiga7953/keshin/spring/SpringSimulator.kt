@@ -268,6 +268,14 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
     /** [spring] の骨が動かすメッシュの番号（点ごとのものを合わせたもの。クラスの説明の決め方） */
     fun meshesMovedBy(spring: Int): IntArray = chainOf.getOrNull(spring)?.allMeshes() ?: IntArray(0)
 
+    /**
+     * [spring] の点（根元も含む）の、直前の [update] の位置と骨の半径（どちらもモデル空間）。
+     * 掴んでいる揺れものを箱で囲むのに使う。動いていない鎖は何も渡さない
+     */
+    fun forEachPoint(spring: Int, out: (point: Vec3, radius: Float) -> Unit) {
+        chainOf.getOrNull(spring)?.forEachPoint(out)
+    }
+
     /** [spring] の点 [point]（骨の先）を掴み、[target]（モデル空間）へ動かし始める。掴めなければ偽 */
     fun grab(spring: Int, point: Int, target: Vec3): Boolean = chainOf.getOrNull(spring)?.grab(point, target) ?: false
 
@@ -557,6 +565,11 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         fun pickable(shown: ((Int) -> Boolean)?): Boolean = !grabbed && awake && (1 until size).any { selectable(it, shown) }
 
         fun allMeshes(): IntArray = meshes.flatMap { it.asIterable() }.distinct().sorted().toIntArray()
+
+        fun forEachPoint(out: (point: Vec3, radius: Float) -> Unit) {
+            if (!awake) return
+            for (k in 0 until size) out(pos[k], radius[k] * radiusScale)
+        }
 
         fun grab(point: Int, target: Vec3): Boolean {
             if (grabbed || point !in 1 until size || pinned[point]) return false

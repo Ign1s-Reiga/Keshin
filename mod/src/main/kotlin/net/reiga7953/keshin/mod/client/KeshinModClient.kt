@@ -25,6 +25,7 @@ import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent
 import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent
 import net.neoforged.neoforge.client.event.RenderFrameEvent
+import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent
 import net.neoforged.neoforge.common.NeoForge
 import org.lwjgl.glfw.GLFW
@@ -65,6 +66,8 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             WallMirrors.render(partialTick)
             HandContacts.poseSelf(partialTick)
         }
+        // 世界の描画で、プレイヤー（アバター）を出したあと。掴んでいる揺れものを囲む箱をここで Gizmo にする
+        bus.addListener(SubmitCustomGeometryEvent::class.java) { _ -> SpringGrabs.submitBox() }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
             ActionMenuController.tick()
             AvatarScreen.openOnKey()
