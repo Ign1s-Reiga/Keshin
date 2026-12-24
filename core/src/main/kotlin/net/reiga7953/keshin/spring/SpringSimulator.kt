@@ -428,7 +428,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         /** 骨（親の点から点 k まで）の今の長さ ÷ 元の長さ */
         private val ratio: FloatArray
 
-        /** 前の刻みの骨の向き（親の元の姿勢から見た向き）。stiffness で保つ */
+        /** 前の刻みの骨の向き（モデル空間。親が回っても回さない）。stiffness で保つ */
         private val held: Array<Vec3>
 
         /** 自分の・ほかの人の手と指・global のコライダーに当たるか（allowCollision。[touch] で決める） */
@@ -465,6 +465,10 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         private var grabPath = IntArray(0)
         private val onGrabPath: BooleanArray
         private val ikPos: Array<Vec3>
+
+        /** FABRIK で置いた姿勢での、骨（親の点から点まで）の長さと、点の向き（掴んでいる点の手前まで） */
+        private val ikLen: FloatArray
+        private val ikRot: Array<Quat>
         private val grabMovement = spring.grabMovement.value.coerceIn(0f, 1f)
 
         var posed = false
@@ -531,7 +535,11 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
             fun v(value: SpringValue, k: Int) = value.value * (value.curve?.let { Curves.evaluate(it, t[k]) } ?: 1f)
             val advanced = spring.integration == Integration.ADVANCED
             pull = FloatArray(size) { v(spring.pull, it).coerceIn(0f, 1f) }
-            keep = FloatArray(size) { v(if (advanced) spring.momentum else spring.spring, it).coerceIn(0f, 1f) }
+            // 1.0 の Advanced は、前の刻みからの動きを momentum × (1 － pull) だけ残す（Unity で測った決まり）
+            keep = FloatArray(size) {
+                val m = v(if (advanced) spring.momentum else spring.spring, it).coerceIn(0f, 1f)
+                if (advanced && spring.version == PhysBoneVersion.V1_0) m * (1f - v(spring.pull, it).coerceIn(0f, 1f)) else m
+            }
             stiffness = FloatArray(size) { if (advanced) v(spring.stiffness, it).coerceIn(0f, 1f) else 0f }
             gravity = FloatArray(size) { v(spring.gravity, it).coerceIn(-1f, 1f) }
             falloff = FloatArray(size) { v(spring.gravityFalloff, it).coerceIn(0f, 1f) }
@@ -566,6 +574,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
             lastPoint = last
             onGrabPath = BooleanArray(size)
             ikPos = Array(size) { Vec3.ZERO }
+            ikLen = FloatArray(size)
+            ikRot = Array(size) { Quat.IDENTITY }
             poseDir = Array(size) { Vec3.UP }
             poseRatio = FloatArray(size) { 1f }
             restAngle = FloatArray(size)
@@ -742,13 +752,15 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
                     prev[k] = anim[k]
                     ratio[k] = 1f
                     if (k == 0) continue
-                    held[k] = mul(scaleW[parent[k]], lt[k]).normalized()
+                    held[k] = (anim[k] - anim[parent[k]]).normalized().takeIf { it != Vec3.ZERO } ?: Vec3.UP
                     restAngle[k] = angle(anim[k] - anim[parent[k]], down)
                 }
             } else {
                 // 前のフレームからの動き。immobile の割合だけ、根元の親（world なら移動だけ）に付いていく
                 val follow = if (spring.immobileType == ImmobileType.ALL_MOTION) parentWorld * last.inverse() else turn
                 for (k in 1 until size) {
+                    val h = carry(pos[k] + held[k], free, follow, immobile[k]) - carry(pos[k], free, follow, immobile[k])
+                    if (h.length() > 1e-7f) held[k] = h.normalized()
                     pos[k] = carry(pos[k], free, follow, immobile[k])
                     prev[k] = carry(prev[k], free, follow, immobile[k])
                 }
@@ -839,51 +851,52 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
                 }
                 val base = base(p)
                 val len = segLen[k]
-                // ポーズしていれば、ポーズの向きと長さが元の姿勢の代わり
-                val restDir = if (posed) base.rotate(poseDir[k]).normalized() else base.rotate(mul(scaleW[p], lt[k])).normalized()
-                val rest = if (posed) len * poseRatio[k] else len
-                val cur = pos[k]
-                var next: Vec3
-                var length: Float
-                var fallback: Vec3
-                if (grabbing && onGrabPath[k]) {
-                    // 掴んでいる骨までの鎖: FABRIK の位置を目標に pull と spring で追い、grabMovement の割合だけ寄せる
-                    val goal = ikPos[k]
-                    next = lerp(cur + (cur - prev[k]) * keep[k] + (goal - cur) * pull[k], goal, grabMovement)
-                    next = limit(k, p, base, bp, next)
-                    length = (next - bp).length().coerceIn(len * (1f - squish[k]), len * (1f + stretch[k]))
-                    fallback = restDir
-                } else {
-                    // gravityFalloff: 置き直したときより重力に対して傾くほど、重力が戻る（90° で全部）。ポーズの間は重力が効かない
-                    val tilt = min(abs(angle(restDir, down) - restAngle[k]) / HALF_PI, 1f)
-                    val g = if (posed) 0f else gravity[k] * (1f - falloff[k] * (1f - tilt))
-                    // 1.1 の重力は、向かう先を下（負なら上）へ g の割合だけ倒す。1.0 は力として足す
-                    val targetDir = if (v11 && g != 0f) towards(restDir, if (g > 0f) down else -down, abs(g)) else restDir
-                    val target = bp + targetDir * rest
-                    next = cur + (cur - prev[k]) * keep[k] + (target - cur) * pull[k]
-                    if (!v11 && g != 0f) next += down * (g * len)
-                    // stiffness: 親から見た前の刻みの向きを、その割合だけ保つ（動きを抑える）
-                    if (stiffness[k] > 0f) next = lerp(next, bp + base.rotate(held[k]) * rest, stiffness[k])
-                    next = limit(k, p, base, bp, next)
-                    length = lengthAfterMotion(k, len * ratio[k], (next - bp).length(), rest)
-                    fallback = targetDir
+                // ポーズしていれば、ポーズの向きと長さが元の姿勢の代わり。掴んでいる骨までの鎖は、FABRIK で置いた姿勢での親の骨から見た向きと長さが代わり
+                var restDir = if (posed) base.rotate(poseDir[k]).normalized() else base.rotate(mul(scaleW[p], lt[k])).normalized()
+                var rest = if (posed) len * poseRatio[k] else len
+                val onPath = grabbing && onGrabPath[k]
+                if (onPath) {
+                    val ikDir = (ikPos[k] - ikPos[p]).normalized()
+                    if (ikDir != Vec3.ZERO) restDir = if (p == 0) ikDir else (rot(parent[p]) * ikRot[parent[p]].conjugate()).rotate(ikDir).normalized()
+                    rest = ikLen[k]
                 }
+                val cur = pos[k]
+                // gravityFalloff: 置き直したときより重力に対して傾くほど、重力が戻る（90° で全部）。ポーズの間と、掴んでいる骨までの鎖には重力が効かない
+                val tilt = min(abs(angle(restDir, down) - restAngle[k]) / HALF_PI, 1f)
+                val g = if (posed || onPath) 0f else gravity[k] * (1f - falloff[k] * (1f - tilt))
+                // 1.1 の重力は、向かう先を下（負なら上）へ g の割合だけ倒す。1.0 は力として足す
+                val targetDir = if (v11 && g != 0f) towards(restDir, if (g > 0f) down else -down, abs(g)) else restDir
+                val target = bp + targetDir * rest
+                var next = cur + (cur - prev[k]) * keep[k] + (target - cur) * pull[k]
+                if (!v11 && g != 0f) next += down * (g * len)
+                // stiffness: 前の刻みの骨の向き（親が回っても回さない）を保つ（動きを抑える）。動かした位置と前の向きの位置を 1 : stiffness で混ぜる（Unity で測った決まり）
+                if (stiffness[k] > 0f) next = lerp(next, bp + held[k] * rest, stiffness[k] / (1f + stiffness[k]))
+                next = limit(k, p, base, bp, next)
+                var length = lengthAfterMotion(k, len * ratio[k], (next - bp).length(), rest)
                 var d = (next - bp).normalized()
-                if (d == Vec3.ZERO) d = fallback
-                // 押し出したあと骨の長さに戻すと少し入り込むので、2 回繰り返す。押されて縮む（伸びる）ことは stretchMotion によらない
-                repeat(2) {
-                    val pushed = collide(k, p, bp, bp + d * length, length)
-                    val e = pushed - bp
+                if (d == Vec3.ZERO) d = targetDir
+                if (onPath && grabMovement > 0f) {
+                    // 掴んでいる骨までの鎖は、動かしたあと、上の向きと長さの位置へ grabMovement の割合だけ寄せて、長さを収め直す
+                    val q = limit(k, p, base, bp, lerp(bp + d * length, bp + restDir * rest, grabMovement))
+                    val e = q - bp
                     val el = e.length()
                     if (el > 1e-7f) {
                         d = e * (1f / el)
                         length = el.coerceIn(len * (1f - squish[k]), len * (1f + stretch[k]))
                     }
                 }
+                // 押し出すのは 1 刻みに 1 回（長さに戻すと少し入り込むが、VRChat も同じ）。押されて縮む（伸びる）ことは stretchMotion によらない
+                val pushed = collide(k, p, bp, bp + d * length, length)
+                val e = pushed - bp
+                val el = e.length()
+                if (el > 1e-7f) {
+                    d = e * (1f / el)
+                    length = el.coerceIn(len * (1f - squish[k]), len * (1f + stretch[k]))
+                }
                 prev[k] = cur
                 pos[k] = bp + d * length
                 ratio[k] = if (len > 0f) length / len else 1f
-                held[k] = base.conjugate().rotate(d)
+                held[k] = d
             }
         }
 
@@ -913,7 +926,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
             val root = pos[0]
             for (i in 0 until LENGTH_LAG) lengthTargets[i] = lengthTargets[i + 1]
             lengthTargets[LENGTH_LAG] = grabTarget
-            val total = (lengthTargets[0] - root).length().coerceIn(lo, hi)
+            val total = ((if (grabMovement >= 1f) lengthTargets[0] else grabTarget) - root).length().coerceIn(lo, hi)
             val lengths = FloatArray(n + 1)
             for (i in 1..n) {
                 val k = path[i]
@@ -936,7 +949,18 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
                 for (i in 1..n) pts[i] = toward(pts[i - 1], pts[i], lengths[i], -Vec3.UP)
                 if ((pts[n] - grabTarget).length() < margin) break
             }
-            for (i in path.indices) ikPos[path[i]] = pts[i]
+            for (i in path.indices) {
+                ikPos[path[i]] = pts[i]
+                ikLen[path[i]] = lengths[i]
+            }
+            // その姿勢での点の向き（rot と同じく、元の姿勢の向きから次の点への向きへ回したもの）
+            for (i in 0 until n) {
+                val j = path[i]
+                val ikBase = (if (j == 0) parentRot else ikRot[parent[j]]) * lr[j]
+                val restDir = ikBase.rotate(mul(scaleW[j], lt[path[i + 1]])).normalized()
+                val now = (pts[i + 1] - pts[i]).normalized()
+                ikRot[j] = if (restDir != Vec3.ZERO && now != Vec3.ZERO) (Quat.fromTo(restDir, now) * ikBase).normalized() else ikBase
+            }
         }
 
         /**
@@ -979,7 +1003,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
                 val fixed = bp + d * (segLen[k] * ratio[k])
                 prev[k] += fixed - pos[k]
                 pos[k] = fixed
-                held[k] = base.conjugate().rotate(d)
+                held[k] = d
             }
         }
 
@@ -1023,7 +1047,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         /**
          * コライダーから押し出す。骨は親から点までのカプセル（コライダーが bonesAsSphere なら点の球）。
          * 親の端がもうコライダーの中にあるとき（髪の根元が頭の中にあるなど）は、骨を回しても抜けないので、点の球だけで見る。
-         * 平面は、骨の長さを保ったまま、先が平面の上に出るところまで骨を回す
+         * 骨の途中が当たったときも、当たったところを押し出す分だけ点を動かす。
+         * insideBounds（内側に閉じ込める）は、点の球だけを見て、芯からの距離をコライダーの半径 － 点の半径までにする（点の半径のほうが大きければ芯の反対側まで）。
+         * どれも Unity で測った決まり。平面は、骨の長さを保ったまま、先が平面の上に出るところまで骨を回す
          */
         private fun collide(k: Int, p: Int, bp: Vec3, next: Vec3, len: Float): Vec3 {
             var q = next
@@ -1037,9 +1063,18 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
                     continue
                 }
                 val collider = avatar.springs.colliders[colliders[c]]
+                if (collider.insideBounds) {
+                    val core = shapeA[c] + (shapeB[c] - shapeA[c]) * closest(q, q, shapeA[c], shapeB[c]).second
+                    val away = q - core
+                    val dist = away.length()
+                    val most = shapeRadius[c] - r
+                    if (dist <= most) continue
+                    q = if (dist > 1e-6f) core + away * (most / dist) else core
+                    continue
+                }
                 val rootCore = shapeA[c] + (shapeB[c] - shapeA[c]) * closest(bp, bp, shapeA[c], shapeB[c]).second
                 val rootDist = (bp - rootCore).length()
-                val rootStuck = if (collider.insideBounds) rootDist > shapeRadius[c] - rootR else rootDist < shapeRadius[c] + rootR
+                val rootStuck = rootDist < shapeRadius[c] + rootR
                 var s = 1f
                 var t = closest(q, q, shapeA[c], shapeB[c]).second
                 if (!collider.bonesAsSphere && !rootStuck) {
@@ -1051,18 +1086,10 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
                 val core = shapeA[c] + (shapeB[c] - shapeA[c]) * t
                 val away = point - core
                 val dist = away.length()
-                val push = if (!collider.insideBounds) {
-                    val least = shapeRadius[c] + r
-                    if (dist >= least) continue
-                    val n = if (dist > 1e-6f) away * (1f / dist) else (q - bp).normalized().takeIf { it != Vec3.ZERO } ?: Vec3.UP
-                    n * (least - dist)
-                } else {
-                    val most = max(shapeRadius[c] - r, 0f)
-                    if (dist <= most) continue
-                    away * (-(dist - most) / dist)
-                }
-                // 骨の途中が当たったときは、点を大きめに動かして当たったところを押し出す（2 倍まで）
-                q += push * (1f / max(s, 0.5f))
+                val least = shapeRadius[c] + r
+                if (dist >= least) continue
+                val n = if (dist > 1e-6f) away * (1f / dist) else (q - bp).normalized().takeIf { it != Vec3.ZERO } ?: Vec3.UP
+                q += n * (least - dist)
             }
             // 手と指・global のコライダー（allowCollision が許すものだけ）
             if (touchSelf) for (cap in selfCapsules) q = pushOut(bp, q, r, rootR, cap)

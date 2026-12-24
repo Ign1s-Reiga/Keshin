@@ -50,10 +50,13 @@ class SpringGrabTest {
         grabMovement: Float = 1f,
         snap: Boolean = false,
         colliders: IntArray = IntArray(0),
+        integration: Integration = Integration.SIMPLIFIED,
+        stiffness: Float = 0f,
+        falloff: Float = 0f,
     ) = Spring(
         name = "s$root", version = version, root = root, ignore = IntArray(0), endpoint = null, multiChild = MultiChild.IGNORE,
-        integration = Integration.SIMPLIFIED, pull = value(pull), spring = value(keep), momentum = value(keep),
-        stiffness = value(0f), gravity = value(gravity), gravityFalloff = value(0f), immobile = value(0f),
+        integration = integration, pull = value(pull), spring = value(keep), momentum = value(keep),
+        stiffness = value(stiffness), gravity = value(gravity), gravityFalloff = value(falloff), immobile = value(0f),
         immobileType = ImmobileType.ALL_MOTION, limit = null, radius = value(radius, radiusCurve), allowCollision = Permission.ALL, colliders = colliders,
         stretchMotion = value(motion), maxStretch = value(stretch), maxSquish = value(squish), allowGrabbing = Permission.ALL,
         allowPosing = Permission.ALL, grabMovement = value(grabMovement), snapToHand = snap, parameter = null, isAnimated = false,
@@ -123,6 +126,65 @@ class SpringGrabTest {
         assertTrue((expected - actual).length() < eps, "期待 $expected、実際 $actual")
 
     private val root = Vec3(0f, 1.5f, 0f)
+
+    /** 根元のノード（0 番、(0, 0, 0)）から、[bones] の局所の位置で 1 本ずつつないだ鎖（点 k はノード k） */
+    private fun line(bones: List<Vec3>, s: Spring): Avatar {
+        val parents = (0..bones.size).map { it - 1 }
+        val rests = listOf(Transform(Vec3.ZERO)) + bones.map { Transform(it) }
+        val nodes = parents.indices.map { i -> Node("n$i", parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i], -1) }
+        return Avatar(
+            AvatarMeta("t", "t", "t", true, 1.6f), nodes, IntArray(nodes.size) { it },
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+            Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY, Springs(listOf(s), emptyList()),
+        )
+    }
+
+    @Test
+    fun grabMovementBelowOneMovesTheChainTheWayVrchatDoes() {
+        // Unity で測った値（11・12・13 回目）。1.0・Advanced・pull 0.08 の鎖の先を掴み、目標を [move] だけ動かして置いたままにする。
+        // Unity では掴んだ次のフレームから骨が動くので、Unity の n フレーム目を Keshin の n − 1 フレーム目と比べる。点は根元から（Unity の x を反転）
+        val straight = { n: Int -> List(n) { Vec3(0f, -0.1f, 0f) } }
+        val bent = listOf(Vec3(0.003313f, 0.034221f, 0.037862f), Vec3(0.002982f, -0.038007f, 0.034091f))
+        class Case(
+            val name: String, val bones: List<Vec3>, val move: Vec3, val checks: Map<Int, List<Vec3>>, val movement: Float = 0.01f, val stretch: Float = 0f,
+            val gravity: Float = 0f, val falloff: Float = 0f, val stiffness: Float = 0f, val eps: Float = 2e-5f,
+        )
+        fun p(y: Float, z: Float) = Vec3(0f, y, z)
+        val far = mapOf(2 to listOf(p(-0.099852f, 0.005433f), p(-0.199753f, 0.000979f)), 40 to listOf(p(-0.081030f, 0.058602f), p(-0.168452f, 0.107155f)))
+        for (c in listOf(
+            Case("near", straight(2), Vec3(0f, 0f, 0.05f), mapOf(2 to listOf(p(-0.099999f, 0.000425f), p(-0.199956f, 0.003370f)), 40 to listOf(p(-0.099432f, 0.010640f), p(-0.194419f, 0.041906f)))),
+            Case("far", straight(2), Vec3(0f, 0f, 0.15f), far),
+            // 掴んでいる鎖には重力が効かない
+            Case("farGravity", straight(2), Vec3(0f, 0f, 0.15f), far, gravity = 0.3f),
+            Case("nearHalf", straight(2), Vec3(0f, 0f, 0.05f), mapOf(2 to listOf(p(-0.099967f, 0.002576f), p(-0.197872f, 0.022936f))), movement = 0.5f),
+            Case("farStretchHalf", straight(2), Vec3(0f, 0f, 0.15f), mapOf(2 to listOf(p(-0.094129f, 0.035663f), p(-0.193955f, 0.041560f)), 20 to listOf(p(-0.088f, 0.066f), p(-0.176f, 0.132f))), movement = 0.5f, stretch = 0.1f, eps = 5e-5f),
+            Case("one", straight(1), Vec3(0f, 0f, 0.15f), mapOf(2 to listOf(p(-0.099705f, 0.007679f)), 40 to listOf(p(-0.057755f, 0.081635f)))),
+            Case("three", straight(3), Vec3(0f, 0f, 0.2f), mapOf(8 to listOf(p(-0.096204f, 0.027292f), p(-0.195758f, 0.017864f), p(-0.294292f, 0.000799f)))),
+            Case("stiffness", straight(2), Vec3(0f, 0f, 0.15f), mapOf(6 to listOf(p(-0.098189f, 0.018946f), p(-0.197907f, 0.011436f))), stiffness = 0.3f),
+            // SELESTIA の Grabbing_L と同じ形と値（くの字に曲がった 2 本、伸びる、重力と stiffness）
+            Case(
+                "bentAll", bent, Vec3(0f, -0.03f, 0.05f),
+                mapOf(6 to listOf(Vec3(0.003449f, 0.019318f, 0.047663f), Vec3(0.008177f, 0.004681f, 0.096640f))), stretch = 0.1f, gravity = 0.03f, falloff = 1f, stiffness = 0.08f, eps = 1.5e-4f,
+            ),
+        )) {
+            val s = spring(
+                0, version = PhysBoneVersion.V1_0, integration = Integration.ADVANCED, pull = 0.08f, gravity = c.gravity, falloff = c.falloff, stiffness = c.stiffness,
+                stretch = c.stretch, grabMovement = c.movement,
+            )
+            val r = Run(line(c.bones, s))
+            repeat(60) { r.frame() }
+            val n = c.bones.size
+            assertTrue(r.sim.grab(0, n, r.at(n) + c.move), c.name)
+            for (f in 1..c.checks.keys.max() - 1) {
+                r.frame()
+                val expected = c.checks[f + 1] ?: continue
+                for ((i, e) in expected.withIndex()) {
+                    val a = r.at(i + 1)
+                    assertTrue((e - a).length() < c.eps, "${c.name} の Unity の ${f + 1} フレーム目の点 ${i + 1}: 期待 $e、実際 $a")
+                }
+            }
+        }
+    }
 
     @Test
     fun aColliderOnTheBoneOfAnotherSpringIsOneFrameBehind() {

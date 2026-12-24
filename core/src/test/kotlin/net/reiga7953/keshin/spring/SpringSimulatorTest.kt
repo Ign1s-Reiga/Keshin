@@ -213,6 +213,74 @@ class SpringSimulatorTest {
         assertEquals(1, sim.globalCapsules().size)
     }
 
+    /**
+     * 0 番（(0, 0, 0)、[turn] フレーム目から x の周りに 30° 回る）の下の 1 番を根元に、下へ 0.1 m の骨を [bones] 本つなぐ（点 k はノード k + 1）。
+     * [ball] があれば 0 番の下の最後のノードに付けたコライダー（位置は [ballAt]）。Unity と同じく 1 フレーム目は置き直すだけ
+     */
+    private fun unityRun(s: Spring, bones: Int, frames: Int, turn: Int = Int.MAX_VALUE, ball: SpringCollider? = null, ballAt: Vec3 = Vec3.ZERO): List<List<Vec3>> {
+        val parents = mutableListOf(-1, 0)
+        val rests = mutableListOf(Transform(Vec3.ZERO), Transform(Vec3.ZERO))
+        repeat(bones) { parents += parents.size - 1; rests += Transform(Vec3(0f, -0.1f, 0f)) }
+        if (ball != null) { parents += 0; rests += Transform(ballAt) }
+        val nodes = parents.indices.map { i -> Node("n$i", parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i], -1) }
+        val a = Avatar(
+            AvatarMeta("t", "t", "t", true, 1.6f), nodes, IntArray(nodes.size) { it },
+            emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+            Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY, Springs(listOf(s), listOfNotNull(ball)),
+        )
+        val skinner = Skinner(a)
+        val sim = SpringSimulator(a, skinner)
+        val turned = Transform(Vec3.ZERO, Quat.axisAngle(Vec3(1f, 0f, 0f), Math.toRadians(30.0).toFloat()))
+        return List(frames) { f ->
+            skinner.resetToRest()
+            if (f >= turn) skinner.pose[0] = turned
+            skinner.update()
+            sim.update(Placement.ORIGIN, SpringSimulator.STEP)
+            skinner.update()
+            (1..bones).map { skinner.at(it + 1) }
+        }
+    }
+
+    @Test
+    fun collidersPushTheWayVrchatDoes() {
+        // Unity で測った値（11・12 回目）。根元 (0, 0, 0) から下へ 0.1 m の骨 1 本（1.0・pull 0.08）と、ノードに付けた球のコライダー。
+        // 1 刻みに 1 回だけ押し、長さに戻す。外へ押すときは、骨の途中が当たっても当たったところを押す分だけ先を動かす。
+        // 内側に閉じ込めるときは先の点だけを見て、芯からの距離を「コライダーの半径 － 骨の半径」（負なら芯の反対側）までにする（根元が中にあっても）
+        class Case(val name: String, val big: Float, val r: Float, val center: Vec3, val inside: Boolean, val sphere: Boolean, val checks: Map<Int, Vec3>)
+        fun p(y: Float, z: Float) = Vec3(0f, y, z)
+        for (c in listOf(
+            Case("reach", 0.05f, 0.01f, p(-0.1f, 0.06f), true, false, mapOf(2 to p(-0.098058f, 0.019612f), 10 to p(-0.097988f, 0.019957f))),
+            Case("bigger", 0.03f, 0.04f, p(-0.1f, 0.06f), true, false, mapOf(2 to p(-0.081923f, 0.057346f), 30 to p(-0.085044f, 0.052608f))),
+            Case("rootInside", 0.05f, 0.01f, p(-0.03f, 0.03f), true, false, mapOf(2 to p(-0.097799f, 0.020864f), 30 to p(-0.083914f, 0.054392f))),
+            Case("rootDeepInside", 0.08f, 0.01f, p(0f, 0.03f), true, false, mapOf(2 to p(-0.098930f, 0.014586f), 20 to p(-0.077891f, 0.062713f))),
+            Case("outsideTip", 0.05f, 0.01f, p(-0.1f, 0.03f), false, true, mapOf(2 to p(-0.095783f, -0.028735f), 20 to p(-0.095486f, -0.029706f))),
+            Case("outsideCapsule", 0.05f, 0.01f, p(-0.07f, 0.04f), false, false, mapOf(2 to p(-0.098058f, -0.019612f), 20 to p(-0.095509f, -0.029632f))),
+        )) {
+            val ball = SpringCollider("ball", 3, ColliderShape.SPHERE, c.big, 0f, Vec3.ZERO, Quat.IDENTITY, c.inside, c.sphere, false)
+            val s = spring(1, integration = Integration.ADVANCED, pull = 0.08f, radius = c.r, colliders = intArrayOf(0))
+            val frames = unityRun(s, 1, c.checks.keys.max(), ball = ball, ballAt = c.center)
+            for ((f, e) in c.checks) close(e, frames[f - 1][0], 2e-5f)
+        }
+    }
+
+    @Test
+    fun stiffnessKeepsTheDirectionInTheWorldAndMomentumLeavesOutThePull() {
+        // Unity で測った値（15・16 回目）。根元の親を x の周りに 30° 回したあとの、1.0・Advanced・pull 0.08 の骨（下へ 0.1 m）。
+        // stiffness は、動かした位置と前の刻みの向き（親が回っても回さない）の位置を 1 : stiffness で混ぜる。前の刻みからの動きは momentum × (1 － pull) だけ残す
+        class Case(val name: String, val bones: Int, val stiffness: Float, val keep: Float, val checks: Map<Int, List<Vec3>>)
+        fun p(y: Float, z: Float) = Vec3(0f, y, z)
+        for (c in listOf(
+            Case("stiffness", 1, 0.3f, 0f, mapOf(1 to listOf(p(-0.099952f, -0.003101f)), 24 to listOf(p(-0.091820f, -0.039611f)))),
+            Case("momentum", 1, 0f, 0.5f, mapOf(2 to listOf(p(-0.099534f, -0.009645f)), 24 to listOf(p(-0.086899f, -0.049483f)))),
+            Case("both", 1, 0.3f, 0.5f, mapOf(2 to listOf(p(-0.099746f, -0.007130f)), 24 to listOf(p(-0.088735f, -0.046110f)))),
+            Case("bothTwo", 2, 0.3f, 0.5f, mapOf(6 to listOf(p(-0.097552f, -0.021992f), p(-0.197442f, -0.017299f)), 24 to listOf(p(-0.088735f, -0.046110f), p(-0.184186f, -0.075928f)))),
+        )) {
+            val s = spring(1, integration = Integration.ADVANCED, pull = 0.08f, keep = c.keep, stiffness = c.stiffness)
+            val frames = unityRun(s, c.bones, 30 + c.checks.keys.max(), turn = 30)
+            for ((f, expected) in c.checks) for ((i, e) in expected.withIndex()) close(e, frames[29 + f][i], 2e-5f)
+        }
+    }
+
     @Test
     fun endpointLetsTheLastBoneTurn() {
         // 子のない骨（Hair2）だけの揺れものは、仮の骨を足したときだけ向きが変わる
