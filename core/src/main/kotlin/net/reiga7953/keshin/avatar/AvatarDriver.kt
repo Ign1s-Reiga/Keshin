@@ -54,12 +54,14 @@ class AvatarDriver(val avatar: Avatar) {
     val hands = HandShapes(avatar, rig, library[MotionSlot.IDLE])
     val poses = LyingPoses(avatar)
     val gimmicks = GimmickRuntime(avatar)
-    val springs = SpringSimulator(avatar, skinned.skinner)
 
     /** 揺れものごとの PhysBone のパラメーター（[SPRING_SUFFIXES] の順）のギミックの番号。名前の頭が無いか、どれもギミックに無ければ null */
     private val springParams: Array<IntArray?> = Array(avatar.springs.springs.size) { i ->
         avatar.springs.springs[i].parameter?.let { p -> SPRING_SUFFIXES.map { gimmicks.paramIndexOf(p + it) }.toIntArray() }?.takeIf { ix -> ix.any { it >= 0 } }
     }
+
+    /** メッシュを動かさない揺れものは、PhysBone のパラメーターでギミックを動かすものだけ掴める */
+    val springs = SpringSimulator(avatar, skinned.skinner) { i -> springParams[i] != null }
     val constraints = ConstraintSolver(avatar, skinned.skinner)
 
     /** 持ち物を付ける場所。[update] の後の姿勢で読む */

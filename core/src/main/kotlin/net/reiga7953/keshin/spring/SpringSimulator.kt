@@ -77,8 +77,9 @@ class SpringCapsule(val a: Vec3, val b: Vec3, val radius: Float)
  * 掴む骨を選ぶとき（[pick]・[gap]）は、見えるメッシュを動かす骨だけに絞れる。骨（親の点から点 k まで）が動かすメッシュは、
  * 点 k のノードとその下のノード、親の点のノードの、どれかに頂点の重みがあるメッシュと、そのノードに付いたスキンの無いメッシュ
  * （Keshin の決め方。部品を持つ物体が見えていても、骨が動かすメッシュが隠れている揺れものは掴めない）。
+ * 鎖のどの骨もメッシュを動かさない揺れものは、[drivesGimmick] が真のとき（PhysBone のパラメーターでギミックを動かすもの。マシュマロ PB の胸など）だけ掴める。
  */
-class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) {
+class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, private val drivesGimmick: (Int) -> Boolean = { false }) {
     private val chains: List<Chain>
 
     /** springs.json の番号の順の鎖（骨が 1 本も無い揺れものは null） */
@@ -232,7 +233,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
 
     /**
      * 光線（[origin] から [direction] へ [length]）と交わる骨のうち、光線との距離がいちばん短いものを選ぶ（同じなら springs.json の先のもの）。
-     * 骨は、両端の点の半径の先細りのカプセルで、どちらかの端の半径が 0 の骨と、ほかの人が掴んでいる鎖は選ばない。
+     * 骨は、両端の点の半径の先細りのカプセル。根元の端の半径が 0 の骨は先の点を中心にした先の点の半径の球で、先の端の半径が 0 の骨と、ほかの人が掴んでいる鎖は選ばない。
      * [allowed] は選んでよい揺れもの（springs.json の番号）。[shown] を渡すと、それが真になるメッシュ（メッシュの番号）を動かす骨だけを選ぶ。
      * どれもモデル空間で、直前の [update] の位置で調べる
      */
@@ -390,6 +391,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
         /** 点ごとの、その点までの骨が動かすメッシュの番号（クラスの説明の決め方。根元の 0 番は空） */
         private val meshes: Array<IntArray>
 
+        /** 鎖のどの骨もメッシュを動かさない */
+        private val bare: Boolean
+
         /** 掴んでいる点。掴んでいなければ -1 */
         private var grabPoint = -1
         private var grabTarget = Vec3.ZERO
@@ -513,6 +517,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
                 ownMeshes[node[parent[k]]]?.let { bits.or(it) }
                 bits.stream().toArray()
             }
+            bare = meshes.all { it.isEmpty() }
         }
 
         /** このフレームは動かさない。次に動かすときは点を置き直す */
@@ -523,10 +528,24 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             onGrabPath.fill(false)
         }
 
-        /** 点 k までの骨を選べるか。親に付いて動く点と、どちらかの端の半径が 0 の骨は選ばない。[shown] があれば見えるメッシュを動かす骨だけ */
+        /**
+         * 点 k までの骨を選べるか。親に付いて動く点と、先（点 k）の半径が 0 の骨は選ばない（根元側だけ 0 の骨は、点 k の球として選ぶ。[pick]）。
+         * [shown] があれば見えるメッシュを動かす骨だけ（鎖がメッシュを 1 つも動かさないなら、ギミックを動かす揺れものだけ）
+         */
         private fun selectable(k: Int, shown: ((Int) -> Boolean)?): Boolean {
-            if (pinned[k] || radius[parent[k]] * radiusScale <= 0f || radius[k] * radiusScale <= 0f) return false
-            return shown == null || meshes[k].any { shown(it) }
+            if (pinned[k] || radius[k] * radiusScale <= 0f) return false
+            if (shown == null) return true
+            if (bare) return drivesGimmick(index)
+            return meshes[k].any { shown(it) }
+        }
+
+        /**
+         * 点 k までの骨の、掴むときの形の根元側の端と、その半径。根元の点の半径が 0 なら、点 k を中心にした点 k の半径の球
+         * （根元から点 k までの先細りの形にはならない。VRChat を Unity で動かして測った決まり）
+         */
+        private fun grabStart(k: Int): Pair<Vec3, Float> {
+            val r0 = radius[parent[k]] * radiusScale
+            return if (r0 > 0f) pos[parent[k]] to r0 else pos[k] to radius[k] * radiusScale
         }
 
         fun pick(a: Vec3, b: Vec3, shown: ((Int) -> Boolean)?): SpringPick? {
@@ -534,12 +553,11 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             var best: SpringPick? = null
             for (k in 1 until size) {
                 if (!selectable(k, shown)) continue
-                val p = parent[k]
-                val r0 = radius[p] * radiusScale
+                val (from, r0) = grabStart(k)
                 val r1 = radius[k] * radiusScale
-                val (s, t) = closest(a, b, pos[p], pos[k])
+                val (s, t) = closest(a, b, from, pos[k])
                 val onRay = a + (b - a) * s
-                val onBone = pos[p] + (pos[k] - pos[p]) * t
+                val onBone = from + (pos[k] - from) * t
                 val d = (onRay - onBone).length()
                 if (d >= r0 + (r1 - r0) * t) continue
                 if (best == null || d < best.distance) best = SpringPick(index, k, onRay, if (spring.snapToHand) Vec3.ZERO else pos[k] - onRay, d)
@@ -552,11 +570,10 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner) 
             var best = Float.POSITIVE_INFINITY
             for (k in 1 until size) {
                 if (!selectable(k, shown)) continue
-                val p = parent[k]
-                val r0 = radius[p] * radiusScale
+                val (from, r0) = grabStart(k)
                 val r1 = radius[k] * radiusScale
-                val (s, t) = closest(a, b, pos[p], pos[k])
-                val d = (a + (b - a) * s - (pos[p] + (pos[k] - pos[p]) * t)).length() - (r0 + (r1 - r0) * t)
+                val (s, t) = closest(a, b, from, pos[k])
+                val d = (a + (b - a) * s - (from + (pos[k] - from) * t)).length() - (r0 + (r1 - r0) * t)
                 if (d < best) best = d
             }
             return best

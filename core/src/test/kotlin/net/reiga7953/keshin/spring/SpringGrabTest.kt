@@ -101,9 +101,9 @@ class SpringGrabTest {
         }
     }
 
-    private class Run(a: Avatar) {
+    private class Run(a: Avatar, drivesGimmick: (Int) -> Boolean = { false }) {
         val skinner = Skinner(a)
-        val sim = SpringSimulator(a, skinner)
+        val sim = SpringSimulator(a, skinner, drivesGimmick)
 
         /** 1 フレーム = 1 刻み */
         fun frame(where: Placement = Placement.ORIGIN) {
@@ -362,6 +362,24 @@ class SpringGrabTest {
     }
 
     @Test
+    fun aChainThatMovesNoMeshIsGrabbableOnlyWhenItDrivesTheGimmick() {
+        // 鎖 0 はメッシュ 0 を動かし、鎖 1 は何も動かさない（マシュマロ PB の Grabbing_L のような、パラメーターでギミックを動かす揺れもの）
+        val c = Chains(listOf(root, root + Vec3(-0.3f, 0f, 0f)), floatArrayOf(0.1f, 0.1f))
+        val a = c.avatar(listOf(spring(c.rootNode(0)), spring(c.rootNode(1))), skinned = listOf(c.rootNode(0) + 1))
+        val shown = { _: Int -> true }
+        val back = Vec3(0f, 0f, -1f)
+        for (drives in listOf(false, true)) {
+            val r = Run(a) { it == 1 && drives }
+            r.frame()
+            r.frame()
+            assertEquals(if (drives) 1 else null, r.sim.pick(root + Vec3(-0.3f, -0.15f, 1f), back, 10f, shown = shown)?.spring, "ギミックを動かす: $drives")
+            assertEquals(drives, r.sim.pickable(1, shown))
+            // shown を渡さなければ、今までどおりどちらも選ぶ
+            assertEquals(1, r.sim.pick(root + Vec3(-0.3f, -0.15f, 1f), back, 10f)?.spring)
+        }
+    }
+
+    @Test
     fun forEachPointGivesTheChainAsItIsNow() {
         val c = Chains(listOf(root), floatArrayOf(0.1f, 0.1f))
         val r = Run(c.avatar(listOf(spring(c.rootNode(0), radius = 0.03f))))
@@ -385,5 +403,35 @@ class SpringGrabTest {
         r.skinner.update()
         r.sim.update(Placement.ORIGIN, SpringSimulator.STEP) { false }
         assertTrue(points().isEmpty())
+    }
+
+    @Test
+    fun aBoneWhoseRootEndHasNoRadiusIsGrabbedAsASphereAroundItsTip() {
+        // Unity で測った値（p8b・p8c・p8d）。長さ 0.1 の骨 2 本（点 1 は根元の 0.1 下、点 2 は 0.2 下）、半径 0.04、+x から −x への光線。
+        // 根元側の端の半径が 0 の骨は、先の点のまわりの半径 0.04 の球になり（骨の途中は掴めない。先より先も掴める）、先の端の半径が 0 の骨は何も無い
+        val half = floatArrayOf(0.5f, 0f, 2f, 2f, 1f, 1f, 2f, 2f)
+        val end = floatArrayOf(0f, 1f, -2f, -2f, 0.5f, 0f, -2f, -2f)
+        val mid = floatArrayOf(0f, 1f, -2f, -2f, 0.5f, 0f, 0f, 0f, 1f, 1f, 2f, 2f)
+        val c = Chains(listOf(root), floatArrayOf(0.1f, 0.1f))
+        for ((name, curve) in listOf("half" to half, "end" to end, "mid" to mid)) {
+            val r = Run(c.avatar(listOf(spring(c.rootNode(0), radius = 0.04f, radiusCurve = curve))))
+            r.frame()
+            r.frame()
+            fun pick(y: Float, z: Float) = r.sim.pick(root + Vec3(1f, y, z), Vec3(-1f, 0f, 0f), 10f)
+            // 測った「掴める z のいちばん大きな値」。−1 は掴めない
+            val largest = when (name) {
+                "end" -> listOf(0.03f, 0.001f, -0.001f, -0.05f, -0.099f, -0.101f, -0.15f, -0.199f, -0.225f).map { it to -1f }
+                else -> listOf(0.03f to -1f, -0.001f to -1f, -0.05f to -1f, -0.099f to -1f, -0.101f to -1f, -0.15f to -1f, -0.175f to 0.0305f, -0.199f to 0.0395f, -0.201f to 0.0395f, -0.225f to 0.0305f, -0.24f to -1f)
+            }
+            for ((y, z) in largest) {
+                if (z < 0f) {
+                    assertNull(pick(y, 0.0005f), "$name y $y")
+                    continue
+                }
+                assertEquals(2, pick(y, z)?.point, "$name y $y z $z")
+                assertNull(pick(y, z + 0.001f), "$name y $y z ${z + 0.001f}")
+            }
+            if (name != "end") close(Vec3(0f, -0.025f, -0.0005f), assertNotNull(pick(-0.175f, 0.0005f)).offset)
+        }
     }
 }

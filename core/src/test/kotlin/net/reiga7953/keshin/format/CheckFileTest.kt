@@ -8,6 +8,7 @@ import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.anim.MotionLibrary
 import net.reiga7953.keshin.anim.MotionPlayer
 import net.reiga7953.keshin.anim.MotionSlot
+import net.reiga7953.keshin.avatar.AvatarDriver
 import net.reiga7953.keshin.constraint.ConstraintSolver
 import net.reiga7953.keshin.gimmick.GimmickRuntime
 import net.reiga7953.keshin.humanoid.HumanBone
@@ -41,7 +42,11 @@ import kotlin.test.assertTrue
  * 動く揺れものが当たるコライダーのうち、最初の状態で隠れているノードに付いたものの数も出す
  * （コライダーの部品を持つ物体はファイルに無いので、Keshin ではそのまま当たる）。
  * 自分が掴める揺れもの（allowGrabbing が自分を許し、太さのある骨があるもの）の数と、そのうち見えるメッシュを動かす骨が無いため Mod では掴めないもの
- * （骨が動かす隠れたメッシュと一緒に）も出す。
+ * （骨が動かす隠れたメッシュと一緒に。メッシュを 1 つも動かさない揺れものは、Mod と同じく PhysBone のパラメーターがギミックにあれば掴める）も出す。
+ * `-Dkeshin.springInfo=<名前の一部>,<名前の一部>…` を足すと、揺れものの名前か、根元とその下のノードの名前にどれかを含む揺れものごとに、
+ * 最初の状態で動くか、許可、半径、点の数、掴めるか（見えるメッシュで絞る前と後）、骨が動かすメッシュと見えるか、
+ * 先の点を前（+Z）から通る光線で Mod と同じく選んだ揺れものと点を出す。
+ * 名前にどれかを含むノードを動かすコンストレイント（種類と元のノード）と、そのノードに頂点の重みがあるメッシュも出す。
  * コンストレイントがあれば、初期姿勢のまま解いたときに、動かすノードが初期姿勢からどれだけずれるかを出す
  * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
  * アバター自身のモーションがあれば、状態ごとに Mod と同じ流し方で 2 秒動かし、足首の高さ（いちばん低いところ）と腰の高さの幅を出す
@@ -89,9 +94,11 @@ class CheckFileTest {
         val frames = int("simulate", 0)
         if (frames <= 0) return
         val skinner = Skinner(a)
-        val sim = SpringSimulator(a, skinner)
-        val solver = ConstraintSolver(a, skinner)
         val gimmick = GimmickRuntime(a).also { it.update(0f) }
+        // Mod と同じく、メッシュを動かさない揺れものは PhysBone のパラメーターがギミックにあるものだけ掴める
+        val drives = { i: Int -> a.springs.springs[i].parameter?.let { p -> AvatarDriver.SPRING_SUFFIXES.any { gimmick.paramIndexOf(p + it) >= 0 } } == true }
+        val sim = SpringSimulator(a, skinner, drives)
+        val solver = ConstraintSolver(a, skinner)
         val active = { i: Int -> gimmick.springEnabled(i) && gimmick.nodeShown(a.springs.springs[i].owner) }
         val constraintActive = { i: Int -> gimmick.constraintEnabled(i) && gimmick.nodeShown(a.constraints.list[i].owner) }
         println("揺れもの: ギミックの最初の状態で動くもの ${a.springs.springs.indices.count(active)} / ${a.springs.springs.size}")
@@ -146,6 +153,54 @@ class CheckFileTest {
             val meshes = sim.meshesMovedBy(s)
             val what = if (meshes.isEmpty()) "動かすメッシュ無し" else "動かすメッシュ " + meshes.take(4).joinToString("、") { "「${a.nodes[a.meshes[it].node].name}」" } + if (meshes.size > 4) " など ${meshes.size} 個" else ""
             println("  「${a.springs.springs[s].name}」: $what")
+        }
+        val wanted = System.getProperty("keshin.springInfo")?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        if (wanted.isNotEmpty()) {
+            println("揺れものの詳しい様子（${wanted.joinToString("・")}）:")
+            fun named(n: Int) = wanted.any { a.nodes[n].name.contains(it, ignoreCase = true) }
+            val namedNodes = a.nodes.indices.filter(::named)
+            fun under(n: Int, root: Int): Boolean {
+                var k = n
+                while (k >= 0) {
+                    if (k == root) return true
+                    k = a.nodes[k].parent
+                }
+                return false
+            }
+            for ((i, s) in a.springs.springs.withIndex()) {
+                val root = a.nodes[s.root].name
+                if (wanted.none { s.name.contains(it, ignoreCase = true) } && namedNodes.none { under(it, s.root) }) continue
+                var points = 0
+                sim.forEachPoint(i) { _, _ -> points++ }
+                val meshes = sim.meshesMovedBy(i)
+                val moved = if (meshes.isEmpty()) "無し" else meshes.joinToString("、") { "「${a.nodes[a.meshes[it].node].name}」${if (gimmick.meshVisible(it)) "見える" else "隠れている"}" }
+                val curve = s.radius.curve?.let { "、曲線あり" } ?: ""
+                println(
+                    "  $i「${s.name}」根元「$root」持ち主「${a.nodes[s.owner].name}」: 部品 ${if (gimmick.springEnabled(i)) "有効" else "無効"}、持ち主 ${if (gimmick.nodeShown(s.owner)) "表示" else "隠れている"}、" +
+                        "動いた点 $points、allowGrabbing ${s.allowGrabbing}、allowPosing ${s.allowPosing}、半径 ${s.radius.value}$curve、" +
+                        "掴める（絞る前 ${sim.pickable(i)}・絞った後 ${sim.pickable(i) { m -> gimmick.meshVisible(m) }}）、骨が動かすメッシュ $moved",
+                )
+                var tip: Vec3? = null
+                sim.forEachPoint(i) { p, _ -> tip = p }
+                tip?.let { t ->
+                    val hit = sim.pick(t + Vec3(0f, 0f, 0.6f), Vec3(0f, 0f, -1f), 10f, { k -> a.springs.springs[k].allowGrabbing.allows(true) }) { m -> gimmick.meshVisible(m) }
+                    println("    先の点 ${point(t)} を前から: " + (hit?.let { h -> "「${a.springs.springs[h.spring].name}」の点 ${h.point}" } ?: "何も掴めない"))
+                }
+            }
+            for (c in a.constraints.list) {
+                if (!named(c.node)) continue
+                println("  コンストレイント「${c.name}」${c.type}: 動かすノード「${a.nodes[c.node].name}」、元 " + c.sources.joinToString("、") { "「${a.nodes[it.node].name}」(${it.weight})" })
+            }
+            for (n in namedNodes) {
+                val weighted = a.meshes.indices.filter { m ->
+                    val mesh = a.meshes[m]
+                    val skin = a.skins.getOrNull(mesh.skin) ?: return@filter false
+                    val j = skin.joints.indexOf(n)
+                    j >= 0 && mesh.primitives.any { p -> val jo = p.joints; val w = p.weights; jo != null && w != null && jo.indices.any { jo[it] == j && w[it] > 0f } }
+                }
+                if (weighted.isEmpty()) continue
+                println("  ノード「${a.nodes[n].name}」に重みがあるメッシュ: " + weighted.joinToString("、") { "「${a.nodes[a.meshes[it].node].name}」${if (gimmick.meshVisible(it)) "見える" else "隠れている"}" })
+            }
         }
         for (n in constrained.sortedByDescending { moved[it] }.take(8)) {
             println("  コンストレイントで動くノード ${a.nodes[n].name}: 初期姿勢からいちばん離れた距離 ${"%.4f".format(moved[n])} m")
