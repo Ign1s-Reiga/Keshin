@@ -23,6 +23,8 @@ class Gimmick(
     val disabledSprings: IntArray = IntArray(0),
     /** 最初は無効なコンストレイント（constraints.json の中の番号。Unity で部品が無効で、FX のクリップで有効にできるもの） */
     val disabledConstraints: IntArray = IntArray(0),
+    /** 最初は無効なコライダー（springs.json の colliders の中の番号。Unity で部品が無効で、FX のクリップで有効にできるもの） */
+    val disabledColliders: IntArray = IntArray(0),
 ) {
     fun paramIndex(name: String): Int = parameters.indexOfFirst { it.name == name }
 
@@ -98,6 +100,25 @@ enum class TrackKind {
 
     /** コンストレイントの source の重み。target はコンストレイントの番号、component は source の番号 */
     CONSTRAINT_SOURCE_WEIGHT,
+
+    /** コライダーの有効・無効（部品の m_Enabled）。target はコライダーの番号（springs.json の colliders）、値は 0 か 1 */
+    COLLIDER_ENABLED,
+
+    /**
+     * 揺れものの allowCollision（手と指・global のコライダーに当たるか）。target は揺れものの番号、
+     * 値は [Permission] の番号（[SpringCollisionCode]: 0 が NONE、1 が ALL、2 が SELF、3 が OTHERS）
+     */
+    SPRING_COLLISION,
+}
+
+/** [TrackKind.SPRING_COLLISION] の値と [Permission] の対応（gimmick.json の値） */
+object SpringCollisionCode {
+    private val BY_CODE = arrayOf(Permission.NONE, Permission.ALL, Permission.SELF, Permission.OTHERS)
+
+    /** 0～3 でなければ null */
+    fun permission(code: Int): Permission? = BY_CODE.getOrNull(code)
+
+    fun code(p: Permission): Int = BY_CODE.indexOf(p)
 }
 
 /**

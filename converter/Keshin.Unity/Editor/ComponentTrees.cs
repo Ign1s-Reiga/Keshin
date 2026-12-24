@@ -18,7 +18,7 @@ namespace Keshin.Unity
     /// 木の形は tools/unity-export の書き出しスクリプトが書く JSON と同じ（値は Unity の座標系のまま。右手系への直しは Keshin.Format がする）。
     /// VRChat SDK の型は参照せず、シリアライズされた欄を名前で読む。
     /// canShow を渡すと、隠れている物体でもそれが真なら（FX のクリップで出せるなら）表示中として書く。
-    /// canEnable を渡すと、無効な PhysBone やコンストレイントでもそれが真なら（FX のクリップで有効にできるなら）canEnable を書く
+    /// canEnable を渡すと、無効な PhysBone・コライダー・コンストレイントでもそれが真なら（FX のクリップで有効にできるなら）canEnable を書く
     /// </summary>
     internal static class ComponentTrees
     {
@@ -35,10 +35,10 @@ namespace Keshin.Unity
         };
 
         /// <summary>
-        /// <paramref name="components"/> を渡すと、木の springs と同じ順に PhysBone の部品を入れる。
+        /// <paramref name="components"/> を渡すと、木の springs と同じ順に PhysBone の部品を入れる（<paramref name="colliderComponents"/> には colliders と同じ順にコライダーの部品）。
         /// アバター記述子の手と指のコライダーも入れる（Automatic のものは記述子の値を埋め直すので、<paramref name="avatar"/> は書き出し用の複製を渡す）
         /// </summary>
-        public static Tree Springs(GameObject avatar, Func<GameObject, bool>? canShow = null, Func<Behaviour, bool>? canEnable = null, List<MonoBehaviour>? components = null)
+        public static Tree Springs(GameObject avatar, Func<GameObject, bool>? canShow = null, Func<Behaviour, bool>? canEnable = null, List<MonoBehaviour>? components = null, List<MonoBehaviour>? colliderComponents = null)
         {
             var springs = new List<MonoBehaviour>();
             var colliders = new List<MonoBehaviour>();
@@ -54,8 +54,9 @@ namespace Keshin.Unity
             var springList = new List<object?>();
             foreach (var c in springs) springList.Add(Spring(avatar.transform, c, colliderIndex, canShow, canEnable));
             components?.AddRange(springs);
+            colliderComponents?.AddRange(colliders);
             var colliderList = new List<object?>();
-            foreach (var c in colliders) colliderList.Add(Collider(avatar.transform, c, canShow));
+            foreach (var c in colliders) colliderList.Add(Collider(avatar.transform, c, canShow, canEnable));
             var tree = new Tree { ["format"] = UnitySprings.Format, ["version"] = 1, ["springs"] = springList, ["colliders"] = colliderList };
             if (Hands(avatar) is { } hands) tree["handColliders"] = hands;
             return tree;
@@ -161,7 +162,7 @@ namespace Keshin.Unity
             return o;
         }
 
-        private static Tree Collider(Transform avatar, MonoBehaviour c, Func<GameObject, bool>? canShow)
+        private static Tree Collider(Transform avatar, MonoBehaviour c, Func<GameObject, bool>? canShow, Func<Behaviour, bool>? canEnable)
         {
             var so = new SerializedObject(c);
             SerializedProperty P(string name) => Prop(so, name, "コライダー");
@@ -171,6 +172,7 @@ namespace Keshin.Unity
             {
                 ["name"] = c.gameObject.name,
                 ["enabled"] = c.enabled,
+                ["canEnable"] = !c.enabled && canEnable != null && canEnable(c),
                 ["active"] = Active(c.gameObject, canShow),
                 ["node"] = TransformPaths.OrOutside(root != null ? root : c.transform, avatar),
                 ["shapeType"] = Int(P("shapeType")),

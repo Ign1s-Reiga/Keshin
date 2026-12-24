@@ -190,6 +190,30 @@ class SpringSimulatorTest {
     }
 
     @Test
+    fun collidersTheGimmickTurnsOffDoNotPush() {
+        // collidersPushTheStrandOut と同じ球。無効の間は髪がまっすぐ垂れ、次の update から押し出す。global のものはほかの人にも渡さない
+        val ball = SpringCollider("ball", 0, ColliderShape.SPHERE, 0.05f, 0f, Vec3(0f, 0.32f, 0.03f), Quat.IDENTITY, false, true, true)
+        val a = avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.5f, colliders = intArrayOf(0))), listOf(ball))
+        val skinner = Skinner(a)
+        val sim = SpringSimulator(a, skinner)
+        var on = false
+        sim.colliderEnabled = { on }
+        fun frames(n: Int) = repeat(n) {
+            skinner.resetToRest()
+            skinner.update()
+            sim.update(Placement.ORIGIN, 0.02f)
+            skinner.update()
+        }
+        frames(200)
+        close(Vec3(0f, 1.3f, 0f), skinner.at(3))
+        assertTrue(sim.globalCapsules().isEmpty())
+        on = true
+        frames(200)
+        assertTrue((skinner.at(3) - Vec3(0f, 1.32f, 0.03f)).length() >= 0.05f - 1e-3f, "${skinner.at(3)}")
+        assertEquals(1, sim.globalCapsules().size)
+    }
+
+    @Test
     fun endpointLetsTheLastBoneTurn() {
         // 子のない骨（Hair2）だけの揺れものは、仮の骨を足したときだけ向きが変わる
         val without = run(avatar(forward, listOf(spring(3, gravity = 1f, keep = 0.3f))), 200)
@@ -371,7 +395,9 @@ class SpringSimulatorTest {
      * [squishRun] と同じ髪と 4 番 Ball に、手のコライダー（Ball に付けた半径 0.05 の球）を付ける。
      * [others] はほかのプレイヤーのコライダーとして、フレームごとに渡す
      */
-    private fun handRun(s: Spring, hands: List<HandCollider>, ballY: (Int) -> Float, others: (Int) -> List<SpringCapsule>, frames: Int): Pair<List<Float>, SpringSimulator> {
+    private fun handRun(
+        s: Spring, hands: List<HandCollider>, ballY: (Int) -> Float, others: (Int) -> List<SpringCapsule>, frames: Int, setup: (SpringSimulator) -> Unit = {},
+    ): Pair<List<Float>, SpringSimulator> {
         val parents = listOf(-1, 0, 1, 2, -1)
         val rests = listOf(Transform(Vec3(0f, 1f, 0f)), Transform(Vec3(0f, 0.5f, 0f)), Transform(down), Transform(down), Transform(Vec3(0f, -5f, 0f)))
         val nodes = parents.indices.map { i -> Node(listOf("Hips", "HairRoot", "Hair1", "Hair2", "Ball")[i], parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i], -1) }
@@ -382,6 +408,7 @@ class SpringSimulatorTest {
         )
         val skinner = Skinner(a)
         val sim = SpringSimulator(a, skinner)
+        setup(sim)
         val lengths = ArrayList<Float>()
         for (f in 0 until frames) {
             skinner.resetToRest()
@@ -412,6 +439,17 @@ class SpringSimulatorTest {
         assertEquals(0.08f, theirs(Permission.OTHERS), 1e-4f)
         assertEquals(0.1f, theirs(Permission.SELF), 1e-4f)
         assertEquals(0.1f, theirs(Permission.NONE), 1e-4f)
+    }
+
+    @Test
+    fun allowCollisionFromTheGimmickWinsOverTheFile() {
+        // handsPushSpringsThatAllowThem と同じ手。springs.json では ALL でも、ギミックが NONE にした間は当たらず、ALL に戻すと次の update から当たる
+        val hand = listOf(HandCollider("handL", 4, 0.05f, 0.1f, Vec3.ZERO, Quat.IDENTITY))
+        var p = Permission.NONE
+        val s = spring(1, version = PhysBoneVersion.V1_1, pull = 0.2f, keep = 0.2f, radius = 0.02f, stretch = 1f, squish = 0.5f, allowCollision = Permission.ALL)
+        val lengths = handRun(s, hand, { f -> if (f == 60) { p = Permission.ALL }; 1.25f }, { emptyList() }, 120) { sim -> sim.allowCollision = { p } }.first
+        assertEquals(0.1f, lengths[59], 1e-4f)
+        assertEquals(0.08f, lengths.last(), 1e-4f)
     }
 
     @Test

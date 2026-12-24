@@ -60,7 +60,7 @@ public class GimmickWriterTest
     [Fact]
     public void WritesTheNamesOfEveryKind()
     {
-        Assert.Equal(new[] { "active", "rendererEnabled", "morph", "material", "position", "rotation", "euler", "scale", "springEnabled", "constraintEnabled", "constraintWeight", "constraintSourceWeight" },
+        Assert.Equal(new[] { "active", "rendererEnabled", "morph", "material", "position", "rotation", "euler", "scale", "springEnabled", "constraintEnabled", "constraintWeight", "constraintSourceWeight", "colliderEnabled", "springCollision" },
             Enum.GetValues<TrackKind>().Select(GimmickWriter.KindName));
         Assert.Equal(new[] { "if", "ifNot", "greater", "less", "equals", "notEqual" }, Enum.GetValues<ConditionMode>().Select(GimmickWriter.ModeName));
         Assert.Equal(new[] { "button", "toggle", "subMenu", "twoAxis", "fourAxis", "radial" }, Enum.GetValues<ControlType>().Select(GimmickWriter.ControlName));
@@ -116,6 +116,24 @@ public class GimmickWriterTest
         g.Clips.Add(on);
         Assert.Equal(
             """{"disabled":["2-plate"],"disabledSprings":[0],"clips":[{"name":"On","length":0,"tracks":[{"kind":"springEnabled","node":"1-tip","spring":0,"keys":[0,1,null,null]}]}]}""",
+            Encoding.UTF8.GetString(GimmickWriter.Write(a)));
+    }
+
+    [Fact]
+    public void WritesDisabledCollidersAfterDisabledSpringsAndTheColliderOrSpringOfATrack()
+    {
+        var a = TestAvatars.TwoBone();
+        a.Springs.Springs.Add(new Spring("Hair", PhysBoneVersion.V1_1, 0) { Owner = 1 });
+        a.Springs.Colliders.Add(new SpringCollider("Grab", 2, ColliderShape.Sphere));
+        var g = a.Gimmick;
+        g.DisabledSprings.Add(0);
+        g.DisabledColliders.Add(0);
+        var on = new AnimClip("On", 0f);
+        on.Tracks.Add(new Track(TrackKind.ColliderEnabled, 2, new[] { 0f, 1f, Inf, Inf }) { Collider = 0 });
+        on.Tracks.Add(new Track(TrackKind.SpringCollision, 1, new[] { 0f, 0f, Inf, Inf }) { Spring = 0 });
+        g.Clips.Add(on);
+        Assert.Equal(
+            """{"disabledSprings":[0],"disabledColliders":[0],"clips":[{"name":"On","length":0,"tracks":[{"kind":"colliderEnabled","node":"2-plate","collider":0,"keys":[0,1,null,null]},{"kind":"springCollision","node":"1-tip","spring":0,"keys":[0,0,null,null]}]}]}""",
             Encoding.UTF8.GetString(GimmickWriter.Write(a)));
     }
 

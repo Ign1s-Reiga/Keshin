@@ -20,6 +20,9 @@ namespace Keshin.Format.Model
         /// <summary>最初は無効なコンストレイント（<see cref="ConstraintSet.Constraints"/> の中の位置。Unity で部品が無効で、FX のクリップで有効にできるもの）</summary>
         public List<int> DisabledConstraints { get; } = new List<int>();
 
+        /// <summary>最初は無効なコライダー（<see cref="SpringSet.Colliders"/> の中の位置。Unity で部品が無効で、FX のクリップで有効にできるもの）</summary>
+        public List<int> DisabledColliders { get; } = new List<int>();
+
         public List<AvatarParameter> Parameters { get; } = new List<AvatarParameter>();
         public List<AnimClip> Clips { get; } = new List<AnimClip>();
 
@@ -36,8 +39,8 @@ namespace Keshin.Format.Model
 
         /// <summary>何もなければ gimmick.json を書かない</summary>
         public bool IsEmpty =>
-            Hidden.Count == 0 && Disabled.Count == 0 && DisabledSprings.Count == 0 && DisabledConstraints.Count == 0 && Parameters.Count == 0 && Clips.Count == 0 && Layers.Count == 0 && Menus.Count == 0 && Expressions.Count == 0
-            && Poses == null;
+            Hidden.Count == 0 && Disabled.Count == 0 && DisabledSprings.Count == 0 && DisabledConstraints.Count == 0 && DisabledColliders.Count == 0 && Parameters.Count == 0 && Clips.Count == 0 && Layers.Count == 0
+            && Menus.Count == 0 && Expressions.Count == 0 && Poses == null;
     }
 
     /// <summary>
@@ -161,6 +164,17 @@ namespace Keshin.Format.Model
 
         /// <summary>コンストレイントの source の重み。<see cref="Track.Component"/> は source の番号（constraints.json の sources の中の位置）</summary>
         ConstraintSourceWeight,
+
+        /// <summary>
+        /// コライダーの有効・無効（部品の m_Enabled）。<see cref="Track.Collider"/> のコライダーを、そのノード（コライダーを付けるノード、<see cref="SpringCollider.Node"/>）で切り替える。値は 0 か 1
+        /// </summary>
+        ColliderEnabled,
+
+        /// <summary>
+        /// 揺れものの allowCollision（手と指・global のコライダーに当たるか）。<see cref="Track.Spring"/> の揺れものを、そのノード（揺れものの <see cref="Spring.Owner"/>）で切り替える。
+        /// 値は 0 が none、1 が all、2 が self、3 が others（Unity の False・True と、Other を相手の絞り込みで決めたもの）
+        /// </summary>
+        SpringCollision,
     }
 
     /// <summary>
@@ -193,11 +207,14 @@ namespace Keshin.Format.Model
         /// <summary>成分。位置・オイラー角・拡縮は 0～2、回転は 0～3。ほかは -1</summary>
         public int Component { get; set; } = -1;
 
-        /// <summary>揺れものの番号（<see cref="SpringSet.Springs"/> の中の位置）。<see cref="TrackKind.SpringEnabled"/> だけ。ほかは -1</summary>
+        /// <summary>揺れものの番号（<see cref="SpringSet.Springs"/> の中の位置）。<see cref="TrackKind.SpringEnabled"/>・<see cref="TrackKind.SpringCollision"/> だけ。ほかは -1</summary>
         public int Spring { get; set; } = -1;
 
         /// <summary>コンストレイントの番号（<see cref="ConstraintSet.Constraints"/> の中の位置）。コンストレイントの種類だけ。ほかは -1</summary>
         public int Constraint { get; set; } = -1;
+
+        /// <summary>コライダーの番号（<see cref="SpringSet.Colliders"/> の中の位置）。<see cref="TrackKind.ColliderEnabled"/> だけ。ほかは -1</summary>
+        public int Collider { get; set; } = -1;
 
         public float[] Keys { get; set; }
     }

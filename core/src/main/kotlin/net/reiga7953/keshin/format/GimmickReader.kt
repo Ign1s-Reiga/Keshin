@@ -19,6 +19,9 @@ import net.reiga7953.keshin.model.ParamType
 import net.reiga7953.keshin.model.PoseItem
 import net.reiga7953.keshin.model.Poses
 import net.reiga7953.keshin.model.Spring
+import net.reiga7953.keshin.model.SpringCollider
+import net.reiga7953.keshin.model.SpringCollisionCode
+import net.reiga7953.keshin.model.Springs
 import net.reiga7953.keshin.model.Track
 import net.reiga7953.keshin.model.TrackKind
 import net.reiga7953.keshin.model.Transition
@@ -35,14 +38,15 @@ import kotlin.math.round
 internal object GimmickReader {
     const val SOURCE = "gimmick.json"
 
-    fun read(bytes: ByteArray, glb: GlbModel, iconCount: Int, springs: List<Spring>, constraints: List<Constraint>, limits: KeshinLimits): Gimmick =
-        GimmickParser(glb, iconCount, springs, constraints, limits).parse(StrictJson.parse(bytes, SOURCE))
+    fun read(bytes: ByteArray, glb: GlbModel, iconCount: Int, springs: Springs, constraints: List<Constraint>, limits: KeshinLimits): Gimmick =
+        GimmickParser(glb, iconCount, springs.springs, springs.colliders, constraints, limits).parse(StrictJson.parse(bytes, SOURCE))
 }
 
 private class GimmickParser(
     private val glb: GlbModel,
     private val iconCount: Int,
     private val springs: List<Spring>,
+    private val colliders: List<SpringCollider>,
     private val constraints: List<Constraint>,
     private val limits: KeshinLimits,
 ) {
@@ -65,6 +69,9 @@ private class GimmickParser(
         val disabledConstraints = o.arrayOrNull("disabledConstraints")?.let { arr ->
             arr.indexArray(constraints.size, "コンストレイント").also { it.requireDistinct(arr.path, "コンストレイント") }
         } ?: IntArray(0)
+        val disabledColliders = o.arrayOrNull("disabledColliders")?.let { arr ->
+            arr.indexArray(colliders.size, "コライダー").also { it.requireDistinct(arr.path, "コライダー") }
+        } ?: IntArray(0)
         val parameters = readParameters(o)
         paramCount = parameters.size
         val clipArray = o.arrayOrNull("clips")?.limit(limits.maxClips, "アニメーション")
@@ -82,7 +89,7 @@ private class GimmickParser(
             )
         } ?: emptyList()
         val poses = o.objOrNull("poses")?.let { readPoses(it, parameters) }
-        return Gimmick(hidden, parameters, clips, layers, menus, expressions, disabled, poses, disabledSprings, disabledConstraints)
+        return Gimmick(hidden, parameters, clips, layers, menus, expressions, disabled, poses, disabledSprings, disabledConstraints, disabledColliders)
     }
 
     private fun readPoses(p: JsonObject, parameters: List<AvatarParameter>): Poses {
@@ -139,7 +146,7 @@ private class GimmickParser(
         val kindName = t.string("kind")
         val node = t.namedRef("node", glb.nodeNames, "ノード")
         val why = "kind が $kindName のとき"
-        val extra = mutableListOf("morph", "slot", "materials", "component", "spring", "constraint")
+        val extra = mutableListOf("morph", "slot", "materials", "component", "spring", "constraint", "collider")
         var target = node
         var component = -1
         var materials: IntArray? = null
@@ -167,11 +174,17 @@ private class GimmickParser(
                 component = t.int("component", 0..3)
                 extra -= "component"
             }
-            TrackKind.SPRING_ENABLED -> {
+            TrackKind.SPRING_ENABLED, TrackKind.SPRING_COLLISION -> {
                 target = t.index("spring", springs.size, "揺れもの")
                 val owner = springs[target].owner
                 if (owner != node) reject("${t.at("node")} のノード $node 番は、揺れもの $target 番「${springs[target].name}」の部品を持つノード（$owner 番）ではありません")
                 extra -= "spring"
+            }
+            TrackKind.COLLIDER_ENABLED -> {
+                target = t.index("collider", colliders.size, "コライダー")
+                val c = colliders[target]
+                if (c.node != node) reject("${t.at("node")} のノード $node 番は、コライダー $target 番「${c.name}」を付けるノード（${c.node} 番）ではありません")
+                extra -= "collider"
             }
             TrackKind.CONSTRAINT_ENABLED, TrackKind.CONSTRAINT_WEIGHT, TrackKind.CONSTRAINT_SOURCE_WEIGHT -> {
                 target = t.index("constraint", constraints.size, "コンストレイント")
@@ -193,7 +206,8 @@ private class GimmickParser(
             val v = keys[i]
             val where = keysArray.at(i)
             when (kind) {
-                TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.SPRING_ENABLED, TrackKind.CONSTRAINT_ENABLED -> if (v != 0f && v != 1f) reject("$where の値 $v は 0 か 1 にします")
+                TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.SPRING_ENABLED, TrackKind.CONSTRAINT_ENABLED, TrackKind.COLLIDER_ENABLED -> if (v != 0f && v != 1f) reject("$where の値 $v は 0 か 1 にします")
+                TrackKind.SPRING_COLLISION -> if (v != round(v) || SpringCollisionCode.permission(v.toInt()) == null) reject("$where の値 $v は 0～3（0 が none、1 が all、2 が self、3 が others）にします")
                 TrackKind.MORPH -> if (v !in 0f..1f) reject("$where の値 $v は 0〜1 にします")
                 TrackKind.CONSTRAINT_WEIGHT -> if (v !in 0f..1f) reject("$where の値 $v は 0〜1 にします")
                 TrackKind.MATERIAL -> {
@@ -294,6 +308,8 @@ private class GimmickParser(
             "constraintEnabled" to TrackKind.CONSTRAINT_ENABLED,
             "constraintWeight" to TrackKind.CONSTRAINT_WEIGHT,
             "constraintSourceWeight" to TrackKind.CONSTRAINT_SOURCE_WEIGHT,
+            "colliderEnabled" to TrackKind.COLLIDER_ENABLED,
+            "springCollision" to TrackKind.SPRING_COLLISION,
         )
         val CONDITION_MODES = mapOf(
             "if" to ConditionMode.IF, "ifNot" to ConditionMode.IF_NOT,

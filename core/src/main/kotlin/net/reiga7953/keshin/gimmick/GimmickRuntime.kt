@@ -10,11 +10,14 @@ import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.ConditionMode
 import net.reiga7953.keshin.model.Motion
 import net.reiga7953.keshin.model.ParamType
+import net.reiga7953.keshin.model.Permission
+import net.reiga7953.keshin.model.SpringCollisionCode
 import net.reiga7953.keshin.model.TrackKind
 import net.reiga7953.keshin.model.Transition
 import net.reiga7953.keshin.skin.Skinner
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /**
  * アバターのギミック（FX レイヤー）を再生する。Unity の Animator の動きを、よく使われる範囲で真似る。
@@ -46,6 +49,9 @@ class GimmickRuntime(val avatar: Avatar) {
 
     /** 最初に有効なコンストレイント（gimmick.json の disabledConstraints にないもの） */
     private val constraintByDefault = BooleanArray(avatar.constraints.list.size) { true }.also { a -> for (c in gimmick.disabledConstraints) a[c] = false }
+
+    /** 最初に有効なコライダー（gimmick.json の disabledColliders にないもの） */
+    private val colliderByDefault = BooleanArray(avatar.springs.colliders.size) { true }.also { a -> for (c in gimmick.disabledColliders) a[c] = false }
 
     /** シェイプキーの通し番号順の最初の重み */
     private val morphDefaults = FloatArray(avatar.morphCount).also { out ->
@@ -118,7 +124,7 @@ class GimmickRuntime(val avatar: Avatar) {
     /** 表示や差し替えのような離散値（混ぜずに、半分を超えた側を採る） */
     private val discrete = BooleanArray(props.size) {
         when (props[it].kind) {
-            TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.MATERIAL, TrackKind.SPRING_ENABLED, TrackKind.CONSTRAINT_ENABLED -> true
+            TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.MATERIAL, TrackKind.SPRING_ENABLED, TrackKind.CONSTRAINT_ENABLED, TrackKind.COLLIDER_ENABLED, TrackKind.SPRING_COLLISION -> true
             else -> false
         }
     }
@@ -136,6 +142,8 @@ class GimmickRuntime(val avatar: Avatar) {
         TrackKind.CONSTRAINT_ENABLED -> if (constraintByDefault[p.target]) 1f else 0f
         TrackKind.CONSTRAINT_WEIGHT -> avatar.constraints.list[p.target].weight
         TrackKind.CONSTRAINT_SOURCE_WEIGHT -> avatar.constraints.list[p.target].sources[p.component].weight
+        TrackKind.COLLIDER_ENABLED -> if (colliderByDefault[p.target]) 1f else 0f
+        TrackKind.SPRING_COLLISION -> SpringCollisionCode.code(avatar.springs.springs[p.target].allowCollision).toFloat()
     }
 
     /** 対象（ノード・シェイプキー・プリミティブ・揺れもの・コンストレイント）の番号から値の番号。曲線が無ければ -1 */
@@ -149,6 +157,8 @@ class GimmickRuntime(val avatar: Avatar) {
     private val springProp = lookup(TrackKind.SPRING_ENABLED, avatar.springs.springs.size)
     private val constraintProp = lookup(TrackKind.CONSTRAINT_ENABLED, avatar.constraints.list.size)
     private val constraintWeightProp = lookup(TrackKind.CONSTRAINT_WEIGHT, avatar.constraints.list.size)
+    private val colliderProp = lookup(TrackKind.COLLIDER_ENABLED, avatar.springs.colliders.size)
+    private val collisionProp = lookup(TrackKind.SPRING_COLLISION, avatar.springs.springs.size)
 
     /** コンストレイントの番号 → source の番号 → 値の番号。曲線が無ければ -1（曲線を持たないコンストレイントは null） */
     private val sourceWeightProp: Array<IntArray?> = arrayOfNulls<IntArray>(avatar.constraints.list.size).also { out ->
@@ -451,6 +461,19 @@ class GimmickRuntime(val avatar: Avatar) {
     fun constraintEnabled(constraint: Int): Boolean {
         val p = constraintProp[constraint]
         return if (p >= 0) values[p] > 0.5f else constraintByDefault[constraint]
+    }
+
+    /** コライダー（springs.json の colliders の番号）の部品が有効か。コライダーを付けるノードが隠れているかは見ない */
+    fun colliderEnabled(collider: Int): Boolean {
+        val p = colliderProp[collider]
+        return if (p >= 0) values[p] > 0.5f else colliderByDefault[collider]
+    }
+
+    /** 揺れもの（springs.json の番号）の allowCollision。曲線が無ければ springs.json の値 */
+    fun springCollision(spring: Int): Permission {
+        val p = collisionProp[spring]
+        if (p < 0) return avatar.springs.springs[spring].allowCollision
+        return SpringCollisionCode.permission(values[p].roundToInt()) ?: avatar.springs.springs[spring].allowCollision
     }
 
     /**

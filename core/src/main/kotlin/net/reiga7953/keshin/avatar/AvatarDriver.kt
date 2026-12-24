@@ -60,8 +60,11 @@ class AvatarDriver(val avatar: Avatar) {
         avatar.springs.springs[i].parameter?.let { p -> SPRING_SUFFIXES.map { gimmicks.paramIndexOf(p + it) }.toIntArray() }?.takeIf { ix -> ix.any { it >= 0 } }
     }
 
-    /** メッシュを動かさない揺れものは、PhysBone のパラメーターでギミックを動かすものだけ掴める */
-    val springs = SpringSimulator(avatar, skinned.skinner) { i -> springParams[i] != null }
+    /** メッシュを動かさない揺れものは、PhysBone のパラメーターでギミックを動かすものだけ掴める。コライダーの有効と allowCollision はギミックで切り替える */
+    val springs = SpringSimulator(avatar, skinned.skinner) { i -> springParams[i] != null }.also {
+        it.colliderEnabled = gimmicks::colliderEnabled
+        it.allowCollision = gimmicks::springCollision
+    }
     val constraints = ConstraintSolver(avatar, skinned.skinner)
 
     /** 持ち物を付ける場所。[update] の後の姿勢で読む */

@@ -240,6 +240,31 @@ public class SpringsImportTest
         Assert.Contains(warnings, w => w.Contains("部品を持つ物体が glb に見つからない PhysBone 1 個は、根元が部品を持つものとしました（「LostOwner（Wing）」）"));
     }
 
+    /// <summary>FX で有効にできる無効なコライダーは、最初は無効として入れ、読んだ並びの番号から入れた番号を返す</summary>
+    [Fact]
+    public void KeepsCollidersThatFxCanEnable()
+    {
+        var later = Collider("Later", "Head", enabled: false);
+        later["canEnable"] = true;
+        var hair = PhysBone("Hair", "Spine/Head");
+        hair["colliders"] = TestGltf.Ints(0, 1, 2);
+        var source = Parse(new JsonArray(hair), new JsonArray(Collider("Off", "Spine", enabled: false), later, Collider("Head", "Head")));
+        Assert.True(source.Colliders[1].CanEnable);
+        Assert.False(source.Colliders[2].CanEnable);
+        var avatar = new Avatar();
+        var nodes = new[] { "Hips", "Spine", "Head" };
+        foreach (var n in nodes) avatar.Nodes.Add(new Node(n));
+        var warnings = new List<string>();
+        UnitySprings.Apply(source, avatar, path => Array.IndexOf(nodes, path.Split('/').Last()), warnings, out var colliders);
+
+        Assert.Equal(new[] { -1, 0, 1 }, colliders);
+        Assert.Equal(new[] { "Later", "Head" }, avatar.Springs.Colliders.Select(c => c.Name));
+        Assert.Equal(new[] { 0, 1 }, avatar.Springs.Springs[0].Colliders);
+        Assert.Equal(new[] { 0 }, avatar.Gimmick.DisabledColliders);
+        Assert.Contains(warnings, w => w.Contains("FX のクリップで有効にするコライダー 1 個は、最初は無効として入れました（「Later」）"));
+        Assert.Contains(warnings, w => w.Contains("コライダーへの参照 1 個を外しました"));
+    }
+
     [Fact]
     public void CliWritesSpringsJson()
     {

@@ -65,6 +65,9 @@ namespace Keshin.Format.Import
             public string Node { get; }
             public bool Enabled { get; set; }
             public bool Active { get; set; }
+
+            /// <summary>無効でも、FX のクリップで有効にできる</summary>
+            public bool CanEnable { get; set; }
         }
 
         public sealed class Source
@@ -221,6 +224,7 @@ namespace Keshin.Format.Import
             {
                 Enabled = Bool(o, "enabled", what),
                 Active = Bool(o, "active", what),
+                CanEnable = o.TryGetValue("canEnable", out var canEnable) && canEnable is true,
             };
         }
 
@@ -256,22 +260,35 @@ namespace Keshin.Format.Import
         /// <paramref name="find"/> は骨の道筋からノードの番号（見つからないか、いくつも当てはまれば -1）
         /// 読んだ並びの番号から入れた揺れものの番号（入れなかったものは -1）を返す
         /// </summary>
-        public static int[] Apply(Source source, K.Avatar avatar, Func<string, int> find, List<string> warnings)
+        public static int[] Apply(Source source, K.Avatar avatar, Func<string, int> find, List<string> warnings) => Apply(source, avatar, find, warnings, out _);
+
+        /// <summary>
+        /// <see cref="Apply(Source, K.Avatar, Func{string, int}, List{string})"/> と同じ。<paramref name="colliders"/> には、読んだコライダーの並びの番号から入れたコライダーの番号
+        /// （入れなかったものは -1）を返す
+        /// </summary>
+        public static int[] Apply(Source source, K.Avatar avatar, Func<string, int> find, List<string> warnings, out int[] colliders)
         {
             var set = avatar.Springs;
             // コライダーは、入れる揺れものが使うものと global のものだけ。読んだ並びの番号 → 書く番号
             var colliderMap = new Dictionary<int, int>();
             var colliderNodes = new int[source.Colliders.Count];
+            var startOffColliders = new List<string>();
             for (var i = 0; i < source.Colliders.Count; i++)
             {
                 var c = source.Colliders[i];
-                colliderNodes[i] = c.Enabled && c.Active ? find(c.Node) : -1;
+                colliderNodes[i] = (c.Enabled || c.CanEnable) && c.Active ? find(c.Node) : -1;
             }
             int UseCollider(int index)
             {
                 if (colliderMap.TryGetValue(index, out var known)) return known;
-                var c = source.Colliders[index].Collider;
+                var e = source.Colliders[index];
+                var c = e.Collider;
                 c.Node = colliderNodes[index];
+                if (!e.Enabled)
+                {
+                    avatar.Gimmick.DisabledColliders.Add(set.Colliders.Count);
+                    startOffColliders.Add(c.Name);
+                }
                 set.Colliders.Add(c);
                 colliderMap[index] = set.Colliders.Count - 1;
                 return set.Colliders.Count - 1;
@@ -353,6 +370,9 @@ namespace Keshin.Format.Import
             if (lostOwners.Count > 0) warnings.Add($"部品を持つ物体が glb に見つからない PhysBone {lostOwners.Count} 個は、根元が部品を持つものとしました（{Names(lostOwners)}）");
             if (droppedColliderRefs > 0) warnings.Add($"無効か、glb に骨が見つからないコライダーへの参照 {droppedColliderRefs} 個を外しました");
             if (lostHands.Count > 0) warnings.Add($"骨が glb に見つからない手と指のコライダー {lostHands.Count} 個は入れませんでした（{Names(lostHands)}）");
+            if (startOffColliders.Count > 0) warnings.Add($"FX のクリップで有効にするコライダー {startOffColliders.Count} 個は、最初は無効として入れました（{Names(startOffColliders)}）");
+            colliders = new int[source.Colliders.Count];
+            for (var i = 0; i < colliders.Length; i++) colliders[i] = colliderMap.TryGetValue(i, out var written) ? written : -1;
             return map;
         }
 

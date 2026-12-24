@@ -17,8 +17,9 @@ namespace Keshin.Unity
     /// FX レイヤー・表情メニュー・パラメーターを gimmick.json の形（<see cref="K.Gimmick"/>）にする（設計書「ギミックの作り方」）。
     /// メッシュと揺れものを読んだ後に呼ぶ（曲線をノード・シェイプキー・マテリアル枠・揺れものの番号に直すため）。
     /// <list type="bullet">
-    /// <item>写す曲線: 物体の表示、描画の有効、シェイプキー、マテリアルの差し替え、位置・回転・オイラー角・拡縮、PhysBone の有効、
-    /// コンストレイント（Unity と VRChat Constraints）の有効・重み・source の重み。ほかは捨てて種類ごとの数を注意に出す</item>
+    /// <item>写す曲線: 物体の表示、描画の有効、シェイプキー、マテリアルの差し替え、位置・回転・オイラー角・拡縮、PhysBone の有効と allowCollision、
+    /// PhysBone のコライダーの有効、コンストレイント（Unity と VRChat Constraints）の有効・重み・source の重み。ほかは捨てて種類ごとの数を注意に出す</item>
+    /// <item>取り出したクリップで名前が戻っていない部品の欄（<c>script_0x&lt;16 進&gt;_…</c>）は、部品のシリアライズされた欄の道筋の CRC32 と照らし合わせて 1 つだけ合えばその欄とする</item>
     /// <item>状態と遷移は Unity の値をそのまま写す。正規化した切り替え時間は元の状態の長さを掛けて秒にする</item>
     /// <item>何も動かさないレイヤー、どのレイヤーにも使われないパラメーターを動かすメニュー項目、空になったサブメニューは消す</item>
     /// <item>寝姿勢（<see cref="K.Poses"/>）: Base レイヤーの遷移のうち、整数の表情のパラメーターが値 N（1〜255）に等しいことを条件にし、
@@ -34,6 +35,7 @@ namespace Keshin.Unity
         private readonly FxScan fx;
         private readonly AvatarReader reader;
         private readonly IReadOnlyDictionary<Behaviour, int> springOf;
+        private readonly IReadOnlyDictionary<Behaviour, int> colliderOf;
         private readonly IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf;
         private readonly List<string> warnings;
         private readonly K.Gimmick g = new K.Gimmick();
@@ -52,17 +54,23 @@ namespace Keshin.Unity
 
         private readonly Dictionary<string, int> droppedCurves = new Dictionary<string, int>(StringComparer.Ordinal);
         private readonly Dictionary<int, Dictionary<uint, int>> morphByCrc = new Dictionary<int, Dictionary<uint, int>>();
+        private readonly Dictionary<Behaviour, Dictionary<uint, string?>> propertyByCrc = new Dictionary<Behaviour, Dictionary<uint, string?>>();
         private int missingPaths;
         private int morphsByCrc;
+        private int propertiesByCrc;
         private int springTracks;
+        private int collisionTracks;
+        private int colliderTracks;
         private int constraintTracks;
         private int overlappingCurves;
 
-        private GimmickBuilder(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf, List<string> warnings)
+        private GimmickBuilder(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, IReadOnlyDictionary<Behaviour, int> colliderOf, IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf,
+            List<string> warnings)
         {
             this.fx = fx;
             this.reader = reader;
             this.springOf = springOf;
+            this.colliderOf = colliderOf;
             this.constraintOf = constraintOf;
             this.warnings = warnings;
         }
@@ -70,11 +78,13 @@ namespace Keshin.Unity
         /// <summary>
         /// ギミックを作って <see cref="AvatarReader.Avatar"/> に入れる。アイコンも足す。
         /// <paramref name="springOf"/> は PhysBone の部品から、入れた揺れものの番号。
+        /// <paramref name="colliderOf"/> は PhysBone のコライダーの部品から、入れたコライダーの番号。
         /// <paramref name="constraintOf"/> はコンストレイントの部品から、入れた先（<see cref="UnityConstraints.Apply"/> が返したもの）。返すのは焼く寝姿勢
         /// </summary>
-        public static IReadOnlyList<PoseSource> Build(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf, List<string> warnings)
+        public static IReadOnlyList<PoseSource> Build(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, IReadOnlyDictionary<Behaviour, int> colliderOf,
+            IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf, List<string> warnings)
         {
-            var b = new GimmickBuilder(fx, reader, springOf, constraintOf, warnings);
+            var b = new GimmickBuilder(fx, reader, springOf, colliderOf, constraintOf, warnings);
             b.Run();
             return b.poseSources;
         }
@@ -377,19 +387,21 @@ namespace Keshin.Unity
         }
 
         /// <summary>写さない曲線の種類の名前（型と性質の頭）</summary>
-        private static string Kind(EditorCurveBinding b)
+        private static string Kind(Type type, string prop)
         {
-            var prop = b.propertyName;
             var head = prop.StartsWith("blendShape.", StringComparison.Ordinal) ? "blendShape"
                 : prop.StartsWith("material.", StringComparison.Ordinal) ? "material"
                 : prop.StartsWith("m_Materials", StringComparison.Ordinal) ? "m_Materials"
                 : prop.Split('.')[0];
-            return $"{b.type.Name}.{head}";
+            return $"{type.Name}.{head}";
         }
 
-        private void DropCurve(EditorCurveBinding b)
+        private void DropCurve(EditorCurveBinding b) => DropCurve(b.type, b.propertyName);
+
+        private void DropCurve(Type type, string prop) => DropKind(Kind(type, prop));
+
+        private void DropKind(string kind)
         {
-            var kind = Kind(b);
             droppedCurves.TryGetValue(kind, out var v);
             droppedCurves[kind] = v + 1;
         }
@@ -417,10 +429,17 @@ namespace Keshin.Unity
                 return;
             }
             var node = Node(b, out var t);
-            if (t != null && ConstraintCurve(clip, source, b, curve)) return;
+            // 部品（描画以外）の曲線は、指す部品と、名前が戻っていなければ戻した欄の名前で見る
+            Behaviour? target = null;
+            if (t != null && b.type != typeof(GameObject) && b.type != typeof(Transform) && !typeof(Renderer).IsAssignableFrom(b.type))
+            {
+                target = fx.ComponentTarget(source, b);
+                prop = PropertyName(target, prop);
+            }
+            if (target != null && (ConstraintCurve(clip, target, prop, curve) || SpringCurve(clip, target, prop, curve))) return;
             if (node < 0)
             {
-                if (t != null) DropCurve(b);
+                if (t != null) DropCurve(target != null ? target.GetType() : b.type, prop);
                 return;
             }
             if (b.type == typeof(GameObject) && prop == "m_IsActive")
@@ -451,23 +470,15 @@ namespace Keshin.Unity
             }
             if (prop == "m_Enabled" && !typeof(Renderer).IsAssignableFrom(b.type))
             {
-                // 部品の有効。入れた PhysBone なら揺れものの有効にし、ほかの部品は種類ごとに数えて捨てる
-                var target = fx.ComponentTarget(source, b);
-                if (target != null && springOf.TryGetValue(target, out var spring))
-                {
-                    var s = reader.Avatar.Springs.Springs[spring];
-                    if (Add(clip, new K.Track(K.TrackKind.SpringEnabled, s.Owner >= 0 ? s.Owner : s.Root, Steps(curve)) { Spring = spring })) springTracks++;
-                    return;
-                }
+                // 部品の有効。入れた PhysBone・コライダー・コンストレイントは上で写したので、ここに来るのはほかの部品。種類ごとに数えて捨てる
                 var kind = target != null ? $"{target.GetType().Name}.m_Enabled" : $"{b.type.Name}.m_Enabled（部品が決まらない）";
-                droppedCurves.TryGetValue(kind, out var n);
-                droppedCurves[kind] = n + 1;
+                DropKind(kind);
                 return;
             }
             var renderer = typeof(Renderer).IsAssignableFrom(b.type) ? t!.GetComponent(b.type) as Renderer : null;
             if (renderer == null || !reader.PrimitiveOfSubmesh.ContainsKey(renderer))
             {
-                DropCurve(b);
+                DropCurve(target != null ? target.GetType() : b.type, prop);
                 return;
             }
             if (prop == "m_Enabled")
@@ -519,12 +530,9 @@ namespace Keshin.Unity
         /// <item>入れなかったコンストレイントと外した source の曲線は捨てる。Is Active（<c>m_Active</c>・<c>IsActive</c>）などほかの欄も捨てる</item>
         /// </list>
         /// </summary>
-        private bool ConstraintCurve(K.AnimClip clip, AnimationClip source, EditorCurveBinding b, AnimationCurve curve)
+        private bool ConstraintCurve(K.AnimClip clip, Behaviour target, string prop, AnimationCurve curve)
         {
-            if (constraintOf.Count == 0 || b.type == typeof(GameObject) || b.type == typeof(Transform) || typeof(Renderer).IsAssignableFrom(b.type)) return false;
-            var target = fx.ComponentTarget(source, b);
-            if (target == null || !constraintOf.TryGetValue(target, out var placed)) return false;
-            var prop = b.propertyName;
+            if (!constraintOf.TryGetValue(target, out var placed)) return false;
             var unity = target is UnityEngine.Animations.IConstraint;
             var sourceIndex = -1;
             K.TrackKind kind;
@@ -561,6 +569,105 @@ namespace Keshin.Unity
             }
             if (Add(clip, new K.Track(kind, c.Owner >= 0 ? c.Owner : c.Node, keys) { Constraint = placed.Constraint, Component = component })) constraintTracks++;
             return true;
+        }
+
+        /// <summary>
+        /// 入れた PhysBone の有効（<c>m_Enabled</c>）と allowCollision、入れたコライダーの有効（<c>m_Enabled</c>）の曲線なら、トラックにして（写せないものは種類ごとに数えて捨てて）真を返す。
+        /// 揺れもののトラックのノードは部品を持つノード（<see cref="K.Spring.Owner"/>、無ければ根元）、コライダーのトラックのノードはコライダーを付けるノード（<see cref="K.SpringCollider.Node"/>）
+        /// <list type="bullet">
+        /// <item>有効は、キーの値が 0.5 以上なら有効の段差にする（PhysBone の有効と同じ）</item>
+        /// <item>allowCollision は、どのキーの値も 0（False）・1（True）・2（Other）のどれかで、値の違うキーの間が段差（出の傾きが無限大）のときだけ写す。
+        /// Other は PhysBone の collisionFilter で、自分とほかの人のどちらに当たるかを決める（springs.json と同じ）。
+        /// 途中の値を通る曲線や、ほかの値は、Unity がその値をどう使うか確かめていないので捨てる</item>
+        /// </list>
+        /// </summary>
+        private bool SpringCurve(K.AnimClip clip, Behaviour target, string prop, AnimationCurve curve)
+        {
+            if (springOf.TryGetValue(target, out var spring))
+            {
+                var s = reader.Avatar.Springs.Springs[spring];
+                var owner = s.Owner >= 0 ? s.Owner : s.Root;
+                if (prop == "m_Enabled")
+                {
+                    if (Add(clip, new K.Track(K.TrackKind.SpringEnabled, owner, Steps(curve)) { Spring = spring })) springTracks++;
+                    return true;
+                }
+                if (prop != "allowCollision") return false;
+                var keys = CollisionKeys(target, curve);
+                if (keys == null)
+                {
+                    DropKind($"{target.GetType().Name}.allowCollision（0・1・2 の段差でない曲線）");
+                    return true;
+                }
+                if (Add(clip, new K.Track(K.TrackKind.SpringCollision, owner, keys) { Spring = spring })) collisionTracks++;
+                return true;
+            }
+            if (prop == "m_Enabled" && colliderOf.TryGetValue(target, out var collider))
+            {
+                var c = reader.Avatar.Springs.Colliders[collider];
+                if (Add(clip, new K.Track(K.TrackKind.ColliderEnabled, c.Node, Steps(curve)) { Collider = collider })) colliderTracks++;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// allowCollision の曲線を、gimmick.json の値（0 が none、1 が all、2 が self、3 が others）の段差のキーにする。
+        /// 0・1・2 でない値のキーがあるか、値の違うキーの間が段差でなければ null
+        /// </summary>
+        private static float[]? CollisionKeys(Behaviour physBone, AnimationCurve curve)
+        {
+            var filter = new SerializedObject(physBone).FindProperty("collisionFilter");
+            var self = filter?.FindPropertyRelative("allowSelf")?.boolValue ?? true;
+            var others = filter?.FindPropertyRelative("allowOthers")?.boolValue ?? true;
+            var other = self && others ? 1f : self ? 2f : others ? 3f : 0f;
+            var keys = curve.keys;
+            var out_ = new float[keys.Length * 4];
+            for (var i = 0; i < keys.Length; i++)
+            {
+                var v = keys[i].value;
+                if (v != 0f && v != 1f && v != 2f) return null;
+                if (i + 1 < keys.Length && keys[i + 1].value != v && !float.IsPositiveInfinity(keys[i].outTangent)) return null;
+                out_[i * 4] = keys[i].time;
+                out_[i * 4 + 1] = v == 0f ? 0f : v == 1f ? 1f : other;
+                out_[i * 4 + 2] = Inf;
+                out_[i * 4 + 3] = Inf;
+            }
+            return out_;
+        }
+
+        /// <summary>
+        /// 部品の欄の名前。取り出したクリップで名前が戻っていない <c>script_0x&lt;16 進 1～8 桁&gt;_&lt;文字&gt;</c> の形なら、部品のシリアライズされた欄の道筋のうち
+        /// CRC32 が 16 進の値と同じものが 1 つだけあればその道筋にする。部品が決まらないか、合うものが無いか 2 つ以上あればそのまま
+        /// </summary>
+        private string PropertyName(Behaviour? target, string prop)
+        {
+            if (target == null || !TryScriptHash(prop, out var crc)) return prop;
+            if (!propertyByCrc.TryGetValue(target, out var names))
+            {
+                names = new Dictionary<uint, string?>();
+                var it = new SerializedObject(target).GetIterator();
+                while (it.Next(true))
+                {
+                    var c = FxScan.Crc32(it.propertyPath);
+                    names[c] = names.ContainsKey(c) ? null : it.propertyPath;
+                }
+                propertyByCrc[target] = names;
+            }
+            if (!names.TryGetValue(crc, out var name) || name == null) return prop;
+            propertiesByCrc++;
+            return name;
+        }
+
+        /// <summary><c>script_0x&lt;16 進 1～8 桁&gt;_&lt;文字&gt;</c> の 16 進の値</summary>
+        internal static bool TryScriptHash(string prop, out uint crc)
+        {
+            const string head = "script_0x";
+            crc = 0;
+            if (!prop.StartsWith(head, StringComparison.Ordinal)) return false;
+            var end = prop.IndexOf('_', head.Length);
+            if (end <= head.Length || end > head.Length + 8) return false;
+            return uint.TryParse(prop.Substring(head.Length, end - head.Length), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out crc);
         }
 
         /// <summary>source の重みの欄の名前なら、その source の番号。違えば -1</summary>
@@ -907,6 +1014,9 @@ namespace Keshin.Unity
             if (fx.ResolvedByCrc > 0) warnings.Add($"名前が戻っていない道筋（path_0x…）{fx.ResolvedByCrc} 個を、階層の道筋の CRC32 で戻しました");
             if (morphsByCrc > 0) warnings.Add($"名前が戻っていないシェイプキー（blendShape.path_0x…）の曲線 {morphsByCrc} 本を、シェイプキーの名前の CRC32 で戻しました");
             if (springTracks > 0) warnings.Add($"PhysBone の有効・無効の曲線 {springTracks} 本を、揺れものの有効・無効にしました");
+            if (propertiesByCrc > 0) warnings.Add($"名前が戻っていない部品の欄（script_0x…）の曲線 {propertiesByCrc} 本を、部品の欄の道筋の CRC32 で戻しました");
+            if (collisionTracks > 0) warnings.Add($"PhysBone の allowCollision の曲線 {collisionTracks} 本を写しました");
+            if (colliderTracks > 0) warnings.Add($"PhysBone のコライダーの有効・無効の曲線 {colliderTracks} 本を写しました");
             if (constraintTracks > 0) warnings.Add($"コンストレイントの有効・重み・source の重みの曲線 {constraintTracks} 本を写しました");
             if (overlappingCurves > 0) warnings.Add($"同じ時刻にキーが並ぶ曲線 {overlappingCurves} 本は捨てました（そのときに Unity が使う値を確かめていないため）");
             if (missingPaths > 0) warnings.Add($"FX のクリップの曲線 {missingPaths} 本は、指す物体がアバターに無いので捨てました（VRChat でも何も起きません）");

@@ -419,6 +419,8 @@ namespace Keshin.Format.Writing
                 Distinct("ギミックの disabledSprings", g.DisabledSprings, "揺れもの");
                 for (var i = 0; i < g.DisabledConstraints.Count; i++) Index($"ギミックの disabledConstraints の {i} 番目", g.DisabledConstraints[i], a.Constraints.Constraints.Count, "コンストレイント");
                 Distinct("ギミックの disabledConstraints", g.DisabledConstraints, "コンストレイント");
+                for (var i = 0; i < g.DisabledColliders.Count; i++) Index($"ギミックの disabledColliders の {i} 番目", g.DisabledColliders[i], a.Springs.Colliders.Count, "コライダー");
+                Distinct("ギミックの disabledColliders", g.DisabledColliders, "コライダー");
 
                 Count("パラメーター", g.Parameters.Count, l.MaxParameters, "個");
                 var names = new HashSet<string>(StringComparer.Ordinal);
@@ -500,7 +502,8 @@ namespace Keshin.Format.Writing
                 }
                 Func<float, string?>? value = null;
                 if (!Index($"{what}のノード", t.Node, a.Nodes.Count, "ノード")) return;
-                if (t.Kind != TrackKind.SpringEnabled) Forbid(t.Spring != -1, "spring");
+                if (t.Kind != TrackKind.SpringEnabled && t.Kind != TrackKind.SpringCollision) Forbid(t.Spring != -1, "spring");
+                if (t.Kind != TrackKind.ColliderEnabled) Forbid(t.Collider != -1, "collider");
                 var forConstraint = t.Kind == TrackKind.ConstraintEnabled || t.Kind == TrackKind.ConstraintWeight || t.Kind == TrackKind.ConstraintSourceWeight;
                 if (!forConstraint) Forbid(t.Constraint != -1, "constraint");
                 var meshIndex = a.Nodes[t.Node].Mesh;
@@ -557,11 +560,25 @@ namespace Keshin.Format.Writing
                         value = v => v == (float)Math.Round(v) && v >= 0f && v < count ? null : $"materials の中の位置（0～{count - 1}）にします";
                         break;
                     case TrackKind.SpringEnabled:
+                    case TrackKind.SpringCollision:
                         if (Index($"{what}の揺れもの", t.Spring, a.Springs.Springs.Count, "揺れもの"))
                         {
                             var s = a.Springs.Springs[t.Spring];
                             var owner = s.Owner >= 0 ? s.Owner : s.Root;
                             if (owner != t.Node) Problem($"{what}のノード {t.Node} 番は、揺れもの {Label(t.Spring, s.Name ?? "")}の部品を持つノード（{owner} 番）ではありません");
+                        }
+                        Forbid(t.Morph != -1, "morph");
+                        Forbid(t.Slot != -1, "slot");
+                        Forbid(t.Materials.Count > 0, "materials");
+                        Forbid(t.Component != -1, "component");
+                        if (t.Kind == TrackKind.SpringEnabled) value = v => v == 0f || v == 1f ? null : "0 か 1 にします";
+                        else value = v => v == 0f || v == 1f || v == 2f || v == 3f ? null : "0〜3（0 が none、1 が all、2 が self、3 が others）にします";
+                        break;
+                    case TrackKind.ColliderEnabled:
+                        if (Index($"{what}のコライダー", t.Collider, a.Springs.Colliders.Count, "コライダー"))
+                        {
+                            var c = a.Springs.Colliders[t.Collider];
+                            if (c.Node != t.Node) Problem($"{what}のノード {t.Node} 番は、コライダー {Label(t.Collider, c.Name ?? "")}を付けるノード（{c.Node} 番）ではありません");
                         }
                         Forbid(t.Morph != -1, "morph");
                         Forbid(t.Slot != -1, "slot");

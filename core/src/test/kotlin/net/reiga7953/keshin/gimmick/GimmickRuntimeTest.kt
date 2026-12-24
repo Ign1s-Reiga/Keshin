@@ -7,6 +7,10 @@ import net.reiga7953.keshin.anim.HumanoidRig
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.anim.MotionPlayer
 import net.reiga7953.keshin.avatar.AvatarDriver
+import net.reiga7953.keshin.format.a
+import net.reiga7953.keshin.format.arr
+import net.reiga7953.keshin.format.at
+import net.reiga7953.keshin.format.obj
 import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
@@ -24,6 +28,7 @@ import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.MenuControl
 import net.reiga7953.keshin.model.Motion
 import net.reiga7953.keshin.model.ParamType
+import net.reiga7953.keshin.model.Permission
 import net.reiga7953.keshin.model.Track
 import net.reiga7953.keshin.model.TrackKind
 import net.reiga7953.keshin.model.Transition
@@ -206,6 +211,28 @@ class GimmickRuntimeTest {
         assertTrue(g.springEnabled(0))
         g.setParam("Hat", 0f); g.update(0.016f)
         assertFalse(g.springEnabled(0), "Write Defaults で最初の値（無効）に戻る")
+    }
+
+    @Test
+    fun theHatClipTurnsTheHeadColliderOnAndTheHairCollisionOff() {
+        // 見本の頭のコライダーを最初は無効にし、帽子を出すアニメーションが有効にして、髪の allowCollision（springs.json では others）を none にする
+        val k = net.reiga7953.keshin.format.TestKeshin().apply {
+            gimmick!!["disabledColliders"] = arr(0)
+            val tracks = gimmick.a("clips").at(0).a("tracks")
+            tracks += obj("kind" to "colliderEnabled", "node" to "4-Head", "collider" to 0, "keys" to arr(0, 1, null, null))
+            tracks += obj("kind" to "springCollision", "node" to "3-Spine", "spring" to 0, "keys" to arr(0, 0, null, null))
+        }
+        val g = GimmickRuntime(net.reiga7953.keshin.format.KeshinReader.read(k.build()))
+        g.update(0.016f)
+        assertFalse(g.colliderEnabled(0), "最初は無効")
+        assertTrue(g.colliderEnabled(1), "disabledColliders に無いものは有効")
+        assertEquals(Permission.OTHERS, g.springCollision(0))
+        g.setParam("Hat", 1f); g.update(0.016f)
+        assertTrue(g.colliderEnabled(0))
+        assertEquals(Permission.NONE, g.springCollision(0))
+        g.setParam("Hat", 0f); g.update(0.016f)
+        assertFalse(g.colliderEnabled(0), "Write Defaults で最初の値（無効）に戻る")
+        assertEquals(Permission.OTHERS, g.springCollision(0))
     }
 
     @Test

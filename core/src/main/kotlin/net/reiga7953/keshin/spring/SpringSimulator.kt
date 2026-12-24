@@ -66,6 +66,7 @@ class SpringCapsule(val a: Vec3, val b: Vec3, val radius: Float)
  * 揺れものは [update] の active で止められる（部品が無効なときや、部品を持つ物体が隠れているとき）。
  * 止まった鎖は骨を書かないので、骨はアニメーションの姿勢のままになる。動き出すときは点を今の姿勢に置き直す。
  * 同じ根元の揺れものがいくつかあれば、動かせるもののうち最初の 1 つだけを動かす。
+ * コライダーの有効・無効と揺れものの allowCollision は、ギミックが切り替えたものを [colliderEnabled]・[allowCollision] で受け取り、次の [update] から使う。
  *
  * 伸び縮み（maxStretch・maxSquish・stretchMotion）は、VRChat を Unity で動かして測った決まり（設計書「揺れものの掴む・伸び縮み・ポーズ」）。
  * 骨の長さは元の長さとの比で持ち、骨を書くときに局所の位置をその比だけ伸ばす。
@@ -105,8 +106,11 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
     /** このアバター自身の手と指・global のコライダー（[update] の初めに、アニメーションを当てた姿勢で作る） */
     private val selfCapsules = ArrayList<SpringCapsule>()
 
-    /** 自分の手などに当たる揺れものがあるか */
-    private val anyTouchSelf: Boolean
+    /** コライダー（springs.json の colliders の番号）の部品が有効か（ギミックで切り替える）。次の [update] と [globalCapsules] から使う */
+    var colliderEnabled: (Int) -> Boolean = ALL
+
+    /** 揺れもの（springs.json の番号）の allowCollision（ギミックで切り替える）。次の [update] から使う */
+    var allowCollision: (Int) -> Permission = { avatar.springs.springs[it].allowCollision }
 
     /** ノードごとの、そのノードが動かすメッシュ（頂点の重みがあるか、スキンの無いメッシュを持つ）。無ければ null */
     private val ownMeshes: Array<BitSet?> = if (avatar.springs.springs.isEmpty()) emptyArray() else meshesByNode(avatar)
@@ -123,7 +127,6 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         chains = springs.mapIndexed { i, s -> Chain(i, s, roots) }.filter { it.size > 1 }.sortedBy { order[it.rootNode] }
         chainOf = arrayOfNulls(springs.size)
         for (c in chains) chainOf[c.index] = c
-        anyTouchSelf = chains.any { it.touchSelf }
     }
 
     val isEmpty: Boolean get() = chains.isEmpty()
@@ -146,6 +149,11 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         placement = where
         margin = FABRIK_MARGIN / max(where.scale, 1e-6f)
         selfCapsules.clear()
+        var anyTouchSelf = false
+        for (c in chains) {
+            c.touch(allowCollision(c.index))
+            if (c.touchSelf) anyTouchSelf = true
+        }
         if (anyTouchSelf) collectGlobals(selfCapsules, where.scale)
         var free: Mat4? = null
         var turn: Mat4? = null
@@ -218,8 +226,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
                 out += SpringCapsule(center - axis * half, center + axis * half, r)
             }
         }
-        for (c in avatar.springs.colliders) {
-            if (!c.global || c.shape == ColliderShape.PLANE) continue
+        for ((i, c) in avatar.springs.colliders.withIndex()) {
+            if (!c.global || c.shape == ColliderShape.PLANE || !colliderEnabled(i)) continue
             val m = g[c.node]
             val s = m.scale()
             val avg = (s.x + s.y + s.z) / 3f
@@ -381,9 +389,19 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         /** 前の刻みの骨の向き（親の元の姿勢から見た向き）。stiffness で保つ */
         private val held: Array<Vec3>
 
-        /** 自分の・ほかの人の手と指・global のコライダーに当たるか（allowCollision） */
-        val touchSelf = spring.allowCollision == Permission.ALL || spring.allowCollision == Permission.SELF
-        private val touchOthers = spring.allowCollision == Permission.ALL || spring.allowCollision == Permission.OTHERS
+        /** 自分の・ほかの人の手と指・global のコライダーに当たるか（allowCollision。[touch] で決める） */
+        var touchSelf = false
+            private set
+        private var touchOthers = false
+
+        init {
+            touch(spring.allowCollision)
+        }
+
+        fun touch(p: Permission) {
+            touchSelf = p == Permission.ALL || p == Permission.SELF
+            touchOthers = p == Permission.ALL || p == Permission.OTHERS
+        }
 
         /** 深さ優先で並べたときに最後になる点（パラメーターの angle・stretch・squish に使う） */
         private val lastPoint: Int
@@ -428,6 +446,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
 
         // コライダー（フレームごとにモデル空間で）
         private val shapeKind = arrayOfNulls<ColliderShape>(colliders.size)
+        private val shapeOn = BooleanArray(colliders.size)
         private val shapeA = Array(colliders.size) { Vec3.ZERO }
         private val shapeB = Array(colliders.size) { Vec3.ZERO }
         private val shapeAxis = Array(colliders.size) { Vec3.UP }
@@ -724,6 +743,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         private fun shapes() {
             for ((k, index) in colliders.withIndex()) {
                 val c = avatar.springs.colliders[index]
+                shapeOn[k] = colliderEnabled(index)
                 val m = worldOf(c.node)
                 val s = m.scale()
                 val scale = (s.x + s.y + s.z) / 3f
@@ -967,6 +987,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
             val r = radius[k] * radiusScale
             val rootR = radius[p] * radiusScale
             for (c in colliders.indices) {
+                if (!shapeOn[c]) continue
                 val kind = shapeKind[c]
                 if (kind == ColliderShape.PLANE) {
                     q = abovePlane(bp, q, len, shapeA[c], shapeAxis[c], r)

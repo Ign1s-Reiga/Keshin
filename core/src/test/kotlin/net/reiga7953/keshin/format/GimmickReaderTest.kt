@@ -214,6 +214,44 @@ class GimmickReaderTest {
         assertRejects("spring は書けません（kind が active のとき）") { track(0)["spring"] = 0 }
     }
 
+    /** コライダー 0 番「Head」は 4 番 Head に付け、揺れもの 0 番「Hair」の部品は 3 番 Spine が持つ */
+    private fun TestKeshin.withColliderTracks(): TestKeshin = apply {
+        gimmick!!["disabledColliders"] = arr(0)
+        val tracks = gimmick.a("clips").at(0).a("tracks")
+        tracks += obj("kind" to "colliderEnabled", "node" to "4-Head", "collider" to 0, "keys" to arr(0, 1, null, null))
+        tracks += obj("kind" to "springCollision", "node" to "3-Spine", "spring" to 0, "keys" to arr(0, 0, null, null, 1, 3, null, null))
+    }
+
+    @Test
+    fun readsColliderAndCollisionTracks() {
+        val g = KeshinReader.read(TestKeshin().withColliderTracks().build()).gimmick
+        assertContentEquals(intArrayOf(0), g.disabledColliders)
+        val (collider, collision) = g.clips[0].tracks.drop(2)
+        assertEquals(TrackKind.COLLIDER_ENABLED, collider.kind)
+        assertEquals(0, collider.target)
+        assertEquals(-1, collider.component)
+        assertEquals(TrackKind.SPRING_COLLISION, collision.kind)
+        assertEquals(0, collision.target)
+        assertEquals(3f, collision.keys[5])
+    }
+
+    @Test
+    fun rejectsBrokenColliderAndCollisionTracks() {
+        fun TestKeshin.t(i: Int) = withColliderTracks().track(0, 2 + i)
+        assertRejects("disabledColliders[0] の番号 2 が範囲外です（コライダー は 2 個）") { withColliderTracks(); gimmick!!["disabledColliders"] = arr(2) }
+        assertRejects("disabledColliders に同じコライダー（1 番）が 2 回あります") { withColliderTracks(); gimmick!!["disabledColliders"] = arr(1, 1) }
+        assertRejects("collider の番号 2 が範囲外です（コライダー は 2 個）") { t(0)["collider"] = 2 }
+        assertRejects("collider がありません") { t(0).remove("collider") }
+        assertRejects("のノード 1 番は、コライダー 0 番「Head」を付けるノード（4 番）ではありません") { t(0)["node"] = "1-Root" }
+        assertRejects("の値 0.5 は 0 か 1 にします") { t(0)["keys"] = arr(0, 0.5f, null, null) }
+        assertRejects("spring は書けません（kind が colliderEnabled のとき）") { t(0)["spring"] = 0 }
+        assertRejects("collider は書けません（kind が springCollision のとき）") { t(1)["collider"] = 0 }
+        assertRejects("のノード 4 番は、揺れもの 0 番「Hair」の部品を持つノード（3 番）ではありません") { t(1)["node"] = "4-Head" }
+        assertRejects("の値 4.0 は 0～3（0 が none、1 が all、2 が self、3 が others）にします") { t(1)["keys"] = arr(0, 4, null, null) }
+        assertRejects("の値 1.5 は 0～3（0 が none、1 が all、2 が self、3 が others）にします") { t(1)["keys"] = arr(0, 1.5f, null, null) }
+        assertRejects("collider は書けません（kind が active のとき）") { track(0)["collider"] = 0 }
+    }
+
     /** コンストレイント 0 番「Hat」は 0 番 Hat の部品で、source が 1 つ（7 番 LeftHand） */
     private fun TestKeshin.withConstraintTracks(): TestKeshin = apply {
         gimmick!!["disabledConstraints"] = arr(0)

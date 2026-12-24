@@ -168,6 +168,38 @@ public class KeshinValidatorTest
     }
 
     [Fact]
+    public void ChecksColliderAndCollisionTracksAndDisabledColliders()
+    {
+        // コライダー 0 番「Head」はノード 5 番に付け、揺れもの 0 番「Hair」の部品はノード 5 番が持つ
+        Track Collider(int node, float value, int collider = 0) => new Track(TrackKind.ColliderEnabled, node, new[] { 0f, value, float.PositiveInfinity, float.PositiveInfinity }) { Collider = collider };
+        Track Collision(int node, float value) => new Track(TrackKind.SpringCollision, node, new[] { 0f, value, float.PositiveInfinity, float.PositiveInfinity }) { Spring = 0 };
+        var full = TestAvatars.Full();
+        full.Springs.Springs[0].Owner = 5;
+        full.Gimmick.DisabledColliders.Add(0);
+        full.Gimmick.Clips[0].Tracks.Add(Collider(5, 1f));
+        for (var v = 0; v <= 3; v++) full.Gimmick.Clips[0].Tracks.Add(Collision(5, v));
+        Assert.Empty(KeshinValidator.Check(full));
+
+        Rejects("ギミックの disabledColliders の 0 番目の番号 2 が範囲外です（コライダーは 2 個）", a => a.Gimmick.DisabledColliders.Add(2));
+        Rejects("ギミックの disabledColliders に同じコライダー（1 番）が 2 回あります", a => a.Gimmick.DisabledColliders.AddRange(new[] { 1, 1 }));
+        Rejects("アニメーション 0 番「HatOn」の曲線 1 番のコライダーの番号 2 が範囲外です（コライダーは 2 個）", a => a.Gimmick.Clips[0].Tracks.Add(Collider(5, 1f, 2)));
+        Rejects("アニメーション 0 番「HatOn」の曲線 1 番のノード 6 番は、コライダー 0 番「Head」を付けるノード（5 番）ではありません", a => a.Gimmick.Clips[0].Tracks.Add(Collider(6, 1f)));
+        Rejects("アニメーション 0 番「HatOn」の曲線 1 番の 0 番目のキーの値 0.5 は 0 か 1 にします", a => a.Gimmick.Clips[0].Tracks.Add(Collider(5, 0.5f)));
+        Rejects("アニメーション 0 番「HatOn」の曲線 1 番の 0 番目のキーの値 4 は 0〜3（0 が none、1 が all、2 が self、3 が others）にします", a =>
+        {
+            a.Springs.Springs[0].Owner = 5;
+            a.Gimmick.Clips[0].Tracks.Add(Collision(5, 4f));
+        });
+        Rejects("アニメーション 0 番「HatOn」の曲線 0 番は kind が active なので collider は書けません", a => a.Gimmick.Clips[0].Tracks[0].Collider = 0);
+        Rejects("kind が colliderEnabled なので spring は書けません", a =>
+        {
+            var t = Collider(5, 1f);
+            t.Spring = 0;
+            a.Gimmick.Clips[0].Tracks.Add(t);
+        });
+    }
+
+    [Fact]
     public void ChecksConstraintTracksAndDisabledConstraints()
     {
         // コンストレイント 0 番「HatPosition」は、ノード 6 番の部品で source が 1 つ
