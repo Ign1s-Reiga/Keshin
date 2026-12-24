@@ -50,6 +50,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             // 後から登録したものが上に描かれるので、メニューを最後にする
             e.registerAboveAll(KeshinMod.id("face_mirror")) { graphics, _ -> FaceMirror.renderHud(graphics) }
             e.registerAboveAll(KeshinMod.id("grab_crosshair")) { graphics, _ -> SpringGrabs.renderCrosshair(graphics) }
+            e.registerAboveAll(KeshinMod.id("grab_label")) { graphics, _ -> SpringGrabs.renderLabel(graphics) }
             e.registerAboveAll(KeshinMod.id("action_menu")) { graphics, delta -> ActionMenuOverlay.render(graphics, delta) }
         }
         modBus.addListener(EntityRenderersEvent.RegisterRenderers::class.java) { e ->
@@ -66,8 +67,8 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             WallMirrors.render(partialTick)
             HandContacts.poseSelf(partialTick)
         }
-        // 世界の描画で、プレイヤー（アバター）を出したあと。掴んでいる揺れものを囲む箱をここで Gizmo にする
-        bus.addListener(SubmitCustomGeometryEvent::class.java) { _ -> SpringGrabs.submitBox() }
+        // 世界の描画で、プレイヤー（アバター）を出したあと。掴んでいる揺れものを囲む箱と、手からの光線をここで Gizmo にする
+        bus.addListener(SubmitCustomGeometryEvent::class.java) { _ -> SpringGrabs.submitHeld() }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
             ActionMenuController.tick()
             AvatarScreen.openOnKey()

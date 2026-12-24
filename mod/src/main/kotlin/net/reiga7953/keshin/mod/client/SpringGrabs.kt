@@ -15,7 +15,9 @@ import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.gizmos.GizmoStyle
 import net.minecraft.gizmos.Gizmos
+import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
+import net.minecraft.world.entity.HumanoidArm
 import net.minecraft.world.level.ClipContext
 import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.AABB
@@ -23,6 +25,7 @@ import net.neoforged.bus.api.IEventBus
 import net.neoforged.neoforge.client.event.InputEvent
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.tan
 import net.minecraft.world.phys.Vec3 as WorldVec3
 
 /**
@@ -35,8 +38,10 @@ import net.minecraft.world.phys.Vec3 as WorldVec3
  * - 一人称のときは自分のアバターは掴まない
  * - バニラは一人称でしか照準を描かないので、前から自分を見る視点（二人称）では G を押している間だけ照準を出す（[renderCrosshair]）。
  *   後ろから見る三人称はバニラと同じく出さない
- * - 掴んでいるか（掴めなかったときは、いちばん近い骨までの距離）をアクションバーに出す
- * - 自分が掴んでいる間は、その揺れもの全体（根元から先までのすべての点と骨の太さ）を囲む白い線の箱を出す（[submitBox]。世界の軸に沿った箱）
+ * - 自分が掴んでいる間の見せ方は、参考動画（VRCtoMC）でミラーを掴んで動かすときと同じにする:
+ *   その揺れもの全体（根元から先までのすべての点と骨の太さ）を水色の線の箱で囲み、手から掴んだ点（画面の真ん中）へ水色の光線を出す（[submitHeld]）。
+ *   画面の真ん中の少し上に「〇〇 移動中（離して戻す・右クリックでポーズ）」の札を出す（[renderLabel]）。色と札の置き場所は動画から測った
+ * - ポーズした・離した・掴めなかった（いちばん近い骨までの距離）ことはアクションバーに出す
  * - 掴む・動かす・離すはサーバーを通して、持ち主を見ている人へ伝わる。届いた操作は、その揺れものの許可（allowGrabbing・allowPosing）を確かめてから当てる
  */
 object SpringGrabs {
@@ -49,21 +54,47 @@ object SpringGrabs {
     /** ほかの人の目標は、届いた位置へこの時間をかけて寄せる（1 tick） */
     private const val REMOTE_BLEND_NANOS = 50_000_000L
 
-    /** 掴んでいる間、アクションバーの表示を出し直す間隔（tick。表示は 3 秒で消える） */
-    private const val MESSAGE_TICKS = 40
-
     /** 掴んでいる揺れものを囲む箱を、骨の太さの外へさらに広げる幅（m） */
     private const val BOX_MARGIN = 0.02
 
-    /** 掴んでいる揺れものを囲む箱の線（白） */
-    private val BOX_STYLE = GizmoStyle.stroke(-1)
+    /** 掴んでいる間の水色（参考動画でミラーを掴んだときの縁の色。動画の画素で測った） */
+    private const val HOLD_COLOR = 0xFF55D7E2.toInt()
+
+    /** 光線の芯の色と、まわりの光（動画の光線の画素で測った芯の色と、縁の水色を半透明にしたもの） */
+    private const val BEAM_CORE = 0xFFBEF3FF.toInt()
+    private const val BEAM_GLOW = 0x8055D7E2.toInt()
+
+    /** 光線の芯と、まわりの光の太さ（Gizmo の線の太さ） */
+    private const val BEAM_CORE_WIDTH = 2.5f
+    private const val BEAM_GLOW_WIDTH = 7f
+
+    /** 札の地と字の色（動画の札の画素で測った） */
+    private const val LABEL_BACK = 0xE01C242C.toInt()
+    private const val LABEL_TEXT = 0xFFC8F8F8.toInt()
+
+    /** 札の文字のまわりの余白（GUI の画素） */
+    private const val LABEL_PAD_X = 4
+    private const val LABEL_PAD_Y = 3
+
+    /** 札の真ん中を、画面の真ん中からどれだけ上に置くか（画面の高さに対する割合。動画では 6.8 %） */
+    private const val LABEL_RISE = 0.068f
+
+    /** 一人称で光線が出るところ。画面の上の位置（−1〜1。動画では右下の手のところ、x 0.39・y −0.52）と、カメラからの奥行き（m） */
+    private const val HAND_SCREEN_X = 0.39
+    private const val HAND_SCREEN_Y = -0.52
+    private const val HAND_DEPTH = 0.5
+
+    /** 箱の線 */
+    private val BOX_STYLE = GizmoStyle.stroke(HOLD_COLOR)
 
     private val CROSSHAIR = Identifier.withDefaultNamespace("hud/crosshair")
 
-    private class Held(val owner: UUID, val hash: String, val spring: Int, val point: Int, val depth: Double, val offset: WorldVec3) {
+    /** 手の持ち物の座標（[net.reiga7953.keshin.anim.ItemAnchors.hand]）を受け取る作業用の配列。描画スレッドだけで使う */
+    private val grip = FloatArray(12)
+
+    private class Held(val owner: UUID, val hash: String, val spring: Int, val point: Int, val depth: Double, val offset: WorldVec3, val canPose: Boolean) {
         var target = Vec3.ZERO
         var sent = Vec3.ZERO
-        var shownTicks = 0
 
         /** 揺れものを囲む箱（世界の座標）と、それを作ったフレーム（[AvatarRenderHook.frame]） */
         var box: AABB? = null
@@ -106,10 +137,6 @@ object SpringGrabs {
             ClientAvatarManager.toast("message.keshin.grab.released", name(h))
             return
         }
-        if (++h.shownTicks >= MESSAGE_TICKS) {
-            h.shownTicks = 0
-            ClientAvatarManager.toast("message.keshin.grab.holding", name(h))
-        }
         if ((h.target - h.sent).length() > SEND_EPS) {
             send(h, GrabAction.MOVE, h.target)
             h.sent = h.target
@@ -124,6 +151,28 @@ object SpringGrabs {
         val mc = Minecraft.getInstance()
         if (mc.player == null || mc.gui.screen() != null || mc.options.cameraType != CameraType.THIRD_PERSON_FRONT || !KeshinKeys.GRAB.isDown) return
         g.blitSprite(RenderPipelines.CROSSHAIR, CROSSHAIR, (g.guiWidth() - 15) / 2, (g.guiHeight() - 15) / 2, 15, 15)
+    }
+
+    /**
+     * 自分が掴んでいる間、画面の真ん中の少し上に札を出す（GUI の層）。参考動画でミラーを持っているときの「ミラー移動中（離して設置）」と同じ形で、
+     * 暗い地に上下の水色の線、字は薄い水色
+     */
+    fun renderLabel(g: GuiGraphicsExtractor) {
+        val h = held ?: return
+        val mc = Minecraft.getInstance()
+        if (mc.player == null || mc.gui.screen() != null) return
+        val text = Component.translatable(if (h.canPose) "message.keshin.grab.label" else "message.keshin.grab.label_no_pose", name(h))
+        val font = mc.font
+        val w = font.width(text) + LABEL_PAD_X * 2
+        val ht = font.lineHeight + LABEL_PAD_Y * 2
+        val cx = g.guiWidth() / 2
+        val cy = g.guiHeight() / 2 - (g.guiHeight() * LABEL_RISE).toInt()
+        val x0 = cx - w / 2
+        val y0 = cy - ht / 2
+        g.fill(x0, y0, x0 + w, y0 + ht, LABEL_BACK)
+        g.fill(x0, y0, x0 + w, y0 + 1, HOLD_COLOR)
+        g.fill(x0, y0 + ht - 1, x0 + w, y0 + ht, HOLD_COLOR)
+        g.centeredText(font, text, cx, y0 + LABEL_PAD_Y + 1, LABEL_TEXT)
     }
 
     /** 掴んでいる間の右クリックは、物を使う代わりにポーズして離す */
@@ -184,12 +233,12 @@ object SpringGrabs {
         val target = b.pick.at + b.pick.offset
         if (!b.avatar.driver.springs.grab(b.pick.spring, b.pick.point, target)) return
         val depth = toWorld(where, b.pick.at).subtract(origin).dot(dir)
-        val h = Held(b.owner, b.avatar.hash, b.pick.spring, b.pick.point, depth, toWorldVector(where, b.pick.offset))
+        val canPose = b.avatar.avatar.springs.springs[b.pick.spring].allowPosing.allows(b.owner == player.uuid)
+        val h = Held(b.owner, b.avatar.hash, b.pick.spring, b.pick.point, depth, toWorldVector(where, b.pick.offset), canPose)
         h.target = target
         h.sent = target
         held = h
         send(h, GrabAction.GRAB, target)
-        ClientAvatarManager.toast("message.keshin.grab.holding", name(h))
     }
 
     /** 離す。[pose] でも、その揺れものがポーズを許さなければただ離す */
@@ -263,14 +312,56 @@ object SpringGrabs {
     }
 
     /**
-     * 掴んでいる揺れものを囲む箱を出す（SubmitCustomGeometryEvent。世界を描くとき、バニラが Gizmo をまとめる直前）。
-     * このフレームに持ち主のアバターを動かしていなければ（画面の外など）出さない
+     * 掴んでいる揺れものを囲む水色の箱と、手から掴んだ点への水色の光線を出す（SubmitCustomGeometryEvent。世界を描くとき、バニラが Gizmo をまとめる直前）。
+     * 箱は、このフレームに持ち主のアバターを動かしていなければ（画面の外など）出さない。
+     * 光線は、手（[handPoint]）から、カメラの向きに掴んだときの奥行きだけ進んだ点（画面の真ん中）まで。芯の線と、太い半透明の線を重ねて光って見せる
      */
-    fun submitBox() {
+    fun submitHeld() {
         val h = held ?: return
-        val box = h.box ?: return
-        if (h.boxFrame != AvatarRenderHook.frame) return
-        Gizmos.cuboid(box, BOX_STYLE)
+        val box = h.box
+        if (box != null && h.boxFrame == AvatarRenderHook.frame) Gizmos.cuboid(box, BOX_STYLE)
+        val mc = Minecraft.getInstance()
+        val camera = mc.gameRenderer.mainCamera()
+        val f = camera.forwardVector()
+        val end = camera.position().add(f.x() * h.depth, f.y() * h.depth, f.z() * h.depth)
+        val start = handPoint(mc) ?: return
+        Gizmos.line(start, end, BEAM_GLOW, BEAM_GLOW_WIDTH)
+        Gizmos.line(start, end, BEAM_CORE, BEAM_CORE_WIDTH)
+    }
+
+    /**
+     * 光線が出る手の位置（世界）。一人称は、動画で光線が出ていた画面の右下（[HAND_SCREEN_X]・[HAND_SCREEN_Y]）をカメラから [HAND_DEPTH] の奥行きに置いた点。
+     * それ以外の視点は、自分のアバターの利き手の持ち物の位置（このフレームに動かしていれば）。アバターを着ていなければ、バニラの体の利き手のあたり（体の向きで横に 0.35、高さ 0.75 倍）
+     */
+    private fun handPoint(mc: Minecraft): WorldVec3? {
+        val player = mc.player ?: return null
+        val camera = mc.gameRenderer.mainCamera()
+        val right = player.mainArm == HumanoidArm.RIGHT
+        if (mc.options.cameraType.isFirstPerson) {
+            val f = camera.forwardVector()
+            val l = camera.leftVector()
+            val u = camera.upVector()
+            val t = tan(Math.toRadians(mc.options.fov().get() / 2.0))
+            val aspect = mc.window.width.toDouble() / mc.window.height.coerceAtLeast(1)
+            val side = (if (right) HAND_SCREEN_X else -HAND_SCREEN_X) * HAND_DEPTH * t * aspect
+            val up = HAND_SCREEN_Y * HAND_DEPTH * t
+            return camera.position().add(
+                f.x() * HAND_DEPTH - l.x() * side + u.x() * up,
+                f.y() * HAND_DEPTH - l.y() * side + u.y() * up,
+                f.z() * HAND_DEPTH - l.z() * side + u.z() * up,
+            )
+        }
+        val me = ClientAvatarManager.loaded[player.uuid]
+        val where = me?.placement
+        if (me != null && where != null && me.posedFrame == AvatarRenderHook.frame && me.driver.anchors.hand(me.driver.skinned.skinner, right, grip)) {
+            return toWorld(where, Vec3(grip[0], grip[1], grip[2]))
+        }
+        val partial = mc.deltaTracker.getGameTimeDeltaPartialTick(false)
+        val p = player.getPosition(partial)
+        val yaw = Math.toRadians(player.getPreciseBodyRotation(partial).toDouble())
+        // 体の右（南を向いたとき西）。左利きなら反対
+        val s = if (right) 0.35 else -0.35
+        return WorldVec3(p.x - Math.cos(yaw) * s * player.scale, p.y + player.bbHeight * 0.75, p.z - Math.sin(yaw) * s * player.scale)
     }
 
     /** サーバーから届いた、ほかの人の操作 */
