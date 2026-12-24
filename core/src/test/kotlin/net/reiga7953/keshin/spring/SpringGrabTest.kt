@@ -7,6 +7,7 @@ import net.reiga7953.keshin.math.Transform
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.AvatarMeta
+import net.reiga7953.keshin.model.ColliderShape
 import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.Humanoid
 import net.reiga7953.keshin.model.ImmobileType
@@ -19,6 +20,7 @@ import net.reiga7953.keshin.model.PhysBoneVersion
 import net.reiga7953.keshin.model.Primitive
 import net.reiga7953.keshin.model.Skin
 import net.reiga7953.keshin.model.Spring
+import net.reiga7953.keshin.model.SpringCollider
 import net.reiga7953.keshin.model.SpringValue
 import net.reiga7953.keshin.model.Springs
 import net.reiga7953.keshin.skin.Skinner
@@ -47,11 +49,12 @@ class SpringGrabTest {
         motion: Float = 0f,
         grabMovement: Float = 1f,
         snap: Boolean = false,
+        colliders: IntArray = IntArray(0),
     ) = Spring(
         name = "s$root", version = version, root = root, ignore = IntArray(0), endpoint = null, multiChild = MultiChild.IGNORE,
         integration = Integration.SIMPLIFIED, pull = value(pull), spring = value(keep), momentum = value(keep),
         stiffness = value(0f), gravity = value(gravity), gravityFalloff = value(0f), immobile = value(0f),
-        immobileType = ImmobileType.ALL_MOTION, limit = null, radius = value(radius, radiusCurve), allowCollision = Permission.ALL, colliders = IntArray(0),
+        immobileType = ImmobileType.ALL_MOTION, limit = null, radius = value(radius, radiusCurve), allowCollision = Permission.ALL, colliders = colliders,
         stretchMotion = value(motion), maxStretch = value(stretch), maxSquish = value(squish), allowGrabbing = Permission.ALL,
         allowPosing = Permission.ALL, grabMovement = value(grabMovement), snapToHand = snap, parameter = null, isAnimated = false,
         resetWhenDisabled = false,
@@ -120,6 +123,44 @@ class SpringGrabTest {
         assertTrue((expected - actual).length() < eps, "期待 $expected、実際 $actual")
 
     private val root = Vec3(0f, 1.5f, 0f)
+
+    @Test
+    fun aColliderOnTheBoneOfAnotherSpringIsOneFrameBehind() {
+        // Unity で測った値（10 回目）: 動かす鎖 D（根元 (0, 0, 0) から下へ 0.1 m の骨 2 本）の先 d2 に、内側に閉じ込める半径 0.05 の球。
+        // 受ける鎖 F（根元 (0, -0.1, 0) から下へ 0.1 m、半径 0.01、pull 0.2）の点 f1 は、最初は d2 と同じところ。
+        // d2 を掴んで前へ 8 cm に置くと、f1 は d2 が動いた次のフレームから押される（Unity では掴んだ次のフレームに d2 が動くので、Unity の n フレーム目が Keshin の n － 1 フレーム目）。
+        // 階層で D と F のどちらが先でも同じ
+        for (driverFirst in listOf(true, false)) {
+            val d = if (driverFirst) 0 else 2
+            val f = if (driverFirst) 3 else 0
+            val parents = IntArray(5)
+            val rests = arrayOfNulls<Transform>(5)
+            parents[d] = -1; rests[d] = Transform(Vec3.ZERO)
+            parents[d + 1] = d; rests[d + 1] = Transform(Vec3(0f, -0.1f, 0f))
+            parents[d + 2] = d + 1; rests[d + 2] = Transform(Vec3(0f, -0.1f, 0f))
+            parents[f] = -1; rests[f] = Transform(Vec3(0f, -0.1f, 0f))
+            parents[f + 1] = f; rests[f + 1] = Transform(Vec3(0f, -0.1f, 0f))
+            val nodes = parents.indices.map { i -> Node("n$i", parents[i], parents.indices.filter { parents[it] == i }.toIntArray(), rests[i]!!, -1) }
+            val ball = SpringCollider("ball", d + 2, ColliderShape.SPHERE, 0.05f, 0f, Vec3.ZERO, Quat.IDENTITY, true, false, false)
+            val springs = listOf(spring(d, version = PhysBoneVersion.V1_0), spring(f, version = PhysBoneVersion.V1_0, pull = 0.2f, radius = 0.01f, colliders = intArrayOf(0)))
+            val a = Avatar(
+                AvatarMeta("t", "t", "t", true, 1.6f), nodes, IntArray(nodes.size) { it },
+                emptyList(), emptyList(), emptyList(), emptyList(), emptyList(),
+                Humanoid(IntArray(HumanBone.entries.size) { -1 }), Gimmick.EMPTY, Springs(springs, listOf(ball)),
+            )
+            val r = Run(a)
+            repeat(10) { r.frame() }
+            assertTrue(r.sim.grab(0, 2, Vec3(0f, -0.2f, 0.08f)))
+            r.frame()
+            close(Vec3(0f, -0.185708f, 0.074244f), r.at(d + 2), 1e-4f)
+            close(Vec3(0f, -0.2f, 0f), r.at(f + 1))
+            r.frame()
+            close(Vec3(0f, -0.193637f, 0.035103f), r.at(f + 1), 2e-4f)
+            repeat(8) { r.frame() }
+            close(Vec3(0f, -0.185695f, 0.074278f), r.at(d + 2), 1e-4f)
+            close(Vec3(0f, -0.193685f, 0.034974f), r.at(f + 1), 2e-4f)
+        }
+    }
 
     @Test
     fun fabrikPutsTheChainWhereVrchatDoes() {

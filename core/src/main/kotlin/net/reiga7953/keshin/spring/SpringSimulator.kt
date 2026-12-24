@@ -106,6 +106,13 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
     /** このアバター自身の手と指・global のコライダー（[update] の初めに、アニメーションを当てた姿勢で作る） */
     private val selfCapsules = ArrayList<SpringCapsule>()
 
+    /** 前の [update] で揺れものが書いた骨の局所の姿勢（コライダーの位置に使う）と、今の [update] で書いているもの */
+    private var lastWritten = HashMap<Int, Transform>()
+    private var written = HashMap<Int, Transform>()
+
+    /** この [update] で求めたコライダーを付けるノードの行列 */
+    private val colliderMemo = HashMap<Int, Mat4>()
+
     /** コライダー（springs.json の colliders の番号）の部品が有効か（ギミックで切り替える）。次の [update] と [globalCapsules] から使う */
     var colliderEnabled: (Int) -> Boolean = ALL
 
@@ -135,6 +142,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
     fun reset() {
         placement = null
         accumulator = 0f
+        lastWritten.clear()
+        written.clear()
     }
 
     /**
@@ -148,13 +157,18 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         val last = placement
         placement = where
         margin = FABRIK_MARGIN / max(where.scale, 1e-6f)
+        val swap = lastWritten
+        lastWritten = written
+        written = swap
+        written.clear()
+        colliderMemo.clear()
         selfCapsules.clear()
         var anyTouchSelf = false
         for (c in chains) {
             c.touch(allowCollision(c.index))
             if (c.touchSelf) anyTouchSelf = true
         }
-        if (anyTouchSelf) collectGlobals(selfCapsules, where.scale)
+        if (anyTouchSelf) collectGlobals(selfCapsules, where.scale, lagged = true)
         var free: Mat4? = null
         var turn: Mat4? = null
         if (last != null) {
@@ -201,9 +215,10 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
 
     /**
      * 手と指は VRChat のクライアントと同じ作り方（設計書「揺れものの掴む・伸び縮み・ポーズ」）。半径は骨の大きさの最大の倍率を掛けて 3 m まで、手の長さは 6 m まで。
-     * global のコライダーは揺れもののコライダーと同じ形（平面は無い）。[scale] はアバターの大きさで、上限を m で見るのに使う
+     * global のコライダーは揺れもののコライダーと同じ形（平面は無い）。[scale] はアバターの大きさで、上限を m で見るのに使う。
+     * [lagged] なら global のコライダーは [colliderWorld] の位置（このアバターの揺れものを動かすとき）
      */
-    private fun collectGlobals(out: MutableList<SpringCapsule>, scale: Float) {
+    private fun collectGlobals(out: MutableList<SpringCapsule>, scale: Float, lagged: Boolean = false) {
         val maxRadius = HAND_MAX_SIZE * 0.5f / max(scale, 1e-6f)
         val maxHeight = HAND_MAX_SIZE / max(scale, 1e-6f)
         val g = skinner.globals
@@ -228,7 +243,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         }
         for ((i, c) in avatar.springs.colliders.withIndex()) {
             if (!c.global || c.shape == ColliderShape.PLANE || !colliderEnabled(i)) continue
-            val m = g[c.node]
+            val m = if (lagged) colliderWorld(c.node) else g[c.node]
             val s = m.scale()
             val avg = (s.x + s.y + s.z) / 3f
             val center = m.transformPoint(c.position)
@@ -320,6 +335,26 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         val p = avatar.nodes[node].parent
         if (p < 0 || !hasMovedAncestor(p)) return skinner.globals[node]
         return worldOf(p) * skinner.pose[node].toMatrix()
+    }
+
+    /**
+     * コライダーを付けるノードの、モデル空間の行列。前の [update] で揺れものが書いた骨（とその下のノード）は、そのとき書いた局所の姿勢で組み立てる。
+     * VRChat は、ほかの揺れものの骨に付いたコライダーを、その骨の 1 フレーム前の位置で当てる（Unity で測った決まり。階層の順によらない）。
+     * 揺れものが書いていないノードは、今の姿勢（[Skinner.globals]）
+     */
+    private fun colliderWorld(node: Int): Mat4 {
+        colliderMemo[node]?.let { return it }
+        var n = node
+        while (n >= 0 && !lastWritten.containsKey(n)) n = avatar.nodes[n].parent
+        val m = if (n < 0) {
+            skinner.globals[node]
+        } else {
+            val p = avatar.nodes[node].parent
+            val local = (lastWritten[node] ?: skinner.pose[node]).toMatrix()
+            if (p < 0) local else colliderWorld(p) * local
+        }
+        colliderMemo[node] = m
+        return m
     }
 
     private fun hasMovedAncestor(node: Int): Boolean {
@@ -744,7 +779,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
             for ((k, index) in colliders.withIndex()) {
                 val c = avatar.springs.colliders[index]
                 shapeOn[k] = colliderEnabled(index)
-                val m = worldOf(c.node)
+                val m = colliderWorld(c.node)
                 val s = m.scale()
                 val scale = (s.x + s.y + s.z) / 3f
                 val center = m.transformPoint(c.position)
@@ -949,6 +984,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
                 val r = rot(k)
                 val parentR = if (k == 0) parentRot else rot(parent[k])
                 skinner.pose[n] = Transform(lt[k] * ratio[k], (parentR.conjugate() * r).normalized(), ls[k])
+                written[n] = skinner.pose[n]
                 moved[n] = Mat4.fromTRS(pos[k], r, scaleW[k])
             }
         }
