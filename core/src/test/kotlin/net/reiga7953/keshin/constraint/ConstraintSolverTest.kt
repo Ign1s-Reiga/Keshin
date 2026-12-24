@@ -279,6 +279,33 @@ class ConstraintSolverTest {
     }
 
     @Test
+    fun constraintsOnSpringBonesAreSolvedOnlyAfterTheSprings() {
+        // a（1 番）を揺れものが動かすノードとする。a を source にする位置のコンストレイント p と、p が動かす driven（4 番）の子を source にする q は、
+        // 揺れものの前には解かず前のフレームの最後の位置のまま、揺れものの後に解く
+        val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, 1f)))
+        val q = Constraint("q", ConstraintType.POSITION, 3, 1f, listOf(ConstraintSource(5, 1f)))
+        val a = avatar(listOf(p, q))
+        val s = Skinner(a)
+        val solver = ConstraintSolver(a, s).also { it.dependOnSprings { n -> n == 1 } }
+        s.update()
+        solver.solveBeforeSprings()
+        close(Vec3.ZERO, s.at(4))
+        close(Vec3(0f, 0f, 2f), s.at(3))
+        // 揺れものが a を動かした
+        s.pose[1] = Transform(Vec3(1f, 0f, 1f))
+        s.update()
+        solver.solveAfterSprings()
+        close(Vec3(1f, 0f, 1f), s.at(4))
+        close(Vec3(1f, 0f, 2f), s.at(3))
+        // 次のフレーム: a は元の位置に戻るが、揺れものの前は前のフレームの最後の位置のまま
+        s.resetToRest()
+        s.update()
+        solver.solveBeforeSprings()
+        close(Vec3(1f, 0f, 1f), s.at(4))
+        close(Vec3(1f, 0f, 2f), s.at(3))
+    }
+
+    @Test
     fun nodesKeepTheLastResultUntilTheAnimationWritesThem() {
         val p = Constraint("p", ConstraintType.POSITION, 4, 1f, listOf(ConstraintSource(1, 1f)))
         val a = avatar(listOf(p))

@@ -106,6 +106,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
     /** このアバター自身の手と指・global のコライダー（[update] の初めに、アニメーションを当てた姿勢で作る） */
     private val selfCapsules = ArrayList<SpringCapsule>()
 
+    private val movedNodes = BitSet()
+
     /** 前の [update] で揺れものが書いた骨の局所の姿勢（コライダーの位置に使う）と、今の [update] で書いているもの */
     private var lastWritten = HashMap<Int, Transform>()
     private var written = HashMap<Int, Transform>()
@@ -134,9 +136,13 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         chains = springs.mapIndexed { i, s -> Chain(i, s, roots) }.filter { it.size > 1 }.sortedBy { order[it.rootNode] }
         chainOf = arrayOfNulls(springs.size)
         for (c in chains) chainOf[c.index] = c
+        for (c in chains) for (n in c.pointNodes) if (n >= 0) movedNodes.set(n)
     }
 
     val isEmpty: Boolean get() = chains.isEmpty()
+
+    /** 揺れもの（点が 2 つ以上の鎖）が骨の姿勢を書くノードか。止まっている鎖のものも真 */
+    fun moves(node: Int): Boolean = movedNodes.get(node)
 
     /** 次の [update] で、すべての点を今の姿勢に置き直す */
     fun reset() {
@@ -374,6 +380,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
 
         /** ノードの番号。末端の仮の骨は -1 */
         private val node: IntArray
+        val pointNodes: IntArray get() = node
         private val parent: IntArray
 
         /** 計算せずに親に付いて動く点（根元に鎖が複数あるときの根元の子と、長さがほとんど無い骨） */

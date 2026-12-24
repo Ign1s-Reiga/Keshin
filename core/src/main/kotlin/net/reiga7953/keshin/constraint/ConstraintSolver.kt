@@ -30,12 +30,18 @@ import kotlin.math.exp
  *   source・weight・rest は使わず、なめらかさと止めた成分は効く（VRChat で測った決まり）。世界の姿勢は [Placement] で求める
  * - source が自分のノードなら、解く前の今の姿勢を使う（Unity と VRChat で測った決まり。前のフレームの結果へ寄せる仕掛けになる）
  * - weight と source の重みは [weights] と [sourceWeights] の値を使う（ギミックが FX のクリップの値を毎フレーム書く）
+ * - source（と上の向きを決めるノード）が揺れものの動かすノードかその下にあるもの、そういうコンストレイントが動かすノードの下にあるものは、
+ *   揺れものの後だけで解く（[dependOnSprings]）。揺れものの前は前のフレームの最後の姿勢のままなので、揺れものは 1 フレーム前の結果を見る
+ *   （Unity のコンストレイントは PhysBone の後に解かれ、PhysBone は前のフレームに解いた姿勢を見る。Unity で測った決まり）
  */
 class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner) {
     private val list: List<Constraint> = avatar.constraints.list
 
     /** 解く順の、[list] の中の番号 */
     val order: IntArray
+
+    /** 揺れものの後だけで解くコンストレイント（[list] の中の番号順） */
+    private var afterOnly = BooleanArray(list.size)
 
     /** 動かすノード（親から子への順） */
     private val targets: IntArray
@@ -94,6 +100,30 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
         order = solveOrder(rank)
     }
 
+    /**
+     * [springNode]（揺れものが動かすノードなら真）から、揺れものの後だけで解くコンストレイントを決める。作ったあと、解く前に 1 度だけ呼ぶ
+     */
+    fun dependOnSprings(springNode: (Int) -> Boolean) {
+        val moved = BooleanArray(avatar.nodes.size) { springNode(it) }
+        fun depends(node: Int): Boolean {
+            var n = node
+            while (n >= 0) {
+                if (moved[n]) return true
+                n = avatar.nodes[n].parent
+            }
+            return false
+        }
+        val out = BooleanArray(list.size)
+        for (i in order) {
+            val c = list[i]
+            if (c.sources.any { depends(it.node) } || (c.upNode >= 0 && depends(c.upNode))) {
+                out[i] = true
+                moved[c.node] = true
+            }
+        }
+        afterOnly = out
+    }
+
     val isEmpty: Boolean get() = list.isEmpty()
 
     /**
@@ -112,7 +142,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
             }
             before[n] = held
         }
-        solve(active)
+        solve(active, beforeSprings = true)
         for (n in targets) {
             after[n] = skinner.pose[n]
             last[n] = skinner.pose[n]
@@ -147,9 +177,9 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
         return if (t === cur.t && r === cur.r && s === cur.s) cur else Transform(t, r, s)
     }
 
-    private fun solve(active: (Int) -> Boolean) {
+    private fun solve(active: (Int) -> Boolean, beforeSprings: Boolean = false) {
         for (i in order) {
-            if (!active(i)) continue
+            if (!active(i) || (beforeSprings && afterOnly[i])) continue
             val c = list[i]
             val pose = skinner.pose[c.node]
             blend = if (c.smoothing > 0f) 1f - exp(-dt / c.smoothing) else 1f

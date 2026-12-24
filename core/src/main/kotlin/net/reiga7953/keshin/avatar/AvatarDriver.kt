@@ -65,7 +65,8 @@ class AvatarDriver(val avatar: Avatar) {
         it.colliderEnabled = gimmicks::colliderEnabled
         it.allowCollision = gimmicks::springCollision
     }
-    val constraints = ConstraintSolver(avatar, skinned.skinner)
+    /** 揺れものの動かすノードに付いて動くコンストレイントは、揺れものの後だけで解く */
+    val constraints = ConstraintSolver(avatar, skinned.skinner).also { it.dependOnSprings(springs::moves) }
 
     /** 持ち物を付ける場所。[update] の後の姿勢で読む */
     val anchors = ItemAnchors(avatar, rig)
