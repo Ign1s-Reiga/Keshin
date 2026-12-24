@@ -47,6 +47,8 @@ import kotlin.test.assertTrue
  * 最初の状態で動くか、許可、半径、点の数、掴めるか（見えるメッシュで絞る前と後）、骨が動かすメッシュと見えるか、
  * 先の点を前（+Z）から通る光線で Mod と同じく選んだ揺れものと点を出す。
  * 名前にどれかを含むノードを動かすコンストレイント（種類と元のノード）と、そのノードに頂点の重みがあるメッシュも出す。
+ * `-Dkeshin.grabCheck=<揺れものの名前>` を足すと、マシュマロ PB の胸（Grabbing_L など）を Unity で測ったときと同じに掴み、
+ * 胸のまわりの点の位置を Unity の座標で毎フレーム出す（Unity の値と比べるため）。FX が掴んだことを受けてコライダーを有効にするかも出す。
  * コンストレイントがあれば、初期姿勢のまま解いたときに、動かすノードが初期姿勢からどれだけずれるかを出す
  * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
  * アバター自身のモーションがあれば、状態ごとに Mod と同じ流し方で 2 秒動かし、足首の高さ（いちばん低いところ）と腰の高さの幅を出す
@@ -90,6 +92,7 @@ class CheckFileTest {
         checkPoses(a)
         checkGimmick(a)
         checkFirstPersonArms(a)
+        System.getProperty("keshin.grabCheck")?.takeIf { it.isNotEmpty() }?.let { checkGrab(a, it) }
 
         val frames = int("simulate", 0)
         if (frames <= 0) return
@@ -98,7 +101,7 @@ class CheckFileTest {
         // Mod と同じく、メッシュを動かさない揺れものは PhysBone のパラメーターがギミックにあるものだけ掴める
         val drives = { i: Int -> a.springs.springs[i].parameter?.let { p -> AvatarDriver.SPRING_SUFFIXES.any { gimmick.paramIndexOf(p + it) >= 0 } } == true }
         val sim = SpringSimulator(a, skinner, drives)
-        val solver = ConstraintSolver(a, skinner)
+        val solver = ConstraintSolver(a, skinner).also { it.dependOnSprings(sim::moves) }
         val active = { i: Int -> gimmick.springEnabled(i) && gimmick.nodeShown(a.springs.springs[i].owner) }
         val constraintActive = { i: Int -> gimmick.constraintEnabled(i) && gimmick.nodeShown(a.constraints.list[i].owner) }
         println("揺れもの: ギミックの最初の状態で動くもの ${a.springs.springs.indices.count(active)} / ${a.springs.springs.size}")
@@ -247,6 +250,122 @@ class CheckFileTest {
     }
 
     private fun point(v: Vec3) = "(%.3f, %.3f, %.3f)".format(v.x, v.y, v.z)
+
+    /**
+     * -Dkeshin.grabCheck=<揺れものの名前（Grabbing_L など）> を渡すと、Unity で測ったとき（9 回目）と同じに動かして、位置を Unity の座標（x を反転）で出す。
+     * 30 フレーム置いたあと、その揺れものの c3（marshmallow_PB_<L・R> の下）の 0.6 m 前から後ろへ光線を飛ばして掴み、目標を c3 から前へ 5 cm・下へ 3 cm に 90 フレーム置く。
+     * Unity の 10 フレーム目から、揺れものと同じ名前のコライダーを有効にし、PhysBone_<L・R>_a・_b の allowCollision を none にする。離したあと 60 フレーム見る
+     * （Unity では掴んだ次のフレームから骨が動くので、Unity の n フレーム目は Keshin の n － 1 フレーム目。出すフレームの番号は Keshin のもの）
+     * （離すとコライダーを無効にし、_a は元に戻し、_b は none のまま。測ったときと同じ）。
+     * Unity の再生と同じく FX は動かさない（コンストレイントの重みはファイルの値）。そのあとで、FX が掴んだことを受けてコライダーを有効にするかも見る
+     */
+    private fun checkGrab(a: Avatar, name: String) {
+        val spring = a.springs.springs.indexOfFirst { it.name == name }
+        if (spring < 0) {
+            println("掴む確かめ: 揺れもの「$name」がありません")
+            return
+        }
+        val side = name.substringAfterLast('_')
+        val collider = a.springs.colliders.indexOfFirst { it.name == name }
+        val la = a.springs.springs.indexOfFirst { it.name == "PhysBone_${side}_a" }
+        val lb = a.springs.springs.indexOfFirst { it.name == "PhysBone_${side}_b" }
+        fun under(n: Int, ancestor: String): Boolean {
+            var p = a.nodes[n].parent
+            while (p >= 0) {
+                if (a.nodes[p].name == ancestor) return true
+                p = a.nodes[p].parent
+            }
+            return false
+        }
+        fun node(name: String, ancestor: String? = null) = a.nodes.indices.firstOrNull { a.nodes[it].name == name && (ancestor == null || under(it, ancestor)) } ?: -1
+        val pb = "marshmallow_PB_$side"
+        val watch = listOf(
+            "c3" to node("c3", pb), "c2" to node("c2", pb), "a4" to node("a4", pb), "a5" to node("a5", pb), "b4" to node("b4", pb), "b5" to node("b5", pb),
+            "target" to node("Constraint_target", pb), "breast" to node("Breast_$side"),
+        )
+        println("掴む確かめ「$name」: 揺れもの $spring 番、コライダー $collider 番、_a $la 番、_b $lb 番、見るノード " + watch.joinToString("、") { "${it.first} ${it.second}" })
+        if (collider < 0 || la < 0 || lb < 0 || watch.any { it.second < 0 }) return
+
+        val skinner = Skinner(a)
+        val gimmick = GimmickRuntime(a)
+        val sim = SpringSimulator(a, skinner)
+        val solver = ConstraintSolver(a, skinner).also { it.dependOnSprings(sim::moves) }
+        var colliderOn = false
+        var noA = false
+        var noB = false
+        sim.colliderEnabled = { i -> if (i == collider) colliderOn else gimmick.colliderEnabled(i) }
+        sim.allowCollision = { i -> if ((i == la && noA) || (i == lb && noB)) net.reiga7953.keshin.model.Permission.NONE else gimmick.springCollision(i) }
+        val active = { i: Int -> gimmick.springEnabled(i) && gimmick.nodeShown(a.springs.springs[i].owner) }
+        val constraintActive = { i: Int -> gimmick.constraintEnabled(i) && gimmick.nodeShown(a.constraints.list[i].owner) }
+        println("  動くか: 掴むもの ${active(spring)}、_a ${active(la)}、_b ${active(lb)}")
+        val dt = 1f / 60f
+        fun frame() {
+            skinner.resetToRest()
+            gimmick.applyBones(skinner)
+            skinner.update()
+            gimmick.constraintWeights(solver.weights, solver.sourceWeights)
+            solver.solveBeforeSprings(dt, Placement.ORIGIN, constraintActive)
+            sim.update(Placement.ORIGIN, dt, active)
+            skinner.update()
+            solver.solveAfterSprings(constraintActive)
+            skinner.update()
+        }
+        fun unity(v: Vec3) = "(%.6f, %.6f, %.6f)".format(-v.x, v.y, v.z)
+        fun line(label: String) {
+            val parts = watch.map { (n, i) -> "$n ${unity(skinner.globals[i].translation())}" }
+            val e = net.reiga7953.keshin.gimmick.UnitySpace.quatToEuler(skinner.globals[watch.last().second].rotation().normalized())
+            fun deg(v: Float) = ((v % 360f) + 360f) % 360f
+            println("  $label: ${parts.joinToString(" ")} rot (%.6f, %.6f, %.6f)".format(deg(e[0]), deg(-e[1]), deg(-e[2])))
+        }
+        repeat(30) { frame() }
+        line("rest")
+        fun scale(n: Int) = skinner.globals[n].scale().let { (it.x + it.y + it.z) / 3f }
+        val a4 = a.springs.springs[la].root
+        val b4 = a.springs.springs[lb].root
+        println("  大きさ: c3 %.6f（コライダーの半径 %.6f）、a4 %.6f %s、b4 %.6f %s".format(scale(watch[0].second), a.springs.colliders[collider].radius * scale(watch[0].second), scale(a4), unity(skinner.globals[a4].translation()), scale(b4), unity(skinner.globals[b4].translation())))
+        val c3 = skinner.globals[watch[0].second].translation()
+        val forward = Vec3(0f, 0f, 1f)
+        val pick = sim.pick(c3 + forward * 0.6f, -forward, 1f, { it == spring })
+        println("  grab: ${pick?.let { "${a.springs.springs[it.spring].name} 点 ${it.point}（VRChat の bone ${it.point - 1}） 光線の上の点 ${unity(it.at)}" } ?: "null"}")
+        if (pick == null) return
+        val goal = c3 + forward * 0.05f + Vec3(0f, -0.03f, 0f)
+        sim.grab(spring, pick.point, goal)
+        for (f in 1..90) {
+            if (f == 9) {
+                colliderOn = true
+                noA = true
+                noB = true
+            }
+            sim.moveGrab(spring, goal)
+            frame()
+            line("frame $f")
+        }
+        sim.release(spring, false)
+        colliderOn = false
+        noA = false
+        for (f in 1..60) {
+            frame()
+            if (f == 1 || f == 5 || f % 15 == 0) line("released $f")
+        }
+
+        // FX: 掴んだこと（<parameter>_IsGrabbed）を受けて、コライダーと allowCollision を切り替えるか
+        val parameter = a.springs.springs[spring].parameter
+        val grabbed = parameter?.let { gimmick.paramIndexOf(it + "_IsGrabbed") } ?: -1
+        println("  FX: パラメーター「${parameter}_IsGrabbed」${if (grabbed >= 0) "あり" else "なし"}")
+        if (grabbed < 0) return
+        val fx = GimmickRuntime(a)
+        fun state() = "コライダー ${fx.colliderEnabled(collider)}、_a ${fx.springCollision(la)}、_b ${fx.springCollision(lb)}"
+        repeat(30) { fx.update(dt) }
+        println("    掴む前: ${state()}")
+        fx.setParam(grabbed, 1f, local = true)
+        for (f in 1..20) {
+            fx.update(dt)
+            if (f == 1 || f == 9 || f == 10 || f == 11 || f == 20) println("    掴んで $f フレーム: ${state()}")
+        }
+        fx.setParam(grabbed, 0f, local = true)
+        repeat(30) { fx.update(dt) }
+        println("    離して 30 フレーム: ${state()}")
+    }
 
     /**
      * 影の値と時間。いちばん暗いところは、2 つの光の真ん中の反対を向く面（光の当たり具合 0.096）。
