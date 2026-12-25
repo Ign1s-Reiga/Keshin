@@ -480,111 +480,16 @@ def on_marker(size: int = 6) -> Image.Image:
     return img
 
 
-# ------------------------------------------------------------------ スタンプ（参考動画の 8 種類。絵は Keshin で描いたもの）
-# 256x256 で描いて縮める。頭の上に出す絵は 64x64（textures/stamp/）、ActionMenu のアイコンは 24x24
+# ------------------------------------------------------------------ スタンプ（参考動画の 8 種類。絵は Fluent Emoji）
+# Microsoft の Fluent Emoji（MIT。fluent-emoji/LICENSE.txt）の Color の SVG（fluent-emoji/svg/。GitHub の microsoft/fluentui-emoji から取ったまま）を、
+# resvg で 256x256 に描いたもの（fluent-emoji/<名前>.png）を縮める。頭の上に出す絵は 128x128（textures/stamp/）、ActionMenu のアイコンは 24x24。
+# 絵文字は 😊 Smiling face with smiling eyes・❤️ Red heart・👍 Thumbs up（肌の色は既定）・✨ Sparkles・🎉 Party popper・❓ Red question mark・💤 Zzz・😢 Crying face
+EMOJI = Path(__file__).resolve().parent / "fluent-emoji"
 STAMPS = ["smile", "heart", "like", "sparkle", "celebrate", "question", "sleep", "tears"]
-S_YELLOW = (255, 206, 60, 255)
-S_YELLOW_EDGE = (214, 150, 24, 255)
-S_INK = (74, 46, 22, 255)
-S_CHEEK = (255, 158, 112, 255)
-S_RED = (236, 66, 92, 255)
-S_RED_EDGE = (176, 30, 60, 255)
-S_BLUE = (78, 168, 244, 255)
-S_BLUE_EDGE = (36, 104, 190, 255)
-S_WHITE = (255, 255, 255, 255)
-S_TEAR = (110, 196, 255, 255)
-
-
-def stamp_canvas() -> tuple[Image.Image, ImageDraw.ImageDraw]:
-    img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
-    return img, ImageDraw.Draw(img)
-
-
-def stamp_face(d: ImageDraw.ImageDraw) -> None:
-    d.ellipse([16, 16, 240, 240], fill=S_YELLOW, outline=S_YELLOW_EDGE, width=10)
-
-
-def star_points(cx: float, cy: float, outer: float, inner: float, points: int) -> list[tuple[float, float]]:
-    pts = []
-    for k in range(points * 2):
-        r = outer if k % 2 == 0 else inner
-        a = math.pi / 2 + k * math.pi / points
-        pts.append((cx + r * math.cos(a), cy - r * math.sin(a)))
-    return pts
 
 
 def stamp_images() -> dict[str, Image.Image]:
-    out: dict[str, Image.Image] = {}
-
-    img, d = stamp_canvas()  # スマイル
-    stamp_face(d)
-    d.ellipse([80, 84, 106, 124], fill=S_INK); d.ellipse([150, 84, 176, 124], fill=S_INK)
-    d.arc([70, 96, 186, 196], 20, 160, fill=S_INK, width=14)
-    d.ellipse([46, 136, 84, 160], fill=S_CHEEK); d.ellipse([172, 136, 210, 160], fill=S_CHEEK)
-    out["smile"] = img
-
-    img, d = stamp_canvas()  # ハート
-    heart = []
-    for i in range(120):
-        t = i / 120 * 2 * math.pi
-        x = 16 * math.sin(t) ** 3
-        y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
-        heart.append((128 + x * 7, 120 - y * 7))
-    d.polygon(heart, fill=S_RED, outline=S_RED_EDGE, width=10)
-    d.ellipse([62, 62, 100, 96], fill=(255, 196, 206, 255))
-    out["heart"] = img
-
-    img, d = stamp_canvas()  # いいね（親指）
-    d.ellipse([16, 16, 240, 240], fill=S_BLUE, outline=S_BLUE_EDGE, width=10)
-    d.rounded_rectangle([60, 124, 88, 200], radius=8, fill=(30, 80, 160, 255))
-    d.rounded_rectangle([92, 118, 184, 200], radius=22, fill=S_WHITE)
-    d.rounded_rectangle([108, 50, 146, 140], radius=19, fill=S_WHITE)
-    for y in (140, 160, 180):
-        d.line([(150, y), (184, y)], fill=(190, 214, 240, 255), width=4)
-    out["like"] = img
-
-    img, d = stamp_canvas()  # キラキラ
-    d.polygon(star_points(116, 136, 100, 22, 4), fill=S_YELLOW, outline=S_YELLOW_EDGE, width=6)
-    d.polygon(star_points(194, 62, 44, 11, 4), fill=S_YELLOW, outline=S_YELLOW_EDGE, width=4)
-    d.polygon(star_points(206, 196, 30, 8, 4), fill=S_YELLOW, outline=S_YELLOW_EDGE, width=4)
-    d.polygon(star_points(116, 136, 46, 10, 4), fill=(255, 246, 196, 255))
-    out["sparkle"] = img
-
-    img, d = stamp_canvas()  # お祝い（クラッカーと紙吹雪）
-    d.polygon([(36, 226), (100, 92), (168, 160)], fill=(255, 150, 44, 255), outline=(200, 96, 20, 255))
-    d.line([(70, 156), (124, 180)], fill=(255, 220, 90, 255), width=10)
-    d.line([(86, 124), (146, 154)], fill=(255, 220, 90, 255), width=10)
-    confetti = [((150, 52), S_RED), ((196, 92), S_BLUE), ((120, 36), (120, 210, 90, 255)), ((210, 150), (190, 110, 240, 255)),
-                ((176, 30), S_YELLOW), ((226, 110), S_RED), ((160, 100), (120, 210, 90, 255))]
-    for (x, y), color in confetti:
-        d.rounded_rectangle([x - 10, y - 6, x + 10, y + 6], radius=3, fill=color)
-    d.arc([120, 40, 230, 150], 200, 300, fill=S_BLUE, width=8)
-    d.arc([140, 70, 250, 180], 230, 320, fill=S_RED, width=8)
-    out["celebrate"] = img
-
-    img, d = stamp_canvas()  # はてな
-    d.ellipse([16, 16, 240, 240], fill=(150, 120, 236, 255), outline=(96, 70, 190, 255), width=10)
-    d.arc([82, 44, 174, 136], 180, 90, fill=S_WHITE, width=26)
-    d.line([(140, 130), (128, 146), (128, 162)], fill=S_WHITE, width=26)
-    d.ellipse([112, 182, 144, 214], fill=S_WHITE)
-    out["question"] = img
-
-    img, d = stamp_canvas()  # Zzz
-    for (x, y, s) in [(30, 110, 100), (140, 64, 64), (196, 28, 40)]:
-        zig = [(x, y), (x + s, y), (x, y + s), (x + s, y + s)]
-        d.line(zig, fill=(36, 60, 130, 255), width=max(8, s // 4) + 8, joint="curve")
-        d.line(zig, fill=(150, 196, 255, 255), width=max(8, s // 4), joint="curve")
-    out["sleep"] = img
-
-    img, d = stamp_canvas()  # 涙
-    stamp_face(d)
-    d.arc([74, 92, 112, 124], 200, 340, fill=S_INK, width=10); d.arc([144, 92, 182, 124], 200, 340, fill=S_INK, width=10)
-    d.arc([90, 160, 166, 210], 200, 340, fill=S_INK, width=12)
-    for x in (82, 162):
-        d.polygon([(x, 118), (x - 14, 150), (x + 14, 150)], fill=S_TEAR)
-        d.ellipse([x - 15, 136, x + 15, 168], fill=S_TEAR)
-    out["tears"] = img
-    return out
+    return {name: Image.open(EMOJI / f"{name}.png").convert("RGBA") for name in STAMPS}
 
 
 def logo(size: int = 128) -> Image.Image:
@@ -621,10 +526,15 @@ def main() -> None:
         save(img, f"gui/action_menu/icon_{name}.png")
     for name, rows in ICONS.items():
         save(grid_image(rows, ICON_PALETTE), f"gui/action_menu/icon_{name}.png")
-    for name, img in stamp_images().items():
-        save(img.resize((64, 64), Image.LANCZOS), f"stamp/{name}.png")
+    stamps = stamp_images()
+    for name, img in stamps.items():
+        save(img.resize((128, 128), Image.LANCZOS), f"stamp/{name}.png")
         save(img.resize((24, 24), Image.LANCZOS), f"gui/action_menu/icon_stamp_{name}.png")
-    save(stamp_images()["smile"].resize((24, 24), Image.LANCZOS), "gui/action_menu/icon_stamp.png")
+    save(stamps["smile"].resize((24, 24), Image.LANCZOS), "gui/action_menu/icon_stamp.png")
+    # Fluent Emoji の MIT ライセンスの文（絵と一緒に Mod に入れる）
+    license_path = OUT / "stamp/fluent-emoji-LICENSE.txt"
+    license_path.write_text((EMOJI / "LICENSE.txt").read_text(encoding="utf-8"), encoding="utf-8")
+    print("wrote", license_path.relative_to(ROOT))
     logo_path = ROOT / "mod/src/main/resources/keshin_logo.png"
     logo_path.parent.mkdir(parents=True, exist_ok=True)
     logo().save(logo_path)
