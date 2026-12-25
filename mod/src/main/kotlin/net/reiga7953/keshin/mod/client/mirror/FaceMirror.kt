@@ -2,9 +2,12 @@ package net.reiga7953.keshin.mod.client.mirror
 
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.client.renderer.RenderPipelines
+import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.phys.Vec3
 import net.reiga7953.keshin.anim.HeadFrame
+import net.reiga7953.keshin.mod.KeshinMod
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.LoadedAvatar
 import net.reiga7953.keshin.mod.client.camera.PhotoCamera
@@ -18,14 +21,19 @@ import kotlin.math.sin
 import net.reiga7953.keshin.math.Vec3 as ModelVec3
 
 /**
- * フェイスミラー。顔の前に置いたカメラから自分だけを描き、画面の右上に左右反転して出す。
+ * フェイスミラー。顔の前に置いたカメラから自分だけを描き、画面の右下に左右反転して出す。
+ * 参考動画と同じく、枠も地も無く（背景は透明）、頭と肩だけが画面に乗る。大きさは画面の高さの [HEIGHT_RATIO]（横幅の [WIDTH_RATIO] まで）。
  * カメラはアバターの頭の骨に付けて、うつむいても見上げても首をかしげても顔の正面から映す（[HeadFrame]）。
  * アバターを着ていなければ視線（上下も含む）に付ける。ActionMenu の「ミラー」で切り替える。
  */
 object FaceMirror {
-    /** 画面に出す大きさ（GUI の単位） */
-    private const val SIZE = 160
-    private const val MARGIN = 8
+    /** 画面に出す大きさ（1 辺）の、画面の高さと横幅に対する割合（動画の画素で測った）。小さすぎるときは [MIN_SIZE]（GUI の単位） */
+    private const val HEIGHT_RATIO = 0.38
+    private const val WIDTH_RATIO = 0.22
+    private const val MIN_SIZE = 96
+
+    /** 画面の右端からの距離（GUI の単位）。下端にはつける */
+    private const val MARGIN_RIGHT = 8
 
     /** 画面の画素の何倍の細かさで描くか。縮めて出すと輪郭のギザギザが目立たなくなる */
     private const val SUPERSAMPLE = 2
@@ -41,7 +49,12 @@ object FaceMirror {
 
     /** 顔より奥で描く奥行き（m） */
     private const val BACK = 1.5
-    private val BACKGROUND = Vector4f(0.12f, 0.13f, 0.16f, 1f)
+
+    /** 背景は透明にする */
+    private val BACKGROUND = Vector4f(0f, 0f, 0f, 0f)
+
+    /** 描いたテクスチャの名前。透明な背景に描くので、GUI の人物プレビューと同じく、乗算済みのアルファで重ねる */
+    private val TEXTURE: Identifier = KeshinMod.id("mirror/face")
 
     var enabled = false
         private set
@@ -52,6 +65,7 @@ object FaceMirror {
         if (!enabled) {
             view?.close()
             view = null
+            Minecraft.getInstance().textureManager.release(TEXTURE)
         }
         ClientAvatarManager.toast(if (enabled) "message.keshin.face_mirror_on" else "message.keshin.face_mirror_off")
     }
@@ -61,8 +75,11 @@ object FaceMirror {
         if (!enabled || PhotoCamera.active) return
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
-        val pixels = SIZE * mc.window.guiScale * SUPERSAMPLE
-        val v = view ?: OffscreenView("face mirror").also { view = it }
+        val pixels = size(mc.window.guiScaledWidth, mc.window.guiScaledHeight) * mc.window.guiScale * SUPERSAMPLE
+        val v = view ?: OffscreenView("face mirror").also {
+            view = it
+            mc.textureManager.register(TEXTURE, it.texture)
+        }
         val head = ClientAvatarManager.loaded[player.uuid]?.let { headFrame(it, player, partialTick) } ?: viewFrame(player, partialTick)
         val scale = player.scale.toDouble()
         val camera = head.face.add(head.forward.scale(DISTANCE * scale))
@@ -72,6 +89,10 @@ object FaceMirror {
         val projection = OffscreenView.perspective(FOV, 1f, ((DISTANCE - FRONT) * scale).toFloat(), ((DISTANCE + BACK) * scale).toFloat())
         v.render(pixels, pixels, camera, rotation, projection, listOf(player), partialTick, BACKGROUND)
     }
+
+    /** 画面に出す 1 辺（GUI の単位） */
+    private fun size(guiWidth: Int, guiHeight: Int): Int =
+        minOf(guiHeight * HEIGHT_RATIO, guiWidth * WIDTH_RATIO).toInt().coerceAtLeast(MIN_SIZE)
 
     /** 顔の位置と、顔の前・上の向き（ワールド） */
     private class Frame(val face: Vec3, val forward: Vec3, val up: Vec3)
@@ -106,13 +127,13 @@ object FaceMirror {
     fun renderHud(g: GuiGraphicsExtractor) {
         if (!enabled || PhotoCamera.active || Minecraft.getInstance().gui.hud.isHidden) return
         val v = view ?: return
-        val texture = v.view ?: return
-        val x1 = g.guiWidth() - MARGIN
-        val x0 = x1 - SIZE
-        val y0 = MARGIN
-        val y1 = y0 + SIZE
-        g.fill(x0 - 1, y0 - 1, x1 + 1, y1 + 1, 0xFF000000.toInt())
-        // 鏡なので左右を入れ替える。描画先のテクスチャは上が v = 1（GUI の人物プレビューと同じ）
-        g.blit(texture, v.sampler, x0, y0, x1, y1, 1f, 0f, 1f, 0f)
+        if (!v.texture.ready) return
+        val side = size(g.guiWidth(), g.guiHeight())
+        val x1 = g.guiWidth() - MARGIN_RIGHT
+        val x0 = x1 - side
+        val y1 = g.guiHeight()
+        val y0 = y1 - side
+        // 鏡なので左右を入れ替える（u は 1 から 0）。描画先のテクスチャは上が v = 1（GUI の人物プレビューと同じ）
+        g.blit(RenderPipelines.GUI_TEXTURED_PREMULTIPLIED_ALPHA, TEXTURE, x0, y0, v.width.toFloat(), v.height.toFloat(), x1 - x0, y1 - y0, -v.width, -v.height, v.width, v.height)
     }
 }
