@@ -126,6 +126,7 @@ class HandShapesTest {
         close(deg(-60f), s.pose[10].r)
     }
 
+    /** 一人称の腕には、同じ寄せ方で T ポーズを基準にした回転を渡す。一人称ではジェスチャー 0 もグー（ジェスチャー 1）にする */
     @Test
     fun theFirstPersonArmGetsTheSameFadeInTPoseSpace() {
         val a = avatar(shapes)
@@ -133,19 +134,50 @@ class HandShapesTest {
         val rig = HumanoidRig(a, s)
         val clock = Clock()
         val hands = HandShapes(a, rig, null, clock::nanos)
-        val expected = AvatarMotionTrack.of(shapes[0], 30, MotionSlot.IDLE, rig).rotation(HumanBone.LEFT_INDEX_PROXIMAL, 0f)!!
-        // 手の形の無いジェスチャーは待機のモーション（ここでは無いので回さない）
-        close(Quat.IDENTITY, assertNotNull(hands.firstPersonFingers(false))[HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
-        hands.set(1, 0)
+        val fist = AvatarMotionTrack.of(shapes[0], 30, MotionSlot.IDLE, rig).rotation(HumanBone.LEFT_INDEX_PROXIMAL, 0f)!!
+        val open = AvatarMotionTrack.of(shapes[1], 30, MotionSlot.IDLE, rig).rotation(HumanBone.LEFT_INDEX_PROXIMAL, 0f)!!
+        // ジェスチャー 0 はグー
+        close(fist, assertNotNull(hands.firstPersonFingers(false))[HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
+        hands.set(2, 0)
         clock.seconds = 0.05
-        close(Quat.slerp(Quat.IDENTITY, expected, 0.5f), hands.firstPersonFingers(false)!![HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
+        close(Quat.slerp(fist, open, 0.5f), hands.firstPersonFingers(false)!![HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
         clock.seconds = 1.0
         val left = hands.firstPersonFingers(false)!!
-        close(expected, left[HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
+        close(open, left[HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
         assertNull(left[HumanBone.RIGHT_INDEX_PROXIMAL.ordinal])
-        // 途中で変えると、そのときの回転から寄せる
+        // ジェスチャー 0 へ戻すと、またグーへ寄せる。途中で変えると、そのときの回転から寄せる
         hands.set(0, 0)
-        close(expected, hands.firstPersonFingers(false)!![HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
+        close(open, hands.firstPersonFingers(false)!![HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
+        clock.seconds = 1.05
+        val half = Quat.slerp(open, fist, 0.5f)
+        close(half, hands.firstPersonFingers(false)!![HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
+        hands.set(2, 0)
+        clock.seconds = 1.1
+        close(Quat.slerp(half, open, 0.5f), hands.firstPersonFingers(false)!![HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
+        // 三人称のジェスチャー 0 はグーにしない（手の形が無いので体のモーションのまま）
+        hands.set(0, 0)
+        clock.seconds = 2.0
+        s.resetToRest()
+        hands.apply(s)
+        close(Quat.IDENTITY, s.pose[5].r)
+    }
+
+    /** 叩くときに握る指は、その手のグーの手の形。グーの手の形が無い手は null で、ジェスチャー 0 の指も待機のモーションのまま */
+    @Test
+    fun theFirstPersonFistIsTheFistShapeOfThatHand() {
+        val a = avatar(shapes)
+        val s = Skinner(a)
+        val rig = HumanoidRig(a, s)
+        val hands = HandShapes(a, rig, null)
+        val left = assertNotNull(hands.firstPersonFist(false))
+        close(AvatarMotionTrack.of(shapes[0], 30, MotionSlot.IDLE, rig).rotation(HumanBone.LEFT_INDEX_INTERMEDIATE, 0f)!!, left[HumanBone.LEFT_INDEX_INTERMEDIATE.ordinal])
+        val right = assertNotNull(hands.firstPersonFist(true))
+        close(AvatarMotionTrack.of(shapes[2], 30, MotionSlot.IDLE, rig).rotation(HumanBone.RIGHT_INDEX_PROXIMAL, 0f)!!, right[HumanBone.RIGHT_INDEX_PROXIMAL.ordinal])
+        assertNull(right[HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
+
+        val noFist = HandShapes(avatar(listOf(shapes[1])), rig, null)
+        assertNull(noFist.firstPersonFist(false))
+        close(Quat.IDENTITY, assertNotNull(noFist.firstPersonFingers(false))[HumanBone.LEFT_INDEX_PROXIMAL.ordinal])
     }
 
     @Test

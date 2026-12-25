@@ -15,7 +15,8 @@ import net.reiga7953.keshin.skin.Skinner
  * - 手の形が無いジェスチャーでは、指は体のモーションのまま。手の形を 1 つも持たない手は何も変えない
  * - 持ち物を持っている手（[setHolding]）は、ジェスチャーが 0（なし）なら「グー」（ジェスチャー 1）の手の形にする。その手の形が無ければ何もしない。
  *   ジェスチャーそのもの（[leftGesture]・[rightGesture]。表情に使う）は変えない
- * - 一人称の腕（[FirstPersonArm]）には、同じ寄せ方で T ポーズを基準にした回転を渡す（[firstPersonFingers]）。手の形が無ければ待機のモーション [idle] の最初の姿勢
+ * - 一人称の腕（[FirstPersonArm]）には、同じ寄せ方で T ポーズを基準にした回転を渡す（[firstPersonFingers]）。手の形が無ければ待機のモーション [idle] の最初の姿勢。
+ *   一人称では、ジェスチャー 0（なし）のときもグー（ジェスチャー 1）の手の形にする（その手の形があれば）。叩くときに握る指（[firstPersonFist]）も渡す
  * - 寄せる時間は [clock]（ナノ秒）で測る。一人称のときは三人称の姿勢を計算しないので、フレームの経過時間ではなく時刻で決める
  */
 class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle: MotionTrack?, private val clock: () -> Long = System::nanoTime) {
@@ -47,11 +48,17 @@ class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle:
         val fromLocal = arrayOfNulls<Quat>(bones.size)
         val fromNormalized = arrayOfNulls<Quat>(bones.size)
 
+        /** 一人称の寄せ始め（一人称はジェスチャー 0 をグーにするので、三人称とは別に持つ） */
+        val fromFirstPerson = arrayOfNulls<Quat>(bones.size)
+
         /** 最後に [apply] で置いた回転 */
         val appliedLocal = arrayOfNulls<Quat>(bones.size)
 
         /** 一人称の腕に渡す回転（[HumanBone] の番号ごと。この手の指だけ） */
         val firstPerson = arrayOfNulls<Quat>(HumanBone.entries.size)
+
+        /** 一人称の腕に渡すグーの指（[HumanBone] の番号ごと。この手の指だけ） */
+        val firstPersonFist = arrayOfNulls<Quat>(HumanBone.entries.size)
 
         fun weight(now: Long): Float {
             if (changedAt == Long.MIN_VALUE) return 1f
@@ -61,6 +68,15 @@ class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle:
         fun normalizedAt(k: Int, w: Float): Quat {
             val target = normalized[shown]?.get(k) ?: idleNormalized[k]
             val from = fromNormalized[k] ?: return target
+            return if (w >= 1f) target else Quat.slerp(from, target, w)
+        }
+
+        /** 一人称で出す手の形。ジェスチャー 0（なし）はグー（あれば） */
+        fun firstPersonShape(): Int = if (shown == 0 && normalized[FIST] != null) FIST else shown
+
+        fun firstPersonAt(k: Int, w: Float): Quat {
+            val target = normalized[firstPersonShape()]?.get(k) ?: idleNormalized[k]
+            val from = fromFirstPerson[k] ?: return target
             return if (w >= 1f) target else Quat.slerp(from, target, w)
         }
     }
@@ -110,7 +126,10 @@ class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle:
         val shape = if (side.gesture == 0 && side.holding && side.local[FIST] != null) FIST else side.gesture
         if (side.shown == shape) return
         val w = side.weight(now)
-        for (k in side.bones.indices) side.fromNormalized[k] = side.normalizedAt(k, w)
+        for (k in side.bones.indices) {
+            side.fromNormalized[k] = side.normalizedAt(k, w)
+            side.fromFirstPerson[k] = side.firstPersonAt(k, w)
+        }
         side.appliedLocal.copyInto(side.fromLocal)
         side.shown = shape
         side.changedAt = now
@@ -137,14 +156,22 @@ class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle:
 
     /**
      * 一人称の腕の指（[HumanBone] の番号ごとの、T ポーズを基準にした親に対する回転。この手の指だけが入る）。
-     * その手に手の形が無ければ null（腕は待機のモーションの指のまま）
+     * ジェスチャー 0（なし）はグーにする。その手に手の形が無ければ null（腕は待機のモーションの指のまま）
      */
     fun firstPersonFingers(rightHand: Boolean): Array<Quat?>? {
         val side = if (rightHand) right else left
         if (side.isEmpty) return null
         val w = side.weight(clock())
-        for (k in side.bones.indices) side.firstPerson[side.bones[k].ordinal] = side.normalizedAt(k, w)
+        for (k in side.bones.indices) side.firstPerson[side.bones[k].ordinal] = side.firstPersonAt(k, w)
         return side.firstPerson
+    }
+
+    /** 一人称の腕のグーの指（[firstPersonFingers] と同じ並び。グーの手の形が書いていない骨は null）。その手にグーの手の形が無ければ null */
+    fun firstPersonFist(rightHand: Boolean): Array<Quat?>? {
+        val side = if (rightHand) right else left
+        val fist = side.normalized[FIST] ?: return null
+        for (k in side.bones.indices) side.firstPersonFist[side.bones[k].ordinal] = fist[k]
+        return side.firstPersonFist
     }
 
     companion object {

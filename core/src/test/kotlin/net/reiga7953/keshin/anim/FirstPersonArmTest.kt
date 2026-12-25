@@ -7,6 +7,7 @@ import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.Primitive
 import net.reiga7953.keshin.skin.Skinner
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -88,9 +89,9 @@ class FirstPersonArmTest {
         assertEquals(0.18f, left.uvs[0], 1e-6f)
     }
 
-    /** ふだんは、手首が画面の右下（restDirection の先）で肩から腕の長さの restReach 倍のところに来る。肘は elbowHint の側へ出て、骨の長さは変わらない */
+    /** ふだんは、手首が画面の右下（restDirection の先）で肩から腕の長さの restReach 倍のところに来る。肘は restElbowHint の側（外）へ出て、骨の長さは変わらない */
     @Test
-    fun restsTheWristAtTheLowerRightAndBendsTheElbowDown() {
+    fun restsTheWristAtTheLowerRightWithTheElbowOut() {
         val arm = bare(true)
         arm.pose(eye, 0f)
         assertNear(Vec3(0.18f, -0.14f, 0f), arm.shoulder)
@@ -98,24 +99,30 @@ class FirstPersonArmTest {
         assertEquals(tuning.restReach * 0.47f, (arm.wrist - arm.shoulder).length(), 1e-4f)
         assertEquals(0.25f, (arm.elbow - arm.shoulder).length(), 1e-4f)
         assertEquals(0.22f, (arm.wrist - arm.elbow).length(), 1e-4f)
-        // 肘は、肩と手首を結ぶ線から、elbowHint のその線に直交する向きへ出る
+        // 肘は、肩と手首を結ぶ線から、restElbowHint のその線に直交する向きへ出る
         val line = (arm.wrist - arm.shoulder).normalized()
         val offset = (arm.elbow - arm.shoulder).let { it - line * it.dot(line) }
-        val hint = tuning.elbowHint.let { it - line * it.dot(line) }
+        val hint = tuning.restElbowHint.let { it - line * it.dot(line) }
         assertDirection(hint, offset)
-        assertTrue(offset.y < 0f, "$offset")
+        assertTrue(offset.x > 0f, "$offset")
     }
 
-    /** 殴る動きの 4 分の 1 で、手首は照準の少し右下（punchDirection の先）へほぼ伸びきり、終わりには元へ戻る */
+    /**
+     * 殴る動きの 4 分の 1 で、手首は照準の少し右下（tapDirection の先）で肩から tapReach 倍のところを叩き、終わりには元へ戻る。
+     * 途中は持ち上げた弧を通る（進み具合 k = 0.5 になる attackAnim 1/36 では、構えと叩くところの真ん中から lift の半分だけ動いたところ）
+     */
     @Test
-    fun punchesTowardTheCrosshairAndComesBack() {
+    fun tapsBelowTheCrosshairThroughALiftedArcAndComesBack() {
         val arm = bare(true)
         arm.pose(eye, 0f)
         val rest = arm.wrist
         arm.pose(eye, 0.25f)
-        assertDirection(tuning.punchDirection, arm.wrist)
-        assertEquals(tuning.punchReach * 0.47f, (arm.wrist - arm.shoulder).length(), 1e-4f)
+        val tap = arm.wrist
+        assertDirection(tuning.tapDirection, tap)
+        assertEquals(tuning.tapReach * 0.47f, (tap - arm.shoulder).length(), 1e-4f)
         assertEquals(0.22f, (arm.wrist - arm.elbow).length(), 1e-4f)
+        arm.pose(eye, 1f / 36f)
+        assertNear((rest + tap) * 0.5f + tuning.lift * (0.47f * 0.5f), arm.wrist)
         arm.pose(eye, 1f)
         assertNear(rest, arm.wrist)
     }
@@ -146,9 +153,12 @@ class FirstPersonArmTest {
         for (v in 0 until 3) assertNear(mirror(vertex(right, v)), vertex(left, v))
     }
 
-    /** 手首と指は待機のモーションの最初の姿勢にする（手首を Y のまわりに 90° 回すと、手の頂点が手首のまわりで 90° 回る）。上腕の回転は使わない */
+    /**
+     * 待機のモーションの手首と上腕の回転は使わず、手首は前腕の延長にまっすぐ構える（手の頂点は、手首から前腕の向きに 0.05・後ろへ 0.02）。
+     * 叩いたところでは手首を手のひらの側へ tapWristBend だけ曲げるので、前腕の向きの成分は 0.05·cos(tapWristBend) になる
+     */
     @Test
-    fun bendsTheWristAsTheIdleMotionDoes() {
+    fun keepsTheWristStraightAndBendsItTowardThePalmOnTheTap() {
         val avatar = avatar()
         val skinner = Skinner(avatar)
         val rig = HumanoidRig(avatar, skinner)
@@ -167,11 +177,13 @@ class FirstPersonArmTest {
         plain.pose(eye, 0f)
         assertNear(plain.elbow, bent.elbow)
         assertNear(plain.wrist, bent.wrist)
-        // 手の頂点は手首から (-0.05, 0, -0.02)。Y のまわりに 90° 回すと、元の向きと直交する
-        val a = vertex(plain, 2) - plain.wrist
-        val b = vertex(bent, 2) - bent.wrist
-        assertEquals(a.length(), b.length(), 1e-4f)
-        assertEquals(0f, a.dot(b), 1e-4f)
+        assertNear(vertex(plain, 2), vertex(bent, 2))
+        val rest = vertex(plain, 2) - plain.wrist
+        assertEquals(0.05f, rest.dot((plain.wrist - plain.elbow).normalized()), 1e-4f)
+        plain.pose(eye, 0.25f)
+        val tap = vertex(plain, 2) - plain.wrist
+        assertEquals(rest.length(), tap.length(), 1e-4f)
+        assertEquals(0.05f * cos(tuning.tapWristBend), tap.dot((plain.wrist - plain.elbow).normalized()), 1e-4f)
     }
 
     /** A ポーズで骨の軸がばらばらなアバターでも、T ポーズの人型と同じ所へ肘と手首が来て、骨の長さも変わらない */

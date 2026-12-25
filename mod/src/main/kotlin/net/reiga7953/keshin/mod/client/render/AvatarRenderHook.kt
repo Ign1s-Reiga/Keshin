@@ -108,7 +108,8 @@ object AvatarRenderHook {
     /**
      * 一人称の素手の主の手。アバターを着ていればバニラの手を止め、アバターの腕（[net.reiga7953.keshin.anim.FirstPersonArm]）を描く。
      * PoseStack はカメラの空間（目が原点、+X が右、+Y が上、−Z が前。1 単位が 1 ブロック）で、画面の揺れと視点の遅れはもう入っている。
-     * 腕はアバターの本当の肩の位置から曲げて置き、三人称と同じ倍率（目の高さを合わせる倍率）で描く。殴る動きは swingProgress（attackAnim）から腕を曲げて作る。
+     * 腕はアバターの本当の肩の位置から曲げて置き、三人称と同じ倍率（目の高さを合わせる倍率）で描く。殴る動き（拳でペチペチ叩く）は swingProgress（attackAnim）から腕を曲げて作る。
+     * 指は手の形（ジェスチャー 0 はグー）で、叩くあいだはグーへ寄せる。
      * 持ち替えで腕が下がる分（equipProgress。1 で下がりきる）は、目のまわりに下へ回して出す。
      * バニラが素手の腕を描かないとき（遠眼鏡をのぞいている・透明）は、何もしない
      */
@@ -127,7 +128,7 @@ object AvatarRenderHook {
         e.isCanceled = true
         // 三人称で描かないあいだも、持ち物を持つ手のグーを今の持ち物に合わせる（描く主の手は素手）
         avatar.driver.hands.setHolding(!player.getItemHeldByArm(HumanoidArm.LEFT).isEmpty, !player.getItemHeldByArm(HumanoidArm.RIGHT).isEmpty)
-        arm.pose(avatar.eyeHeight, e.swingProgress, avatar.driver.hands.firstPersonFingers(right))
+        arm.pose(avatar.eyeHeight, e.swingProgress, avatar.driver.hands.firstPersonFingers(right), avatar.driver.hands.firstPersonFist(right))
         val poseStack = e.poseStack
         poseStack.pushPose()
         poseStack.mulPose(Axis.XP.rotationDegrees(-EQUIP_DROP_DEG * e.equipProgress))

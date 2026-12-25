@@ -53,7 +53,8 @@ import kotlin.test.assertTrue
  * （Unity に保存された姿勢と式が合っていれば、ずれはほぼ 0）。
  * アバター自身のモーションがあれば、状態ごとに Mod と同じ流し方で 2 秒動かし、足首の高さ（いちばん低いところ）と腰の高さの幅を出す
  * （足首は初期姿勢での高さとの差。体の位置の単位が合っていれば、地面に着く状態で 0 に近い）。
- * 一人称の腕（[FirstPersonArm]）の三角形の数と、ふだんと殴ったときの肩・肘・手首の位置（カメラの空間）と画面の上の位置も出す。
+ * 一人称の腕（[FirstPersonArm]）の三角形の数と、ふだんと叩いたときの肩・肘・手首の位置（カメラの空間）と画面の上の位置も出す
+ * （動きを絵で見るには [net.reiga7953.keshin.anim.FirstPersonArmSheetTest]）。
  * 手の形（motions.json の hand.left.*・hand.right.*）があれば、ジェスチャーごとに、書いた指の骨の数と、初期姿勢・ジェスチャー 0 からいちばん曲がった骨の角度、
  * [net.reiga7953.keshin.anim.HandShapes] で当てた結果が手の形と合うかを出す。
  * 寝姿勢（gimmick.json の poses）があれば、値ごとに、しゃがんで寝姿勢にしたときの腰と目（カメラ）の高さ、Humanoid の骨のいちばん低いところと高いところを出す
@@ -241,7 +242,7 @@ class CheckFileTest {
                 continue
             }
             println("  ${side}腕: プリミティブ ${arm.parts.size}、三角形 ${arm.parts.sumOf { it.triangleCount }}")
-            for ((label, swing) in listOf("ふだん" to 0f, "殴ったとき" to 0.25f)) {
+            for ((label, swing) in listOf("ふだん" to 0f, "叩いたとき" to 0.25f)) {
                 arm.pose(eye, swing)
                 println("    $label: 肩 ${point(arm.shoulder)}、肘 ${point(arm.elbow)}（画面 ${screen(arm.elbow)}）、手首 ${point(arm.wrist)}（画面 ${screen(arm.wrist)}）")
             }
