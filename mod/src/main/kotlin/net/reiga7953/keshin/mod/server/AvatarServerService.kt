@@ -85,6 +85,9 @@ object AvatarServerService {
     /** プレイヤー → アバターごとの設定（ActionKind.EYE_HEIGHT・ActionKind.SHADER の種類 → 値） */
     private val avatarSettings = HashMap<UUID, HashMap<Int, Int>>()
 
+    /** プレイヤー → 最後にスタンプを配った時刻（System.currentTimeMillis） */
+    private val lastStamp = HashMap<UUID, Long>()
+
     /** そのプレイヤーが今知らせているアバターの識別子 */
     fun avatarOf(player: UUID): String? = selected[player]?.avatarId
 
@@ -110,7 +113,7 @@ object AvatarServerService {
         bus.addListener(PlayerEvent.PlayerLoggedOutEvent::class.java) { e ->
             val id = e.entity.uuid
             selected.remove(id); uploads.remove(id); outgoing.remove(id); budgets.remove(id)
-            params.remove(id); expressions.remove(id); avatarSettings.remove(id)
+            params.remove(id); expressions.remove(id); avatarSettings.remove(id); lastStamp.remove(id)
             PeerRelay.forget(id)
             SpringGrabService.forgetGrabber(id)
             SpringGrabService.forgetOwner(id)
@@ -215,6 +218,13 @@ object AvatarServerService {
                 val range = if (p.kind == ActionKind.EYE_HEIGHT) ActionKind.EYE_HEIGHT_RANGE else ActionKind.SHADER_MOD..ActionKind.SHADER_CONVERTED
                 if (p.value !in range || selected[player.uuid] == null) return
                 avatarSettings.getOrPut(player.uuid) { HashMap() }[p.kind] = p.value
+            }
+            ActionKind.STAMP -> {
+                if (p.value !in 0 until ActionKind.STAMP_COUNT) return
+                val now = System.currentTimeMillis()
+                val last = lastStamp[player.uuid]
+                if (last != null && now - last < ActionKind.STAMP_INTERVAL_MS) return
+                lastStamp[player.uuid] = now
             }
             else -> return
         }

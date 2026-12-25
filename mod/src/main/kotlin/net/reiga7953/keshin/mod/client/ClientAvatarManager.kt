@@ -260,6 +260,7 @@ object ClientAvatarManager {
         loaded.entries.removeIf { (id, a) -> (id != selfId).also { if (it) a.close() } }
         wanted.clear(); fetching.clear(); downloads.clear(); requested.clear(); rejected.clear(); uploadQueue.clear(); uploadBytes = null
         pendingParams.clear(); pendingExpression.clear(); pendingEyeHeight.clear(); pendingConverted.clear()
+        Stamps.clear()
         SpringGrabs.clear()
         TestNpc.clear()
         rules = AvatarRulesS2C.DEFAULT
@@ -569,6 +570,10 @@ object ClientAvatarManager {
     }
 
     fun onAction(p: AvatarActionS2C) {
+        if (p.kind == ActionKind.STAMP) {
+            Stamps.show(p.player, p.value)
+            return
+        }
         if (p.kind == ActionKind.EYE_HEIGHT) {
             if (p.value !in ActionKind.EYE_HEIGHT_RANGE) return
             val eyeHeight = ActionKind.decodeEyeHeight(p.value)

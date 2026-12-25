@@ -72,7 +72,10 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             HandContacts.poseSelf(partialTick)
         }
         // 世界の描画で、プレイヤー（アバター）を出したあと。掴んでいる揺れものを囲む箱と、手からの光線をここで Gizmo にする
-        bus.addListener(SubmitCustomGeometryEvent::class.java) { _ -> SpringGrabs.submitHeld() }
+        bus.addListener(SubmitCustomGeometryEvent::class.java) { e ->
+            SpringGrabs.submitHeld()
+            Stamps.submit(e)
+        }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
             ActionMenuController.tick()
             AvatarScreen.openOnKey()

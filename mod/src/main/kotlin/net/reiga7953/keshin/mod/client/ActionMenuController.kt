@@ -54,6 +54,7 @@ object ActionMenuController {
             RadialMenu.Item("height", "menu.keshin.height", "height", page = ::heightPage),
             RadialMenu.Item("expression", "menu.keshin.expression", "face", page = ::expressionPage),
             RadialMenu.Item("emote", "menu.keshin.emote", "emote", page = ::emotePage),
+            RadialMenu.Item("stamp", "menu.keshin.stamp", "stamp", page = ::stampPage),
             RadialMenu.Item("gimmick", "menu.keshin.gimmick", "gimmick", page = { gimmickPage(0) }),
             RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", action = { FaceMirror.toggle() }),
             RadialMenu.Item("npc", "menu.keshin.npc", "avatar", page = ::npcPage),
@@ -139,6 +140,10 @@ object ActionMenuController {
         } + RadialMenu.Item("emote:stop", "menu.keshin.stop_emote", "close", action = { ClientAvatarManager.playEmote(null) })
         return RadialMenu.Page("menu.keshin.emote", items)
     }
+
+    /** スタンプ（参考動画と同じ 8 種類）。選ぶと頭の上に出し、近くの人にも配る。メニューは開いたまま */
+    private fun stampPage(): RadialMenu.Page =
+        RadialMenu.Page("menu.keshin.stamp", Stamps.KINDS.mapIndexed { i, kind -> RadialMenu.Item("stamp:$kind", "stamp.keshin.$kind", "stamp_$kind", action = { Stamps.send(i) }) })
 
     /** アバターの表情メニュー（ギミック）を、そのままの並びで出す */
     private fun gimmickPage(index: Int): RadialMenu.Page {
