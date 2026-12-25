@@ -3,6 +3,7 @@ package net.reiga7953.keshin.mod.client
 import net.reiga7953.keshin.anim.BodyEmote
 import net.reiga7953.keshin.avatar.AvatarDriver
 import net.reiga7953.keshin.menu.Puppets
+import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
 import net.reiga7953.keshin.menu.RadialMenu
 import net.reiga7953.keshin.model.ControlType
@@ -56,7 +57,7 @@ object ActionMenuController {
             RadialMenu.Item("gimmick", "menu.keshin.gimmick", "gimmick", page = { gimmickPage(0) }),
             RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", action = { FaceMirror.toggle() }),
             RadialMenu.Item("npc", "menu.keshin.npc", "avatar", page = ::npcPage),
-            RadialMenu.Item("camera", "menu.keshin.camera", "camera", action = { notYet() }),
+            RadialMenu.Item("camera", "menu.keshin.camera", "camera", action = { menu.close(); PhotoCamera.open() }),
             RadialMenu.Item("settings", "menu.keshin.settings", "settings", action = { notYet() }),
             RadialMenu.Item("close", "menu.keshin.close", "close", action = { menu.close() }),
         ),
@@ -232,6 +233,11 @@ object ActionMenuController {
         if (mc.player == null || mc.gui.screen() != null) {
             if (menu.isOpen) menu.close()
             // 画面を開いている間に押された分は捨てる（閉じたあとに勝手に開かないように）
+            while (KeshinKeys.ACTION_MENU.consumeClick()) continue
+            return
+        }
+        // VRChat 風カメラを開いている間は開かない（マウスをカメラの操作に使うため）
+        if (PhotoCamera.active) {
             while (KeshinKeys.ACTION_MENU.consumeClick()) continue
             return
         }

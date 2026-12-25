@@ -1,6 +1,7 @@
 package net.reiga7953.keshin.mod.client
 
 import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
 import net.reiga7953.keshin.mod.network.GrabAction
 import net.reiga7953.keshin.mod.network.SpringGrabC2S
@@ -124,7 +125,8 @@ object SpringGrabs {
 
     fun tick() {
         val mc = Minecraft.getInstance()
-        val down = mc.player != null && mc.gui.screen() == null && KeshinKeys.GRAB.isDown
+        // VRChat 風カメラを開いている間は掴まない（開いたときに掴んでいれば離す）
+        val down = mc.player != null && mc.gui.screen() == null && !PhotoCamera.active && KeshinKeys.GRAB.isDown
         if (down && !keyWasDown) start()
         if (!down && keyWasDown) release(pose = false)
         keyWasDown = down

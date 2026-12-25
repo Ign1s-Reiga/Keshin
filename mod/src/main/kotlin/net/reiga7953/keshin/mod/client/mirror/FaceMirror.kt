@@ -7,6 +7,7 @@ import net.minecraft.world.phys.Vec3
 import net.reiga7953.keshin.anim.HeadFrame
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.LoadedAvatar
+import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
 import net.reiga7953.keshin.scale.HeightScale
 import org.joml.Matrix4f
@@ -55,9 +56,9 @@ object FaceMirror {
         ClientAvatarManager.toast(if (enabled) "message.keshin.face_mirror_on" else "message.keshin.face_mirror_off")
     }
 
-    /** フレームの描画の前に呼ぶ */
+    /** フレームの描画の前に呼ぶ。VRChat 風カメラを開いている間は描かない（動画でも出ていない） */
     fun render(partialTick: Float) {
-        if (!enabled) return
+        if (!enabled || PhotoCamera.active) return
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
         val pixels = SIZE * mc.window.guiScale * SUPERSAMPLE
@@ -103,7 +104,7 @@ object FaceMirror {
 
     /** HUD に出す */
     fun renderHud(g: GuiGraphicsExtractor) {
-        if (!enabled || Minecraft.getInstance().gui.hud.isHidden) return
+        if (!enabled || PhotoCamera.active || Minecraft.getInstance().gui.hud.isHidden) return
         val v = view ?: return
         val texture = v.view ?: return
         val x1 = g.guiWidth() - MARGIN

@@ -2,6 +2,8 @@ package net.reiga7953.keshin.mod.client
 
 import com.mojang.blaze3d.platform.InputConstants
 import net.reiga7953.keshin.mod.KeshinMod
+import net.reiga7953.keshin.mod.client.camera.PhotoCamera
+import net.reiga7953.keshin.mod.client.camera.PhotoCameraOverlay
 import net.reiga7953.keshin.mod.client.gui.AvatarScreen
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
 import net.reiga7953.keshin.mod.client.mirror.WallMirrors
@@ -52,6 +54,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             e.registerAboveAll(KeshinMod.id("grab_crosshair")) { graphics, _ -> SpringGrabs.renderCrosshair(graphics) }
             e.registerAboveAll(KeshinMod.id("grab_label")) { graphics, _ -> SpringGrabs.renderLabel(graphics) }
             e.registerAboveAll(KeshinMod.id("action_menu")) { graphics, delta -> ActionMenuOverlay.render(graphics, delta) }
+            e.registerAboveAll(PhotoCamera.LAYER) { graphics, _ -> PhotoCameraOverlay.render(graphics) }
         }
         modBus.addListener(EntityRenderersEvent.RegisterRenderers::class.java) { e ->
             e.registerEntityRenderer(ModEntities.WALL_MIRROR.get(), EntityRendererProvider { context -> WallMirrorRenderer(context) })
@@ -63,6 +66,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         bus.addListener(RenderFrameEvent.Pre::class.java) { e ->
             AvatarRenderHook.beginFrame()
             val partialTick = e.partialTick.getGameTimeDeltaPartialTick(false)
+            PhotoCamera.frame(partialTick)
             FaceMirror.render(partialTick)
             WallMirrors.render(partialTick)
             HandContacts.poseSelf(partialTick)
@@ -75,12 +79,14 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             ClientAvatarManager.tick()
             SpringGrabs.tick()
             TestNpc.tick()
+            PhotoCamera.tick()
         }
         bus.addListener(ClientPlayerNetworkEvent.LoggingIn::class.java) { _ -> ClientAvatarManager.onJoin() }
         bus.addListener(ClientPlayerNetworkEvent.LoggingOut::class.java) { _ -> ClientAvatarManager.onLeave() }
         ActionMenuController.registerInputEvents(bus)
         SpringGrabs.registerInputEvents(bus)
         AvatarRenderHook.register(bus)
+        PhotoCamera.registerEvents(bus)
     }
 }
 

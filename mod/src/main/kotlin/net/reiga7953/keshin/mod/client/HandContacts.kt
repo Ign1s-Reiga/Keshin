@@ -1,5 +1,6 @@
 package net.reiga7953.keshin.mod.client
 
+import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
 import net.reiga7953.keshin.spring.Placement
 import net.reiga7953.keshin.spring.SpringCapsule
@@ -52,7 +53,8 @@ object HandContacts {
     fun poseSelf(partialTick: Float) {
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
-        if (!mc.options.cameraType.isFirstPerson) return
+        // VRChat 風カメラを開いている間は、一人称でも自分のアバターを描く
+        if (!mc.options.cameraType.isFirstPerson || PhotoCamera.active) return
         val me = ClientAvatarManager.loaded[player.uuid] ?: return
         val springs = me.avatar.springs
         if (springs.hands.isEmpty() && springs.colliders.none { it.global }) return

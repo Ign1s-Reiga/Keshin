@@ -6,6 +6,7 @@ import com.mojang.math.Axis
 import net.reiga7953.keshin.anim.HeadFrame
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.avatar.BuiltinInput
+import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
@@ -112,6 +113,11 @@ object AvatarRenderHook {
      * バニラが素手の腕を描かないとき（遠眼鏡をのぞいている・透明）は、何もしない
      */
     private fun onRenderHand(e: RenderHandEvent) {
+        // VRChat 風カメラを開いている間は、一人称の手も持ち物も出さない
+        if (PhotoCamera.active) {
+            e.isCanceled = true
+            return
+        }
         if (e.hand != InteractionHand.MAIN_HAND || !e.itemStack.isEmpty) return
         val player = Minecraft.getInstance().player ?: return
         if (player.isScoping || player.isInvisible) return
@@ -147,7 +153,7 @@ object AvatarRenderHook {
 
     /** 素手のほかでバニラが腕を描くとき（地図を持っているとき）は、アバターを着ていればバニラの腕（スキン）を出さない */
     private fun onRenderArm(e: RenderArmEvent<*>) {
-        if (ClientAvatarManager.loaded[e.avatar.uuid] != null) e.isCanceled = true
+        if (PhotoCamera.active || ClientAvatarManager.loaded[e.avatar.uuid] != null) e.isCanceled = true
     }
 
     /** 持ち替えで腕が下がりきったときに、目のまわりに下へ回す角度 */
