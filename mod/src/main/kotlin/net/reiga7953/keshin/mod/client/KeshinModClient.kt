@@ -6,10 +6,11 @@ import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.mod.client.camera.PhotoCameraOverlay
 import net.reiga7953.keshin.mod.client.gui.AvatarScreen
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
-import net.reiga7953.keshin.mod.client.mirror.PersonalMirror
 import net.reiga7953.keshin.mod.client.mirror.WallMirrors
+import net.reiga7953.keshin.mod.client.mirror.PersonalMirror
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
 import net.reiga7953.keshin.mod.client.render.AvatarRenderTypes
+import net.reiga7953.keshin.mod.client.render.MirrorRenderTypes
 import net.reiga7953.keshin.mod.client.render.WallMirrorRenderer
 import net.reiga7953.keshin.mod.registry.ModEntities
 import net.minecraft.client.KeyMapping
@@ -61,16 +62,18 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         modBus.addListener(EntityRenderersEvent.RegisterRenderers::class.java) { e ->
             e.registerEntityRenderer(ModEntities.WALL_MIRROR.get(), EntityRendererProvider { context -> WallMirrorRenderer(context) })
         }
-        modBus.addListener(RegisterRenderPipelinesEvent::class.java, AvatarRenderTypes::register)
+        modBus.addListener(RegisterRenderPipelinesEvent::class.java) { e ->
+            AvatarRenderTypes.register(e)
+            MirrorRenderTypes.register(e)
+        }
 
         val bus = NeoForge.EVENT_BUS
-        // フレームの初め（描画状態を作り終え、描き始める前）。鏡はここで今のフレームのカメラで描く
+        // 描画状態を作り終え、描き始める前。フェイスミラーと、空と地形を映さない鏡（LQ）は、ここで今のフレームのカメラで描く。
+        // フレームの初めの片付け（姿勢の計算の番号を進めるなど）と空と地形も映る鏡（HQ）は、その前の GameRenderer.extract の初めで行う（MirrorPass）
         bus.addListener(RenderFrameEvent.Pre::class.java) { e ->
-            AvatarRenderHook.beginFrame()
             val partialTick = e.partialTick.getGameTimeDeltaPartialTick(false)
             PhotoCamera.frame(partialTick)
             FaceMirror.render(partialTick)
-            PersonalMirror.frame()
             WallMirrors.render(partialTick)
             HandContacts.poseSelf(partialTick)
         }

@@ -68,6 +68,14 @@ object KeshinClientConfig {
         )
         .define("convertedShadersForOthers", false)
 
+    val HQ_MIRROR: ModConfigSpec.BooleanValue = BUILDER
+        .comment(
+            "鏡（壁ミラーとパーソナルミラー）に、プレイヤーだけでなく空と地形も映す（HQ）。",
+            "鏡が見えている間はワールドをもう 1 回描くので重くなる。オフにすると、鏡の前のプレイヤーだけを単色の背景に映す（LQ）。",
+            "ActionMenu の「ミラー」からも切り替えられる。",
+        )
+        .define("hqMirror", true)
+
     init { BUILDER.pop() }
 
     val SPEC: ModConfigSpec = BUILDER.build()

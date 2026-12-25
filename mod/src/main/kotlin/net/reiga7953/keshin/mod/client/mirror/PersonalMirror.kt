@@ -2,7 +2,6 @@ package net.reiga7953.keshin.mod.client.mirror
 
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
-import net.minecraft.client.renderer.rendertype.RenderTypes
 import net.minecraft.gizmos.Gizmos
 import net.minecraft.network.chat.Component
 import net.minecraft.resources.ResourceKey
@@ -20,6 +19,7 @@ import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.SpringGrabs
 import net.reiga7953.keshin.mod.client.camera.PhotoCamera
+import net.reiga7953.keshin.mod.client.render.MirrorRenderTypes
 import org.lwjgl.glfw.GLFW
 import kotlin.math.pow
 
@@ -179,22 +179,24 @@ object PersonalMirror {
      */
     fun submit(e: SubmitCustomGeometryEvent) {
         val p = shown() ?: return
+        // 鏡の中のワールドを描いている間は、描いている鏡そのものは描かない（鏡の面は仮のカメラの手前の切り口にある）
+        if (MirrorPass.isRendering(this)) return
         val camera = e.levelRenderState.cameraRenderState.pos
         val c = p.corners()
         val active = WallMirrors.isActive(this)
-        val texture = if (active) WallMirrors.TEXTURE else AvatarTextures.white()
+        val texture = if (active) WallMirrors.texture else AvatarTextures.white()
         val uv = if (active) WallMirrors.uv.copyOf() else IDLE_UV
         val color = if (active) -0x1 else IDLE_COLOR
         val bx = -p.nx * BACK_OFFSET
         val bz = -p.nz * BACK_OFFSET
-        e.submitNodeCollector.submitCustomGeometry(e.poseStack, RenderTypes.text(texture)) { pose, buffer ->
+        e.submitNodeCollector.submitCustomGeometry(e.poseStack, MirrorRenderTypes.surface(texture)) { pose, buffer ->
             for (i in 0 until 4) {
                 buffer.addVertex(pose, (c[i * 3] - camera.x).toFloat(), (c[i * 3 + 1] - camera.y).toFloat(), (c[i * 3 + 2] - camera.z).toFloat())
                     .setUv(uv[i * 2], uv[i * 2 + 1]).setLight(FULL_BRIGHT).setColor(color)
             }
         }
         // 裏は、表と逆の回り（裏から見て反時計回り）で
-        e.submitNodeCollector.submitCustomGeometry(e.poseStack, RenderTypes.text(AvatarTextures.white())) { pose, buffer ->
+        e.submitNodeCollector.submitCustomGeometry(e.poseStack, MirrorRenderTypes.surface(AvatarTextures.white())) { pose, buffer ->
             for (i in 3 downTo 0) {
                 buffer.addVertex(pose, (c[i * 3] + bx - camera.x).toFloat(), (c[i * 3 + 1] - camera.y).toFloat(), (c[i * 3 + 2] + bz - camera.z).toFloat())
                     .setUv(IDLE_UV[i * 2], IDLE_UV[i * 2 + 1]).setLight(FULL_BRIGHT).setColor(BACK_COLOR)

@@ -6,9 +6,13 @@
   "client": [
     "BufferBuilderAccessor",
     "CameraMixin",
+    "GameRendererAccessor",
     "GameRendererMixin",
     "GpuDeviceMixin",
-    "LivingEntityRendererAccessor"
+    "LevelExtractorAccessor",
+    "LevelRendererMixin",
+    "LivingEntityRendererAccessor",
+    "SectionUpdateTrackerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

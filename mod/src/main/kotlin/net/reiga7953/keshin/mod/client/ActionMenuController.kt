@@ -5,6 +5,7 @@ import net.reiga7953.keshin.avatar.AvatarDriver
 import net.reiga7953.keshin.menu.Puppets
 import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
+import net.reiga7953.keshin.mod.client.mirror.MirrorPass
 import net.reiga7953.keshin.mod.client.mirror.PersonalMirror
 import net.reiga7953.keshin.menu.RadialMenu
 import net.reiga7953.keshin.model.ControlType
@@ -142,13 +143,14 @@ object ActionMenuController {
         return RadialMenu.Page("menu.keshin.emote", items)
     }
 
-    /** ミラー（参考動画の「ツール」のパーソナルミラー・フェイスミラーと、「表示設定」の「鏡を目の前に呼ぶ」）。メニューは開いたまま */
+    /** ミラー（参考動画の「ツール」のパーソナルミラー・フェイスミラーと、「表示設定」の「鏡を目の前に呼ぶ」、鏡に空と地形も映すか）。メニューは開いたまま */
     private fun mirrorPage() = RadialMenu.Page(
         "menu.keshin.mirror",
         listOf(
             RadialMenu.Item("mirror:personal", "menu.keshin.personal_mirror", "mirror", action = { PersonalMirror.toggle() }, active = { PersonalMirror.enabled }),
             RadialMenu.Item("mirror:face", "menu.keshin.face_mirror", "face", action = { FaceMirror.toggle() }, active = { FaceMirror.enabled }),
             RadialMenu.Item("mirror:summon", "menu.keshin.mirror_summon", "mirror", action = { PersonalMirror.summon() }),
+            RadialMenu.Item("mirror:hq", "menu.keshin.mirror_hq", "settings", action = { MirrorPass.toggleQuality() }, active = { MirrorPass.enabled() }),
         ),
     )
 

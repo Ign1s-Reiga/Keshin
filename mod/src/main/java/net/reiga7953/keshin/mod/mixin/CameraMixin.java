@@ -1,11 +1,15 @@
 package net.reiga7953.keshin.mod.mixin;
 
 import net.minecraft.client.Camera;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
 import net.reiga7953.keshin.camera.PhotoRig;
 import net.reiga7953.keshin.mod.client.KeshinCamera;
 import net.reiga7953.keshin.mod.client.camera.PhotoCamera;
+import net.reiga7953.keshin.mod.client.mirror.MirrorPass;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -20,6 +24,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * <p>
  * VRChat 風カメラを開いている間は、alignWithEntity の終わりで視点をカメラの位置と向きに置き直し、detached を真にして自分のアバターも描かせる（{@link PhotoCamera}）。
  * alignWithEntity の後で視野角と視錐台を作るので、どちらもカメラの位置で作られる
+ * <p>
+ * 鏡の中のワールドを描いている間（{@link MirrorPass}）は、さらにその後で視点を鏡の奥の仮のカメラに置き直し（VRChat 風カメラより後なので、写真に写る鏡も正しく映る）、
+ * update の終わりで視錐台を鏡の窓に合わせたものに替え、描画状態を作る extractRenderState の終わりで投影と向きを鏡のものに替える
  */
 @Mixin(Camera.class)
 public abstract class CameraMixin {
@@ -28,6 +35,9 @@ public abstract class CameraMixin {
 
     @Shadow
     private boolean detached;
+
+    @Shadow
+    private Frustum cullFrustum;
 
     @Shadow
     protected abstract void setPosition(Vec3 position);
@@ -43,9 +53,27 @@ public abstract class CameraMixin {
     @Inject(method = "alignWithEntity", at = @At("TAIL"))
     private void keshin$photoCamera(float partialTicks, CallbackInfo ci) {
         PhotoRig.View view = PhotoCamera.view(partialTicks);
-        if (view == null) return;
-        this.setRotation(view.getYaw(), view.getPitch(), 0.0F);
-        this.setPosition(new Vec3(view.getX(), view.getY(), view.getZ()));
-        this.detached = true;
+        if (view != null) {
+            this.setRotation(view.getYaw(), view.getPitch(), 0.0F);
+            this.setPosition(new Vec3(view.getX(), view.getY(), view.getZ()));
+            this.detached = true;
+        }
+        Vec3 mirrorEye = MirrorPass.eye();
+        if (mirrorEye != null) {
+            this.setRotation(MirrorPass.yaw(), 0.0F, 0.0F);
+            this.setPosition(mirrorEye);
+            this.detached = true;
+        }
+    }
+
+    @Inject(method = "update", at = @At("TAIL"))
+    private void keshin$mirrorFrustum(DeltaTracker deltaTracker, CallbackInfo ci) {
+        Frustum frustum = MirrorPass.cullFrustum();
+        if (frustum != null) this.cullFrustum = frustum;
+    }
+
+    @Inject(method = "extractRenderState", at = @At("TAIL"))
+    private void keshin$mirrorState(CameraRenderState cameraState, float cameraEntityPartialTicks, CallbackInfo ci) {
+        MirrorPass.adjust(cameraState);
     }
 }

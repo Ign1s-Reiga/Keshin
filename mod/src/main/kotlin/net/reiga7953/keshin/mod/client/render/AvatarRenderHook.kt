@@ -71,7 +71,7 @@ object AvatarRenderHook {
         bus.addListener(RenderArmEvent::class.java) { e -> onRenderArm(e) }
     }
 
-    /** フレームの初めに呼ぶ（RenderFrameEvent.Pre。鏡を描くより前） */
+    /** フレームの初めに呼ぶ（GameRenderer.extract の初め。MirrorPass から。鏡を描くより前） */
     fun beginFrame() {
         frame++
         AvatarTextures.beginFrame()
