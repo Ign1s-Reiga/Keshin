@@ -6,6 +6,7 @@ import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.mod.client.camera.PhotoCameraOverlay
 import net.reiga7953.keshin.mod.client.gui.AvatarScreen
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
+import net.reiga7953.keshin.mod.client.mirror.PersonalMirror
 import net.reiga7953.keshin.mod.client.mirror.WallMirrors
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
 import net.reiga7953.keshin.mod.client.render.AvatarRenderTypes
@@ -53,6 +54,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             e.registerAboveAll(KeshinMod.id("face_mirror")) { graphics, _ -> FaceMirror.renderHud(graphics) }
             e.registerAboveAll(KeshinMod.id("grab_crosshair")) { graphics, _ -> SpringGrabs.renderCrosshair(graphics) }
             e.registerAboveAll(KeshinMod.id("grab_label")) { graphics, _ -> SpringGrabs.renderLabel(graphics) }
+            e.registerAboveAll(KeshinMod.id("personal_mirror_label")) { graphics, _ -> PersonalMirror.renderLabel(graphics) }
             e.registerAboveAll(KeshinMod.id("action_menu")) { graphics, delta -> ActionMenuOverlay.render(graphics, delta) }
             e.registerAboveAll(PhotoCamera.LAYER) { graphics, _ -> PhotoCameraOverlay.render(graphics) }
         }
@@ -68,12 +70,14 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             val partialTick = e.partialTick.getGameTimeDeltaPartialTick(false)
             PhotoCamera.frame(partialTick)
             FaceMirror.render(partialTick)
+            PersonalMirror.frame()
             WallMirrors.render(partialTick)
             HandContacts.poseSelf(partialTick)
         }
         // 世界の描画で、プレイヤー（アバター）を出したあと。掴んでいる揺れものを囲む箱と、手からの光線をここで Gizmo にする
         bus.addListener(SubmitCustomGeometryEvent::class.java) { e ->
             SpringGrabs.submitHeld()
+            PersonalMirror.submit(e)
             Stamps.submit(e)
         }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
@@ -90,6 +94,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         SpringGrabs.registerInputEvents(bus)
         AvatarRenderHook.register(bus)
         PhotoCamera.registerEvents(bus)
+        PersonalMirror.registerEvents(bus)
     }
 }
 

@@ -59,7 +59,7 @@ object SpringGrabs {
     private const val BOX_MARGIN = 0.02
 
     /** 掴んでいる間の水色（参考動画でミラーを掴んだときの縁の色。動画の画素で測った） */
-    private const val HOLD_COLOR = 0xFF55D7E2.toInt()
+    const val HOLD_COLOR = 0xFF55D7E2.toInt()
 
     /** 光線の芯の色と、まわりの光（動画の光線の画素で測った芯の色と、縁の水色を半透明にしたもの） */
     private const val BEAM_CORE = 0xFFBEF3FF.toInt()
@@ -117,6 +117,9 @@ object SpringGrabs {
     private var held: Held? = null
     private var keyWasDown = false
 
+    /** 自分が揺れものを掴んでいるか */
+    val holding: Boolean get() = held != null
+
     /** (持ち主, 揺れもの) → ほかの人が掴んでいる目標 */
     private val remotes = HashMap<Pair<UUID, Int>, Remote>()
 
@@ -164,6 +167,12 @@ object SpringGrabs {
         val mc = Minecraft.getInstance()
         if (mc.player == null || mc.gui.screen() != null) return
         val text = Component.translatable(if (h.canPose) "message.keshin.grab.label" else "message.keshin.grab.label_no_pose", name(h))
+        drawHoldLabel(g, text)
+    }
+
+    /** 参考動画の「ミラー移動中（離して設置）」と同じ形の札を、画面の真ん中の少し上に出す（パーソナルミラーでも使う） */
+    fun drawHoldLabel(g: GuiGraphicsExtractor, text: Component) {
+        val mc = Minecraft.getInstance()
         val font = mc.font
         val w = font.width(text) + LABEL_PAD_X * 2
         val ht = font.lineHeight + LABEL_PAD_Y * 2
@@ -327,6 +336,11 @@ object SpringGrabs {
         val f = camera.forwardVector()
         val end = camera.position().add(f.x() * h.depth, f.y() * h.depth, f.z() * h.depth)
         val start = handPoint(mc) ?: return
+        beam(start, end)
+    }
+
+    /** 手から伸びる水色の光線（芯の線と、太い半透明の線を重ねる）。SubmitCustomGeometryEvent の中で呼ぶ（パーソナルミラーでも使う） */
+    fun beam(start: WorldVec3, end: WorldVec3) {
         Gizmos.line(start, end, BEAM_GLOW, BEAM_GLOW_WIDTH)
         Gizmos.line(start, end, BEAM_CORE, BEAM_CORE_WIDTH)
     }
@@ -335,7 +349,7 @@ object SpringGrabs {
      * 光線が出る手の位置（世界）。一人称は、動画で光線が出ていた画面の右下（[HAND_SCREEN_X]・[HAND_SCREEN_Y]）をカメラから [HAND_DEPTH] の奥行きに置いた点。
      * それ以外の視点は、自分のアバターの利き手の持ち物の位置（このフレームに動かしていれば）。アバターを着ていなければ、バニラの体の利き手のあたり（体の向きで横に 0.35、高さ 0.75 倍）
      */
-    private fun handPoint(mc: Minecraft): WorldVec3? {
+    fun handPoint(mc: Minecraft): WorldVec3? {
         val player = mc.player ?: return null
         val camera = mc.gameRenderer.mainCamera()
         val right = player.mainArm == HumanoidArm.RIGHT

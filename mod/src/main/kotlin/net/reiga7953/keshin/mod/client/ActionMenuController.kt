@@ -5,6 +5,7 @@ import net.reiga7953.keshin.avatar.AvatarDriver
 import net.reiga7953.keshin.menu.Puppets
 import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
+import net.reiga7953.keshin.mod.client.mirror.PersonalMirror
 import net.reiga7953.keshin.menu.RadialMenu
 import net.reiga7953.keshin.model.ControlType
 import net.reiga7953.keshin.model.MenuControl
@@ -56,7 +57,7 @@ object ActionMenuController {
             RadialMenu.Item("emote", "menu.keshin.emote", "emote", page = ::emotePage),
             RadialMenu.Item("stamp", "menu.keshin.stamp", "stamp", page = ::stampPage),
             RadialMenu.Item("gimmick", "menu.keshin.gimmick", "gimmick", page = { gimmickPage(0) }),
-            RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", action = { FaceMirror.toggle() }),
+            RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", page = ::mirrorPage),
             RadialMenu.Item("npc", "menu.keshin.npc", "avatar", page = ::npcPage),
             RadialMenu.Item("camera", "menu.keshin.camera", "camera", action = { menu.close(); PhotoCamera.open() }),
             RadialMenu.Item("settings", "menu.keshin.settings", "settings", action = { notYet() }),
@@ -140,6 +141,16 @@ object ActionMenuController {
         } + RadialMenu.Item("emote:stop", "menu.keshin.stop_emote", "close", action = { ClientAvatarManager.playEmote(null) })
         return RadialMenu.Page("menu.keshin.emote", items)
     }
+
+    /** ミラー（参考動画の「ツール」のパーソナルミラー・フェイスミラーと、「表示設定」の「鏡を目の前に呼ぶ」）。メニューは開いたまま */
+    private fun mirrorPage() = RadialMenu.Page(
+        "menu.keshin.mirror",
+        listOf(
+            RadialMenu.Item("mirror:personal", "menu.keshin.personal_mirror", "mirror", action = { PersonalMirror.toggle() }, active = { PersonalMirror.enabled }),
+            RadialMenu.Item("mirror:face", "menu.keshin.face_mirror", "face", action = { FaceMirror.toggle() }, active = { FaceMirror.enabled }),
+            RadialMenu.Item("mirror:summon", "menu.keshin.mirror_summon", "mirror", action = { PersonalMirror.summon() }),
+        ),
+    )
 
     /** スタンプ（参考動画と同じ 8 種類）。選ぶと頭の上に出し、近くの人にも配る。メニューは開いたまま */
     private fun stampPage(): RadialMenu.Page =

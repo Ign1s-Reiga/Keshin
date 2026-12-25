@@ -7,6 +7,7 @@ import net.minecraft.core.Direction
 import net.minecraft.resources.Identifier
 import net.minecraft.client.renderer.state.level.CameraRenderState
 import net.minecraft.world.entity.player.Player
+import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import net.reiga7953.keshin.mod.KeshinMod
 import net.reiga7953.keshin.mod.entity.MirrorSize
@@ -18,7 +19,8 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 /**
- * 壁ミラーの映り込みを描く。同時に描く鏡は 1 枚で、カメラから見えていて、前に立っている中で一番近いもの。
+ * 鏡（壁ミラーとパーソナルミラー）の映り込みを描く。同時に描く鏡は 1 枚。パーソナルミラーがカメラから見えていて、その前にいればそれを、
+ * でなければ、カメラから見えていて前に立っている壁ミラーの中で一番近いもの。
  *
  * 鏡の面について今のカメラを折り返した位置（鏡の奥）に仮のカメラを置き、鏡の向き（部屋の側）を見る。
  * 視野の窓を鏡の四隅にぴったり合わせる（左右・上下が非対称の視野）ので、描いた絵は鏡の面にそのまま貼れる。
@@ -49,40 +51,46 @@ object WallMirrors {
     val TEXTURE: Identifier = KeshinMod.id("mirror/wall")
     private var view: OffscreenView? = null
 
-    /** 今描いている鏡のエンティティ番号。なければ −1 */
-    private var activeId = -1
+    /** 今描いている鏡（[MirrorSurface.key]）。なければ null */
+    private var activeKey: Any? = null
 
     /** 描いた鏡の四隅（[WallMirrorGeometry.corners] の順）の UV。u, v の順に 8 個 */
     val uv = FloatArray(8)
 
-    fun isActive(entityId: Int): Boolean = entityId == activeId && view?.texture?.ready == true
+    fun isActive(entityId: Int): Boolean = isActive(entityId as Any)
+
+    fun isActive(key: Any): Boolean = key == activeKey && view?.texture?.ready == true
 
     /** フレームの描画の前に呼ぶ。今のフレームのカメラ（extract 済み）で描く */
     fun render(partialTick: Float) {
-        activeId = -1
+        activeKey = null
         val mc = Minecraft.getInstance()
         val level = mc.level ?: return
         val camera = mc.gameRenderer.gameRenderState().levelRenderState.cameraRenderState
         if (!camera.initialized) return
         val eye = camera.pos
 
-        var mirror: WallMirrorEntity? = null
+        fun usable(s: MirrorSurface): Boolean {
+            val toEye = eye.subtract(s.corners[0])
+            return toEye.dot(s.normal) > 0.02 && camera.cullFrustum.isVisible(s.box)
+        }
+        val personal = PersonalMirror.surface()?.takeIf { usable(it) && eye.distanceToSqr(it.center) < RANGE * RANGE }
+        var mirror: MirrorSurface? = personal
         var best = RANGE * RANGE
-        for (e in level.entitiesForRendering()) {
-            if (e !is WallMirrorEntity) continue
-            val n = normal(e.direction)
-            val center = e.position().add(WallMirrorGeometry.front(e.direction))
-            val toEye = eye.subtract(center)
-            if (toEye.dot(n) <= 0.02) continue
-            val d2 = toEye.lengthSqr()
-            if (d2 >= best || !camera.cullFrustum.isVisible(e.boundingBox)) continue
-            mirror = e
-            best = d2
+        if (mirror == null) {
+            for (e in level.entitiesForRendering()) {
+                if (e !is WallMirrorEntity) continue
+                val s = surface(e)
+                val d2 = eye.distanceToSqr(s.center)
+                if (d2 >= best || !usable(s)) continue
+                mirror = s
+                best = d2
+            }
         }
         val m = mirror ?: return
 
-        val n = normal(m.direction)
-        val corners = WallMirrorGeometry.corners(m.direction, m.size).map { m.position().add(it) }
+        val n = m.normal
+        val corners = m.corners
         val visible = visiblePart(corners, camera) ?: return
         val distance = eye.subtract(corners[0]).dot(n)
         val virtualEye = eye.subtract(n.scale(2 * distance))
@@ -126,8 +134,12 @@ object WallMirrors {
             uv[i * 2] = (xs[i] - left) / (right - left)
             uv[i * 2 + 1] = (ys[i] - bottom) / (top - bottom)
         }
-        activeId = m.id
+        activeKey = m.key
     }
+
+    /** 壁ミラーの面（鍵はエンティティの番号） */
+    private fun surface(e: WallMirrorEntity): MirrorSurface =
+        MirrorSurface(e.id, WallMirrorGeometry.corners(e.direction, e.size).map { e.position().add(it) }, normal(e.direction))
 
     /**
      * 鏡の面のうち、今のカメラの視野の上下左右の 4 面の内側にある部分（ワールドの位置の多角形）。見えなければ null。
@@ -187,6 +199,17 @@ object WallMirrors {
     private fun side(pixels: Float): Int = (ceil(pixels / STEP).toInt() * STEP).coerceIn(MIN_SIDE, maxSide)
 
     private fun normal(direction: Direction) = Vec3(direction.stepX.toDouble(), direction.stepY.toDouble(), direction.stepZ.toDouble())
+}
+
+/**
+ * 映り込みを描く鏡の面。[corners] はワールドの位置で、鏡の前から見て左下・右下・右上・左上の順（表から見て反時計回り）、[normal] は表の向き（水平の単位ベクトル）。
+ * [key] はどの鏡かを見分けるもの（壁ミラーならエンティティの番号、パーソナルミラーなら [PersonalMirror]）
+ */
+class MirrorSurface(val key: Any, val corners: List<Vec3>, val normal: Vec3) {
+    val center: Vec3 = corners[0].add(corners[2]).scale(0.5)
+
+    /** カメラの視野で見えるかを確かめる箱。板は厚さがないので少し広げる */
+    val box: AABB = AABB(corners[0], corners[2]).minmax(AABB(corners[1], corners[3])).inflate(0.05)
 }
 
 /** 壁ミラーの面の形（WallMirrors と WallMirrorRenderer で同じものを使う） */
