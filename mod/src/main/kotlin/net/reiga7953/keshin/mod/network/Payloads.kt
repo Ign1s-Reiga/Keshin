@@ -462,3 +462,188 @@ class PeerAnswerS2C(val from: UUID, val accept: Boolean, val offer: ByteArray) :
         )
     }
 }
+
+// ---------------------------------------------------------------------- ステッカー
+
+/*
+ * ステッカーの流れ（設計書「ステッカー」）。絵はサーバーが AVIF に変えて配る。
+ *
+ *   置く人                                   サーバー                                同じディメンションの人
+ *   StickerPlaceC2S(元のハッシュ, 置き方)  ─▶ 変換済みならすぐ置く
+ *   StickerNeedS2C(元のハッシュ) ◀──────── まだなら、元のファイルを求める（置き方は覚えておく）
+ *   StickerUploadC2S × n                 ─▶ 組み立てて SHA-256 を照らし、別スレッドで AVIF に変える
+ *   StickerReadyS2C(元, AVIF, 理由) ◀───── 変えられた（覚えておいた置き方で置く）か、断った
+ *                                           StickerAddS2C(ステッカー)                ─▶ 置かれた（置いた人にも）
+ *                                      ◀─ StickerFetchC2S(AVIF のハッシュ)           絵を持っていなければ
+ *                                           StickerDataS2C × n（tick ごとの上限つき）─▶
+ *   StickerClearC2S                      ─▶ 自分のステッカーを消す
+ *                                           StickerRemoveS2C(番号)                   ─▶
+ *
+ * 入ったときは StickerRulesS2C（使えるか、上限）を送る。入ったとき・ディメンションを移ったとき・生き返ったときは、
+ * そのディメンションのステッカーを StickerAddS2C でまとめて送る。ハッシュはどれも SHA-256 の小文字 16 進 64 文字
+ */
+
+/** 1 回に送るステッカーの数の上限 */
+const val MAX_STICKERS_PER_PACKET = 256
+
+/** ステッカーを断った理由の長さの上限 */
+private const val MAX_REASON = 64
+
+/**
+ * ステッカーの置き方。[x]〜[z] は真ん中の位置、[nx]〜[nz] は表の向き、[ux]〜[uz] は絵の上の向き（どちらも単位ベクトル）。
+ * [surface] なら面に貼り（表だけ描く）、でなければ浮かせる（両面描く）
+ */
+data class StickerPlacement(
+    val x: Double, val y: Double, val z: Double,
+    val nx: Float, val ny: Float, val nz: Float,
+    val ux: Float, val uy: Float, val uz: Float,
+    val surface: Boolean,
+) {
+    fun write(b: FriendlyByteBuf) {
+        b.writeDouble(x); b.writeDouble(y); b.writeDouble(z)
+        b.writeFloat(nx); b.writeFloat(ny); b.writeFloat(nz)
+        b.writeFloat(ux); b.writeFloat(uy); b.writeFloat(uz)
+        b.writeBoolean(surface)
+    }
+
+    companion object {
+        fun read(b: FriendlyByteBuf) = StickerPlacement(
+            b.readDouble(), b.readDouble(), b.readDouble(),
+            b.readFloat(), b.readFloat(), b.readFloat(),
+            b.readFloat(), b.readFloat(), b.readFloat(),
+            b.readBoolean(),
+        )
+    }
+}
+
+/** 置かれた 1 枚。[dimension] はディメンションの名前（minecraft:overworld など）、[avif] は絵の AVIF のハッシュ、[width]・[height] は絵の大きさ（px） */
+data class StickerEntry(val id: Int, val owner: UUID, val dimension: String, val avif: String, val width: Int, val height: Int, val placement: StickerPlacement)
+
+/** サーバーがステッカーを受け付けるか（入ったときに送る）。[maxUploadBytes] は元のファイルの大きさの上限 */
+data class StickerRulesS2C(val enabled: Boolean, val maxUploadBytes: Int) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<StickerRulesS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<StickerRulesS2C>(KeshinMod.id("sticker_rules"))
+        val CODEC = codec<StickerRulesS2C>({ b, p -> b.writeBoolean(p.enabled); b.writeVarInt(p.maxUploadBytes) }, { b -> StickerRulesS2C(b.readBoolean(), b.readVarInt()) })
+    }
+}
+
+/** 元のファイル（ハッシュ [source]）のステッカーを置く */
+data class StickerPlaceC2S(val source: String, val placement: StickerPlacement) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<StickerPlaceC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<StickerPlaceC2S>(KeshinMod.id("sticker_place"))
+        val CODEC = codec<StickerPlaceC2S>({ b, p -> b.writeUtf(p.source, HASH_LEN); p.placement.write(b) }, { b -> StickerPlaceC2S(b.readUtf(HASH_LEN), StickerPlacement.read(b)) })
+    }
+}
+
+/** サーバーがその元のファイルをまだ持っていないので、送ってほしい */
+data class StickerNeedS2C(val source: String) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<StickerNeedS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<StickerNeedS2C>(KeshinMod.id("sticker_need"))
+        val CODEC = codec<StickerNeedS2C>({ b, p -> b.writeUtf(p.source, HASH_LEN) }, { b -> StickerNeedS2C(b.readUtf(HASH_LEN)) })
+    }
+}
+
+/** 元のファイルの 1 片（クライアント → サーバー）。32 KiB 未満に収める */
+class StickerUploadC2S(val source: String, val totalBytes: Int, val index: Int, val total: Int, val data: ByteArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<StickerUploadC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<StickerUploadC2S>(KeshinMod.id("sticker_upload"))
+        val CODEC = codec<StickerUploadC2S>(
+            { b, p -> b.writeUtf(p.source, HASH_LEN); b.writeVarInt(p.totalBytes); b.writeVarInt(p.index); b.writeVarInt(p.total); b.writeByteArray(p.data) },
+            { b -> StickerUploadC2S(b.readUtf(HASH_LEN), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readByteArray(MAX_CHUNK)) },
+        )
+    }
+}
+
+/** 元のファイル [source] を AVIF（ハッシュ [avif]）に変えて置いた。断ったときは [avif] が空で、[reason] に理由（翻訳のキーの末尾） */
+data class StickerReadyS2C(val source: String, val avif: String, val reason: String) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<StickerReadyS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<StickerReadyS2C>(KeshinMod.id("sticker_ready"))
+        val CODEC = codec<StickerReadyS2C>(
+            { b, p -> b.writeUtf(p.source, HASH_LEN); b.writeUtf(p.avif, HASH_LEN); b.writeUtf(p.reason, MAX_REASON) },
+            { b -> StickerReadyS2C(b.readUtf(HASH_LEN), b.readUtf(HASH_LEN), b.readUtf(MAX_REASON)) },
+        )
+    }
+}
+
+/** ステッカーが置かれた */
+class StickerAddS2C(val stickers: List<StickerEntry>) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<StickerAddS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<StickerAddS2C>(KeshinMod.id("sticker_add"))
+        val CODEC = codec<StickerAddS2C>(
+            { b, p ->
+                b.writeVarInt(p.stickers.size)
+                for (s in p.stickers) {
+                    b.writeVarInt(s.id); b.writeUUID(s.owner); b.writeUtf(s.dimension, 256); b.writeUtf(s.avif, HASH_LEN)
+                    b.writeVarInt(s.width); b.writeVarInt(s.height); s.placement.write(b)
+                }
+            },
+            { b ->
+                val n = b.readVarInt()
+                require(n in 0..MAX_STICKERS_PER_PACKET) { "too many stickers: $n" }
+                StickerAddS2C(List(n) { StickerEntry(b.readVarInt(), b.readUUID(), b.readUtf(256), b.readUtf(HASH_LEN), b.readVarInt(), b.readVarInt(), StickerPlacement.read(b)) })
+            },
+        )
+    }
+}
+
+/** ステッカーが消えた */
+class StickerRemoveS2C(val ids: IntArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<StickerRemoveS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<StickerRemoveS2C>(KeshinMod.id("sticker_remove"))
+        val CODEC = codec<StickerRemoveS2C>(
+            { b, p -> b.writeVarInt(p.ids.size); for (id in p.ids) b.writeVarInt(id) },
+            { b ->
+                val n = b.readVarInt()
+                require(n in 0..MAX_STICKERS_PER_PACKET) { "too many stickers: $n" }
+                StickerRemoveS2C(IntArray(n) { b.readVarInt() })
+            },
+        )
+    }
+}
+
+/** 自分のステッカーをすべて消す */
+class StickerClearC2S : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<StickerClearC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<StickerClearC2S>(KeshinMod.id("sticker_clear"))
+        val CODEC = codec<StickerClearC2S>({ _, _ -> }, { _ -> StickerClearC2S() })
+    }
+}
+
+/** 絵（AVIF のハッシュ [avif]）を送ってほしい */
+data class StickerFetchC2S(val avif: String) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<StickerFetchC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<StickerFetchC2S>(KeshinMod.id("sticker_fetch"))
+        val CODEC = codec<StickerFetchC2S>({ b, p -> b.writeUtf(p.avif, HASH_LEN) }, { b -> StickerFetchC2S(b.readUtf(HASH_LEN)) })
+    }
+}
+
+/** 絵の AVIF の 1 片（サーバー → クライアント） */
+class StickerDataS2C(val avif: String, val totalBytes: Int, val index: Int, val total: Int, val data: ByteArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<StickerDataS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<StickerDataS2C>(KeshinMod.id("sticker_data"))
+        val CODEC = codec<StickerDataS2C>(
+            { b, p -> b.writeUtf(p.avif, HASH_LEN); b.writeVarInt(p.totalBytes); b.writeVarInt(p.index); b.writeVarInt(p.total); b.writeByteArray(p.data) },
+            { b -> StickerDataS2C(b.readUtf(HASH_LEN), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readByteArray(MAX_CHUNK)) },
+        )
+    }
+}

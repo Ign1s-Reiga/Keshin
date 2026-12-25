@@ -11,6 +11,8 @@ minecraft = "26.2"
 neoforge = "26.2.0.95"
 # Kotlin for Forge（Kotlin の標準ライブラリを用意する Mod）
 kotlinforforge = "6.5.0"
+# 純 Java の AVIF デコーダー（ステッカーの表示。MPL-2.0）
+avif = "0.1.0"
 
 # neoforge.mods.toml に書く「一緒に動く版の範囲」
 minecraftRange = "[26.2]"
@@ -22,6 +24,7 @@ kotlinforforgeRange = "[6.5,)"
 kotlinforforge = { module = "thedarkcolour:kotlinforforge-neoforge", version.ref = "kotlinforforge" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
+glavo-avif = { module = "org.glavo:avif", version.ref = "avif" }
 
 # 開発用の起動でだけ読み込む Mod（CurseForge のファイルを Cursemaven 経由で取る。版は CurseForge のファイル番号）
 # JEI 30.48.0.244 for NeoForge 26.2（CurseForge のプロジェクト 238222、ファイル 9352384）

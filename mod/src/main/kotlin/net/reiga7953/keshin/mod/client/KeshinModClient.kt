@@ -82,6 +82,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             SpringGrabs.submitHeld()
             PersonalMirror.submit(e)
             Stamps.submit(e)
+            Stickers.submit(e)
         }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
             ActionMenuController.tick()
@@ -90,9 +91,13 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             SpringGrabs.tick()
             TestNpc.tick()
             PhotoCamera.tick()
+            Stickers.tick()
         }
         bus.addListener(ClientPlayerNetworkEvent.LoggingIn::class.java) { _ -> ClientAvatarManager.onJoin() }
-        bus.addListener(ClientPlayerNetworkEvent.LoggingOut::class.java) { _ -> ClientAvatarManager.onLeave() }
+        bus.addListener(ClientPlayerNetworkEvent.LoggingOut::class.java) { _ ->
+            ClientAvatarManager.onLeave()
+            Stickers.clear()
+        }
         ActionMenuController.registerInputEvents(bus)
         SpringGrabs.registerInputEvents(bus)
         AvatarRenderHook.register(bus)

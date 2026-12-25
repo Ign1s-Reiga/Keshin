@@ -85,6 +85,38 @@ object KeshinConfig {
 
     init { BUILDER.pop() }
 
+    // ------------------------------------------------------------------ ステッカー
+    init { BUILDER.push("stickers") }
+
+    val STICKERS_ENABLED: ModConfigSpec.BooleanValue = BUILDER
+        .comment("プレイヤーがワールドにステッカー（自分で用意した PNG・JPEG・GIF）を置けるようにする。絵はサーバーが AVIF に変えて配る")
+        .define("allowStickers", true)
+
+    val STICKERS_PER_PLAYER: ModConfigSpec.IntValue = BUILDER
+        .comment("1 人が同時に置けるステッカーの数。超えて置くと、その人の一番古いものが消える")
+        .defineInRange("maxPerPlayer", 5, 1, 50)
+
+    val STICKER_UPLOAD_KIB: ModConfigSpec.IntValue = BUILDER
+        .comment("送られてくる元のファイルの大きさの上限（KiB）")
+        .defineInRange("maxUploadKiB", 4096, 64, 16384)
+
+    val STICKER_AVIF_KIB: ModConfigSpec.IntValue = BUILDER
+        .comment("変えた AVIF の大きさの上限（KiB）。超えたら品質を下げてもう一度、それでも超えたら断る")
+        .defineInRange("maxAvifKiB", 1024, 64, 8192)
+
+    val AVIFENC_PATH: ModConfigSpec.ConfigValue<String> = BUILDER
+        .comment(
+            "AVIF に変える avifenc（libavif）の場所。空なら、ゲームのフォルダの keshin/bin/libavif-1.4.2/ にあるものを使い、",
+            "無ければ（downloadAvifenc がオンなら）初めて変えるときに GitHub の libavif のリリースから取ってくる",
+        )
+        .define("avifencPath", "")
+
+    val DOWNLOAD_AVIFENC: ModConfigSpec.BooleanValue = BUILDER
+        .comment("avifenc が無いとき、GitHub の libavif v1.4.2 の公式リリースから取ってくる（中身は決め打ちの SHA-256 と照らす）")
+        .define("downloadAvifenc", true)
+
+    init { BUILDER.pop() }
+
     val SPEC: ModConfigSpec = BUILDER.build()
 
     /** 入ったときにクライアントへ知らせる決まり（規約の申告と上限） */

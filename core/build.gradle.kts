@@ -8,6 +8,8 @@ kotlin {
 }
 
 dependencies {
+    // ステッカーの AVIF を読む（純 Java。Mod の jar には jarJar で入れる）
+    implementation(libs.glavo.avif)
     testImplementation(libs.kotlin.test)
 }
 

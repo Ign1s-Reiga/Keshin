@@ -34,6 +34,9 @@ object ActionMenuController {
     /** アイコン名が "avatar:" で始まるときは、自分のアバターに入っているアイコン（番号） */
     const val AVATAR_ICON = "avatar:"
 
+    /** アイコン名が "tex:" で始まるときは、その名前のテクスチャ（ステッカーの絵を縮めたものなど） */
+    const val TEXTURE_ICON = "tex:"
+
     /** 選べる身長（m）。ActionMenu とアバター選択画面で使う */
     val HEIGHTS = listOf(0.8f, 1.2f, 1.45f, 1.6f, 1.8f, 2.5f, 4.0f)
 
@@ -57,6 +60,7 @@ object ActionMenuController {
             RadialMenu.Item("expression", "menu.keshin.expression", "face", page = ::expressionPage),
             RadialMenu.Item("emote", "menu.keshin.emote", "emote", page = ::emotePage),
             RadialMenu.Item("stamp", "menu.keshin.stamp", "stamp", page = ::stampPage),
+            RadialMenu.Item("sticker", "menu.keshin.sticker", "gimmick", page = ::stickerPage),
             RadialMenu.Item("gimmick", "menu.keshin.gimmick", "gimmick", page = { gimmickPage(0) }),
             RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", page = ::mirrorPage),
             RadialMenu.Item("npc", "menu.keshin.npc", "avatar", page = ::npcPage),
@@ -157,6 +161,16 @@ object ActionMenuController {
     /** スタンプ（参考動画と同じ 8 種類）。選ぶと頭の上に出し、近くの人にも配る。メニューは開いたまま */
     private fun stampPage(): RadialMenu.Page =
         RadialMenu.Page("menu.keshin.stamp", Stamps.KINDS.mapIndexed { i, kind -> RadialMenu.Item("stamp:$kind", "stamp.keshin.$kind", "stamp_$kind", action = { Stamps.send(i) }) })
+
+    /** ステッカー（keshin/stickers/ の絵を名前順に 11 個まで）と「すべて消す」。選ぶと照準の先に置く。メニューは開いたまま */
+    private fun stickerPage(): RadialMenu.Page {
+        if (!Stickers.rules.enabled) return messagePage("menu.keshin.sticker", "message.keshin.sticker.unavailable")
+        val list = Stickers.list()
+        if (list.isEmpty()) return messagePage("menu.keshin.sticker", "message.keshin.sticker.empty")
+        val items = list.map { s -> RadialMenu.Item("sticker:${s.name}", LITERAL + s.name, s.icon?.let { TEXTURE_ICON + it } ?: "gimmick", action = { Stickers.place(s) }) } +
+            RadialMenu.Item("sticker:clear", "menu.keshin.sticker_clear", "close", action = { Stickers.clearMine() })
+        return RadialMenu.Page("menu.keshin.sticker", items)
+    }
 
     /** アバターの表情メニュー（ギミック）を、そのままの並びで出す */
     private fun gimmickPage(index: Int): RadialMenu.Page {

@@ -84,6 +84,8 @@ dependencies {
     implementation(project(":core")) {
         exclude(group = "org.jetbrains.kotlin")
     }
+    // core が使う AVIF デコーダー（javif）を Mod の jar に入れる（jar の中の jar として。ライセンスの文も一緒に入る）
+    jarJar(libs.glavo.avif)
     localRuntime(libs.jei)
 }
 

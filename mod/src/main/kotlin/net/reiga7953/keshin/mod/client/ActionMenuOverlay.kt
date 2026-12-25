@@ -34,6 +34,10 @@ object ActionMenuOverlay {
     private fun sector(count: Int) = KeshinMod.id("textures/gui/action_menu/sector_${count.coerceIn(1, RadialMenu.MAX_ITEMS)}.png")
 
     private fun icon(name: String): Identifier {
+        // 絵を読み込んだテクスチャ（ステッカーのアイコンなど）
+        if (name.startsWith(ActionMenuController.TEXTURE_ICON)) {
+            Identifier.tryParse(name.removePrefix(ActionMenuController.TEXTURE_ICON))?.let { return it }
+        }
         if (name.startsWith(ActionMenuController.AVATAR_ICON)) {
             val index = name.removePrefix(ActionMenuController.AVATAR_ICON).toIntOrNull() ?: -1
             ClientAvatarManager.self?.let { me -> AvatarTextures.icon(me, index)?.let { return it } }

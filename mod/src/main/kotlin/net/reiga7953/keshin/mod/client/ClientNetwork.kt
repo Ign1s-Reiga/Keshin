@@ -10,6 +10,12 @@ import net.reiga7953.keshin.mod.network.P2pInfoS2C
 import net.reiga7953.keshin.mod.network.PeerAnswerS2C
 import net.reiga7953.keshin.mod.network.PeerOfferS2C
 import net.reiga7953.keshin.mod.network.SpringGrabS2C
+import net.reiga7953.keshin.mod.network.StickerAddS2C
+import net.reiga7953.keshin.mod.network.StickerDataS2C
+import net.reiga7953.keshin.mod.network.StickerNeedS2C
+import net.reiga7953.keshin.mod.network.StickerReadyS2C
+import net.reiga7953.keshin.mod.network.StickerRemoveS2C
+import net.reiga7953.keshin.mod.network.StickerRulesS2C
 import net.minecraft.client.Minecraft
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
 import net.neoforged.neoforge.client.network.ClientPacketDistributor
@@ -27,6 +33,12 @@ object ClientNetwork {
         event.register(PeerOfferS2C.TYPE) { p, _ -> ClientP2p.onOffer(p.from, p.offer) }
         event.register(PeerAnswerS2C.TYPE) { p, _ -> ClientP2p.onAnswer(p.from, p.accept, p.offer) }
         event.register(SpringGrabS2C.TYPE) { p, _ -> SpringGrabs.onGrab(p) }
+        event.register(StickerRulesS2C.TYPE) { p, _ -> Stickers.onRules(p) }
+        event.register(StickerNeedS2C.TYPE) { p, _ -> Stickers.onNeed(p) }
+        event.register(StickerReadyS2C.TYPE) { p, _ -> Stickers.onReady(p) }
+        event.register(StickerAddS2C.TYPE) { p, _ -> Stickers.onAdd(p) }
+        event.register(StickerRemoveS2C.TYPE) { p, _ -> Stickers.onRemove(p) }
+        event.register(StickerDataS2C.TYPE) { p, _ -> Stickers.onData(p) }
     }
 
     /** サーバーに Keshin が入っているときだけ送る（入っていないサーバーに送ると切断される）。 */

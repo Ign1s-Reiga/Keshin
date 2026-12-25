@@ -4,6 +4,7 @@ import net.reiga7953.keshin.mod.server.AvatarServerService
 import net.reiga7953.keshin.mod.server.HeightService
 import net.reiga7953.keshin.mod.server.PeerRelay
 import net.reiga7953.keshin.mod.server.SpringGrabService
+import net.reiga7953.keshin.mod.server.StickerService
 import net.minecraft.server.level.ServerPlayer
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
 
@@ -14,7 +15,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
  */
 object KeshinNetwork {
     /** サーバーとクライアントで食い違ったら接続を断る。形式を変えたら上げる。 */
-    private const val PROTOCOL = "5"
+    private const val PROTOCOL = "6"
 
     fun register(event: RegisterPayloadHandlersEvent) {
         val r = event.registrar(PROTOCOL).optional() // 片方に Mod がなくても接続はできるように
@@ -29,6 +30,10 @@ object KeshinNetwork {
         r.playToServer(PeerOfferC2S.TYPE, PeerOfferC2S.CODEC) { p, ctx -> PeerRelay.onOffer(ctx.player() as ServerPlayer, p) }
         r.playToServer(PeerAnswerC2S.TYPE, PeerAnswerC2S.CODEC) { p, ctx -> PeerRelay.onAnswer(ctx.player() as ServerPlayer, p) }
         r.playToServer(SpringGrabC2S.TYPE, SpringGrabC2S.CODEC) { p, ctx -> SpringGrabService.onGrab(ctx.player() as ServerPlayer, p) }
+        r.playToServer(StickerPlaceC2S.TYPE, StickerPlaceC2S.CODEC) { p, ctx -> StickerService.onPlace(ctx.player() as ServerPlayer, p) }
+        r.playToServer(StickerUploadC2S.TYPE, StickerUploadC2S.CODEC) { p, ctx -> StickerService.onUpload(ctx.player() as ServerPlayer, p) }
+        r.playToServer(StickerClearC2S.TYPE, StickerClearC2S.CODEC) { p, ctx -> StickerService.onClear(ctx.player() as ServerPlayer, p) }
+        r.playToServer(StickerFetchC2S.TYPE, StickerFetchC2S.CODEC) { p, ctx -> StickerService.onFetch(ctx.player() as ServerPlayer, p) }
 
         // クライアント宛て: 型と形式だけ登録し、処理はクライアント側で付ける（26.2 要確認）
         r.playToClient(AvatarUploadRequestS2C.TYPE, AvatarUploadRequestS2C.CODEC)
@@ -41,5 +46,11 @@ object KeshinNetwork {
         r.playToClient(PeerOfferS2C.TYPE, PeerOfferS2C.CODEC)
         r.playToClient(PeerAnswerS2C.TYPE, PeerAnswerS2C.CODEC)
         r.playToClient(SpringGrabS2C.TYPE, SpringGrabS2C.CODEC)
+        r.playToClient(StickerRulesS2C.TYPE, StickerRulesS2C.CODEC)
+        r.playToClient(StickerNeedS2C.TYPE, StickerNeedS2C.CODEC)
+        r.playToClient(StickerReadyS2C.TYPE, StickerReadyS2C.CODEC)
+        r.playToClient(StickerAddS2C.TYPE, StickerAddS2C.CODEC)
+        r.playToClient(StickerRemoveS2C.TYPE, StickerRemoveS2C.CODEC)
+        r.playToClient(StickerDataS2C.TYPE, StickerDataS2C.CODEC)
     }
 }
