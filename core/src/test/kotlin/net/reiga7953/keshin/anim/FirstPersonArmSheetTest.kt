@@ -316,35 +316,179 @@ class FirstPersonArmSheetTest {
      */
     @Test
     fun drawsSleeping() {
-        val path = System.getProperty("keshin.check")?.takeIf { it.isNotEmpty() } ?: return
         val out = System.getProperty("keshin.sleepOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
-        out.mkdirs()
-        val limits = KeshinLimits.DEFAULT.copy(
-            maxFileBytes = Int.MAX_VALUE, maxTriangles = Int.MAX_VALUE, maxVertices = Int.MAX_VALUE, maxModelBytes = Int.MAX_VALUE,
-            maxSpringChains = Int.MAX_VALUE, maxColliders = Int.MAX_VALUE, maxTextureMemoryBytes = Long.MAX_VALUE,
-        )
-        val a = KeshinReader.read(File(path).readBytes(), limits)
-        val eye = System.getProperty("keshin.eyeHeight")?.toFloatOrNull() ?: HeightScale.defaultEyeHeight(a.meta.baseHeight)
-        val s = HeightScale.avatarRenderScaleForEye(eye)
-        val textures = Textures(a)
+        val stage = Stage.load(out) ?: return
         val deg90 = (PI / 2).toFloat()
         val yAxis = Vec3(0f, 1f, 0f)
         val zAxis = Vec3(0f, 0f, 1f)
 
-        /**
-         * 置き方（モデル空間 → プレイヤーの位置が原点のブロック単位）で姿勢を作り、見えているプリミティブの三角形を世界の位置・法線・UV で返す。
-         * [bone] は頂点の体の部位（[BodyParts.bones]。揺れもので動く頂点は -1）
-         */
-        class Mesh(val material: Int, val p: FloatArray, val n: FloatArray, val t: FloatArray, val bone: IntArray)
-        val prims = a.meshes.flatMap { it.primitives }
+        // 寝ている（南向きのベッド）と、直す前（立ったまま。体の向きは南）
+        val lyingAt = stage.place(Vec3(0f, 0f, -(1.62f - 0.1f)), Quat.axisAngle(yAxis, deg90) * Quat.axisAngle(zAxis, deg90) * Quat.axisAngle(yAxis, deg90))
+        val lying = stage.driver()
+        stage.run(lying, MotionInput(onGround = true, sleeping = true), lyingAt, 60)
+        val sleeping = stage.meshes(lying, lyingAt)
+        val standing = stage.driver().let { d -> stage.run(d, MotionInput(onGround = true), stage.place(Vec3.ZERO, Quat.IDENTITY), 60); stage.meshes(d, stage.place(Vec3.ZERO, Quat.IDENTITY)) }
 
-        /** [lowest] は、胴と頭・腕と脚の付け根のいちばん低いところの世界の高さ（[AvatarDriver.lowestTrunk]。mod が体をベッドに着けるのと同じ測り方） */
-        class Posed(val meshes: List<Mesh>, val lowest: Float)
-        fun posed(at: Vec3, rotation: Quat, sleeping: Boolean): Posed {
-            val driver = AvatarDriver(a)
-            val placement = Placement(at.x.toDouble(), at.y.toDouble(), at.z.toDouble(), rotation, s)
-            repeat(60) { driver.update(MotionInput(onGround = true, sleeping = sleeping), BuiltinInput(isLocal = true, grounded = true), 1f / 20f, placement) }
-            val model = Mat4.fromTRS(at, rotation, Vec3(s, s, s))
+        // ベッド（頭の側のブロックの真ん中が原点。底は −0.6875、上の面は −0.125）と床。バニラのベッドの枕は絵だけで高さが無いので、枕は色だけ変えたごく薄い板にする
+        val floorY = -0.6875f
+        val topY = floorY + 9f / 16f
+        val bed = listOf(
+            Stage.Solid.box(Vec3(-0.5f, floorY, -1.5f), Vec3(0.5f, topY, 0.5f), 0xA0262A, 0x7A1F22),
+            Stage.Solid.box(Vec3(-0.44f, topY, 0.1f), Vec3(0.44f, topY + 0.001f, 0.44f), 0xEDEDED, 0xC8C8C8),
+        )
+
+        // 胴と頭・腕と脚の付け根のいちばん低いところを、ベッドの上の面に合わせる（mod が描くときと同じ）
+        val lift = topY - stage.lowest(lyingAt, lying::lowestTrunk)
+        for (m in sleeping) m.lift(lift)
+        println("  体を ${"%+.1f".format(lift * 100f)} cm 動かしてベッドに着ける")
+
+        stage.draw(sleeping, bed, floorY, Vec3(1.8f, 0.8f, 0.3f), Vec3(0f, -0.2f, -0.55f), yAxis, "sleep-side.png")
+        stage.draw(sleeping, bed, floorY, Vec3(1.3f, 0.7f, 0.1f), Vec3(0.05f, -0.15f, -0.55f), yAxis, "sleep-close.png")
+        stage.draw(sleeping, bed, floorY, Vec3(-1.8f, 0.8f, 0.3f), Vec3(0f, -0.2f, -0.55f), yAxis, "sleep-back.png")
+        stage.draw(sleeping, bed, floorY, Vec3(0f, 2.7f, -0.5f), Vec3(0f, -0.2f, -0.5f), zAxis, "sleep-top.png")
+        stage.draw(standing, bed, floorY, Vec3(3.0f, 1.3f, 0.6f), Vec3(0f, 0.6f, -0.5f), yAxis, "sleep-before.png")
+        // ベッドを消して真横から。ベッドの上の面の高さの線（体の奥に立てた細い板）より下に出たところがベッドに沈む
+        val ruler = Stage.Solid.box(Vec3(-0.6f, topY - 0.012f, -1.5f), Vec3(-0.6f, topY + 0.012f, 0.5f), 0xFF3030, 0xFF3030)
+        stage.draw(sleeping, listOf(ruler), floorY, Vec3(3.0f, topY, -0.5f), Vec3(0f, topY, -0.5f), yAxis, "sleep-nobed.png")
+        stage.report(sleeping, topY, "ベッドの上の面")
+        val minX = sleeping.minOf { m -> (0 until m.p.size / 3).filter { m.bone[it] >= 0 }.minOfOrNull { m.p[it * 3] } ?: Float.MAX_VALUE }
+        val maxX = sleeping.maxOf { m -> (0 until m.p.size / 3).filter { m.bone[it] >= 0 }.maxOfOrNull { m.p[it * 3] } ?: -Float.MAX_VALUE }
+        println("  体の横の広がり: x ${"%+.2f".format(minX)}〜${"%+.2f".format(maxX)}（ベッドは −0.5〜+0.5）")
+        println("寝る姿勢の絵: ${out.absolutePath}")
+    }
+
+    /**
+     * 馬にまたがっているアバターを描く（`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`）。
+     * プレイヤーの位置を原点に南（+Z）を向けて置き、mod と同じく、腰のいちばん低いところ（[AvatarDriver.lowestSeat]）を乗る点（足元から 0.6 上。
+     * Avatar.DEFAULT_VEHICLE_ATTACHMENT）に合わせる。馬はバニラの AbstractEquineModel の箱（胴・鞍・脚・首・頭）を、HorseRenderer の 1.1 倍で、
+     * 乗る点（馬の足元から 1.44375 上。EntityTypes.HORSE の passengerAttachments）がプレイヤーの乗る点に来るよう置く。
+     * 脚の開きは mod と同じく、乗る位置での胴の半分の幅（馬は 5.05/16 × 1.1）をアバターのモデル空間の長さにして渡す（[MotionInput.rideWidth]）。
+     * `ride-side.png`（右から）・`ride-front.png`（前から）・`ride-quarter.png`（右前の上から）・`ride-back.png`（後ろの上から）と、
+     * 比べるための座るモーション（乗り物と同じ形）の `ride-before.png`（右前の上から）、ストライダーの胴の幅（半分で 0.5）の箱にまたがった
+     * `ride-wide-quarter.png`・`ride-wide-back.png` を出し、部位ごとの乗る点からの高さと、胴の箱にめり込んだ深さを書き出す
+     */
+    @Test
+    fun drawsRiding() {
+        val out = System.getProperty("keshin.poseOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        val stage = Stage.load(out) ?: return
+        val yAxis = Vec3(0f, 1f, 0f)
+        val at = stage.place(Vec3.ZERO, Quat.IDENTITY)
+        val seat = 0.6f
+        /** 乗る位置での胴の半分の幅が [halfWidth]（ブロック）の動物にまたがった姿（null ならまたがらずに座る）を作り、腰を乗る点に合わせる */
+        fun mounted(halfWidth: Float?): List<Stage.Mesh> {
+            val driver = stage.driver()
+            val input = MotionInput(onGround = false, sitting = true, riding = halfWidth != null, rideWidth = (halfWidth ?: 0f) / stage.s)
+            stage.run(driver, input, at, 60)
+            val meshes = stage.meshes(driver, at)
+            val lift = seat - stage.lowest(at, driver::lowestSeat)
+            for (m in meshes) m.lift(lift)
+            println("  胴の半分の幅 ${halfWidth ?: "（座る）"}: 体を ${"%+.1f".format(lift * 100f)} cm 動かして腰を乗る点に合わせる")
+            return meshes
+        }
+
+        val horse = Stage.Solid.horse(seat)
+        val ground = seat - 1.44375f
+        val meshes = mounted(5.05f / 16f * 1.1f)
+        stage.draw(meshes, horse, ground, Vec3(2.4f, 0.9f, 0.15f), Vec3(0f, 0.35f, 0.1f), yAxis, "ride-side.png")
+        stage.draw(meshes, horse, ground, Vec3(0f, 0.9f, 2.6f), Vec3(0f, 0.35f, 0f), yAxis, "ride-front.png")
+        stage.draw(meshes, horse, ground, Vec3(1.7f, 1.6f, 1.7f), Vec3(0f, 0.4f, 0.1f), yAxis, "ride-quarter.png")
+        stage.draw(meshes, horse, ground, Vec3(-0.9f, 1.7f, -2.3f), Vec3(0f, 0.45f, 0.1f), yAxis, "ride-back.png")
+        stage.report(meshes, seat, "乗る点")
+        stage.reportInside(meshes, horse.first(), "馬の胴")
+        stage.draw(mounted(null), horse, ground, Vec3(1.7f, 1.6f, 1.7f), Vec3(0f, 0.4f, 0.1f), yAxis, "ride-before.png")
+
+        // ストライダーの胴の幅（16/16 の半分）で、上の面が乗る点の箱と脚
+        val wide = listOf(
+            Stage.Solid.box(Vec3(-0.5f, seat - 0.875f, -0.5f), Vec3(0.5f, seat, 0.5f), 0xB0413E, 0x8A302E),
+            Stage.Solid.box(Vec3(-0.375f, seat - 1.875f, -0.125f), Vec3(-0.125f, seat - 0.875f, 0.125f), 0x6A5A5A, 0x5A4A4A),
+            Stage.Solid.box(Vec3(0.125f, seat - 1.875f, -0.125f), Vec3(0.375f, seat - 0.875f, 0.125f), 0x6A5A5A, 0x5A4A4A),
+        )
+        val wideMeshes = mounted(0.5f)
+        stage.draw(wideMeshes, wide, seat - 1.875f, Vec3(1.9f, 1.6f, 1.9f), Vec3(0f, 0.3f, 0f), yAxis, "ride-wide-quarter.png")
+        stage.draw(wideMeshes, wide, seat - 1.875f, Vec3(-0.9f, 1.6f, -2.4f), Vec3(0f, 0.3f, 0f), yAxis, "ride-wide-back.png")
+        stage.report(wideMeshes, seat, "乗る点")
+        stage.reportInside(wideMeshes, wide.first(), "ストライダーの幅の箱")
+        println("騎乗の絵: ${out.absolutePath}")
+    }
+
+    /**
+     * アバターの全身を描く舞台（[drawsSleeping]・[drawsRiding] など）。姿勢はゲームと同じ [AvatarDriver]（モーション・手の形・ギミック・揺れもの・コンストレイント）で作り、
+     * 置き方（[Placement]。モデル空間からプレイヤーの位置が原点のブロック単位へ。揺れものの重力の向きもこれで決まる）で世界へ置く。絵は 960×540
+     */
+    private class Stage(val a: Avatar, val s: Float, val out: File) {
+        private val textures = Textures(a)
+        private val prims = a.meshes.flatMap { it.primitives }
+
+        /** 世界の位置・法線・UV の三角形（3 頂点ずつ）。[bone] は頂点の体の部位（[BodyParts.bones]。揺れもので動く頂点は -1） */
+        class Mesh(val material: Int, val p: FloatArray, val n: FloatArray, val t: FloatArray, val bone: IntArray) {
+            /** 上へ [dy] 動かす */
+            fun lift(dy: Float) {
+                for (i in 0 until p.size / 3) p[i * 3 + 1] += dy
+            }
+        }
+
+        /** 1 色の箱。[corners] は 8 つの角で、番号のビット 0・1・2 が x・y・z の大きい側（向きを変えた箱でも、この並びを保つ）。上を向いた面は [top]、ほかは [side] で塗る */
+        class Solid(val corners: List<Vec3>, val top: Int, val side: Int) {
+            companion object {
+                /** 箱の 6 つの面（角の番号） */
+                val FACES = listOf(intArrayOf(0, 2, 6, 4), intArrayOf(1, 3, 7, 5), intArrayOf(0, 1, 5, 4), intArrayOf(2, 3, 7, 6), intArrayOf(0, 1, 3, 2), intArrayOf(4, 5, 7, 6))
+
+                fun box(min: Vec3, max: Vec3, top: Int, side: Int) =
+                    Solid(List(8) { i -> Vec3(if (i and 1 != 0) max.x else min.x, if (i and 2 != 0) max.y else min.y, if (i and 4 != 0) max.z else min.z) }, top, side)
+
+                /**
+                 * バニラの馬（AbstractEquineModel の胴・脚・首・頭と EquineSaddleModel の鞍。HorseRenderer の 1.1 倍）を、南（+Z）を向けて、
+                 * 乗る点（馬の足元から 1.44375 上）が高さ [seat] に来るよう置いた箱。最初が胴、次が鞍。尾とたてがみは描かない。
+                 * モデルの空間（1/16 ブロック。y は下向きで 24 が足元、頭は −Z）から世界へは、LivingEntityRenderer と同じく Ry(180°)·scale(−1, −1, 1) と 1.501 の下げを通すので、
+                 * x はそのまま、高さは 24.016 − y、z は −z
+                 */
+                fun horse(seat: Float): List<Solid> {
+                    val k = 1.1f / 16f
+                    val ground = seat - 1.44375f
+                    fun w(x: Float, y: Float, z: Float) = Vec3(x * k, ground + (24.016f - y) * k, -z * k)
+                    // 回らない部品: モデルの空間の角（支点 + 箱の始まり）と大きさ、ふくらませる量
+                    fun part(x: Float, y: Float, z: Float, dx: Float, dy: Float, dz: Float, g: Float, top: Int, side: Int) = Solid(List(8) { i ->
+                        w(if (i and 1 != 0) x + dx + g else x - g, if (i and 2 != 0) y + dy + g else y - g, if (i and 4 != 0) z + dz + g else z - g)
+                    }, top, side)
+                    // 首から上（headParts。支点 (0, 4, −12) で X のまわりに 30° 回る）の部品
+                    val c = cos(PI / 6).toFloat()
+                    val sn = sin(PI / 6).toFloat()
+                    fun head(x: Float, y: Float, z: Float, dx: Float, dy: Float, dz: Float, top: Int, side: Int) = Solid(List(8) { i ->
+                        val px = if (i and 1 != 0) x + dx else x
+                        val py = if (i and 2 != 0) y + dy else y
+                        val pz = if (i and 4 != 0) z + dz else z
+                        w(px, 4f + py * c - pz * sn, -12f + py * sn + pz * c)
+                    }, top, side)
+                    val coat = 0x8B5A2B
+                    val coatSide = 0x6E4520
+                    val leather = 0x4A2E16
+                    return listOf(
+                        part(-5f, 3f, -12f, 10f, 10f, 22f, 0.05f, coat, coatSide),
+                        part(-5f, 3f, -4f, 10f, 9f, 9f, 0.5f, leather, leather),
+                        part(1f, 12.99f, 6f, 4f, 11f, 4f, 0f, coat, coatSide),
+                        part(-5f, 12.99f, 6f, 4f, 11f, 4f, 0f, coat, coatSide),
+                        part(1f, 12.99f, -11.9f, 4f, 11f, 4f, 0f, coat, coatSide),
+                        part(-5f, 12.99f, -11.9f, 4f, 11f, 4f, 0f, coat, coatSide),
+                        head(-2.05f, -6f, -2f, 4.1f, 12f, 7f, coat, coatSide),
+                        head(-3f, -11f, -2f, 6f, 5f, 7f, coat, coatSide),
+                        head(-2f, -11f, -7f, 4f, 5f, 5f, coat, coatSide),
+                    )
+                }
+            }
+        }
+
+        fun driver() = AvatarDriver(a)
+
+        fun place(at: Vec3, rotation: Quat) = Placement(at.x.toDouble(), at.y.toDouble(), at.z.toDouble(), rotation, s)
+
+        /** [frames] フレーム（[dt] 秒ずつ）進める */
+        fun run(driver: AvatarDriver, input: MotionInput, at: Placement, frames: Int, dt: Float = 1f / 20f) {
+            repeat(frames) { driver.update(input, BuiltinInput(isLocal = true, grounded = true), dt, at) }
+        }
+
+        /** いまの姿勢の、見えているプリミティブの三角形を、置き方 [at] で世界へ置いて返す */
+        fun meshes(driver: AvatarDriver, at: Placement): List<Mesh> {
+            val model = Mat4.fromTRS(Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat()), at.rotation, Vec3(s, s, s))
             val meshes = ArrayList<Mesh>()
             for (primitive in 0 until a.primitiveCount) {
                 if (!driver.skinned.primitiveVisible(primitive)) continue
@@ -354,7 +498,7 @@ class FirstPersonArmSheetTest {
                 driver.skinned.emitPrimitive(primitive, object : VertexSink {
                     override fun vertex(x: Float, y: Float, z: Float, u: Float, v: Float, nx: Float, ny: Float, nz: Float) {
                         val w = model.transformPoint(Vec3(x, y, z))
-                        val wn = rotation.rotate(Vec3(nx, ny, nz))
+                        val wn = at.rotation.rotate(Vec3(nx, ny, nz))
                         p += w.x; p += w.y; p += w.z
                         n += wn.x; n += wn.y; n += wn.z
                         t += u; t += v
@@ -364,35 +508,24 @@ class FirstPersonArmSheetTest {
                 val indices = prims[primitive].indices
                 if (p.isNotEmpty()) meshes += Mesh(driver.materialOf(primitive), p.toFloatArray(), n.toFloatArray(), t.toFloatArray(), IntArray(p.size / 3) { bones[indices[it]] })
             }
-            // 世界の高さ = at.y + s·(R·p).y なので、モデルの空間では s·Rᵀ·(0, 1, 0) の向きに測る
-            val up = rotation.conjugate().rotate(yAxis) * s
-            return Posed(meshes, driver.lowestTrunk(up.x, up.y, up.z) + at.y)
+            return meshes
         }
 
-        // 寝ている（南向きのベッド）と、直す前（立ったまま。体の向きは南）
-        val lying = posed(Vec3(0f, 0f, -(1.62f - 0.1f)), Quat.axisAngle(yAxis, deg90) * Quat.axisAngle(zAxis, deg90) * Quat.axisAngle(yAxis, deg90), true)
-        val sleeping = lying.meshes
-        val standing = posed(Vec3.ZERO, Quat.IDENTITY, false).meshes
+        /**
+         * [measure]（[AvatarDriver.lowestTrunk] など。モデルの空間の向きとの内積がいちばん小さい頂点の値）で測った、いちばん低いところの世界の高さ。
+         * 世界の高さ = at.y + s·(R·p).y なので、モデルの空間では s·Rᵀ·(0, 1, 0) の向きに測る（mod が体をベッドや乗る点に合わせるのと同じ測り方）
+         */
+        fun lowest(at: Placement, measure: (Float, Float, Float) -> Float): Float {
+            val up = at.rotation.conjugate().rotate(Vec3(0f, 1f, 0f)) * at.scale
+            return measure(up.x, up.y, up.z) + at.y.toFloat()
+        }
 
-        // ベッド（頭の側のブロックの真ん中が原点。底は −0.6875、上の面は −0.125）と床。バニラのベッドの枕は絵だけで高さが無いので、枕は色だけ変えたごく薄い板にする
-        val floorY = -0.6875f
-        val topY = floorY + 9f / 16f
-        class Box(val min: Vec3, val max: Vec3, val top: Int, val side: Int)
-        val boxes = listOf(
-            Box(Vec3(-0.5f, floorY, -1.5f), Vec3(0.5f, topY, 0.5f), 0xA0262A, 0x7A1F22),
-            Box(Vec3(-0.44f, topY, 0.1f), Vec3(0.44f, topY + 0.001f, 0.44f), 0xEDEDED, 0xC8C8C8),
-        )
-
-        // 胴と頭・腕と脚の付け根のいちばん低いところを、ベッドの上の面に合わせる（mod が描くときと同じ）
-        val lift = topY - lying.lowest
-        for (m in sleeping) for (i in 0 until m.p.size / 3) m.p[i * 3 + 1] += lift
-        println("  体を ${"%+.1f".format(lift * 100f)} cm 動かしてベッドに着ける")
-
-        fun draw(meshes: List<Mesh>, eyeAt: Vec3, target: Vec3, up: Vec3, file: String, bed: Boolean = true, ruler: Boolean = false) {
-            val f = (target - eyeAt).normalized()
+        /** 高さ [floorY] の市松の床と [solids] とアバターを、[eye] から [target] を向いて（上は [up]）描いて [file] に書く */
+        fun draw(meshes: List<Mesh>, solids: List<Solid>, floorY: Float, eye: Vec3, target: Vec3, up: Vec3, file: String) {
+            val f = (target - eye).normalized()
             val r = f.cross(up).normalized()
             val u = r.cross(f)
-            fun cam(w: Vec3): Vec3 { val d = w - eyeAt; return Vec3(d.dot(r), d.dot(u), -d.dot(f)) }
+            fun cam(w: Vec3): Vec3 { val d = w - eye; return Vec3(d.dot(r), d.dot(u), -d.dot(f)) }
             fun camDir(w: Vec3) = Vec3(w.dot(r), w.dot(u), -w.dot(f))
             val frame = Frame(960, 540)
             fun quad(c: List<Vec3>, normal: Vec3, rgb: Int) {
@@ -405,19 +538,13 @@ class FirstPersonArmSheetTest {
             for (gx in -4 until 4) for (gz in -5 until 4) {
                 val x0 = gx - 0.5f
                 val z0 = gz - 0.5f
-                quad(listOf(Vec3(x0, floorY, z0), Vec3(x0 + 1f, floorY, z0), Vec3(x0 + 1f, floorY, z0 + 1f), Vec3(x0, floorY, z0 + 1f)), yAxis, if ((gx + gz) % 2 == 0) 0x9C7B52 else 0x8A6C47)
+                quad(listOf(Vec3(x0, floorY, z0), Vec3(x0 + 1f, floorY, z0), Vec3(x0 + 1f, floorY, z0 + 1f), Vec3(x0, floorY, z0 + 1f)), Vec3(0f, 1f, 0f), if ((gx + gz) % 2 == 0) 0x9C7B52 else 0x8A6C47)
             }
-            for (b in if (bed) boxes else emptyList()) {
-                val (x0, y0, z0) = Triple(b.min.x, b.min.y, b.min.z)
-                val (x1, y1, z1) = Triple(b.max.x, b.max.y, b.max.z)
-                quad(listOf(Vec3(x0, y1, z0), Vec3(x1, y1, z0), Vec3(x1, y1, z1), Vec3(x0, y1, z1)), yAxis, b.top)
-                quad(listOf(Vec3(x0, y0, z0), Vec3(x1, y0, z0), Vec3(x1, y1, z0), Vec3(x0, y1, z0)), Vec3(0f, 0f, -1f), b.side)
-                quad(listOf(Vec3(x0, y0, z1), Vec3(x1, y0, z1), Vec3(x1, y1, z1), Vec3(x0, y1, z1)), zAxis, b.side)
-                quad(listOf(Vec3(x0, y0, z0), Vec3(x0, y0, z1), Vec3(x0, y1, z1), Vec3(x0, y1, z0)), Vec3(-1f, 0f, 0f), b.side)
-                quad(listOf(Vec3(x1, y0, z0), Vec3(x1, y0, z1), Vec3(x1, y1, z1), Vec3(x1, y1, z0)), Vec3(1f, 0f, 0f), b.side)
+            for (b in solids) for (face in Solid.FACES) {
+                val c = face.map { b.corners[it] }
+                val normal = (c[1] - c[0]).cross(c[3] - c[0]).normalized()
+                quad(c, normal, if (abs(normal.y) > 0.7f && c.sumOf { it.y.toDouble() } >= b.corners.sumOf { it.y.toDouble() } / 2) b.top else b.side)
             }
-            // ベッドの上の面の高さの線（体の奥に立てた細い板。真横から見て、線より下に出たところがベッドに沈む）
-            if (ruler) quad(listOf(Vec3(-0.6f, topY - 0.012f, -1.5f), Vec3(-0.6f, topY - 0.012f, 0.5f), Vec3(-0.6f, topY + 0.012f, 0.5f), Vec3(-0.6f, topY + 0.012f, -1.5f)), Vec3(1f, 0f, 0f), 0xFF3030)
             for (m in meshes) {
                 val p = FloatArray(m.p.size)
                 val n = FloatArray(m.n.size)
@@ -432,31 +559,51 @@ class FirstPersonArmSheetTest {
             ImageIO.write(frame.image(), "png", File(out, file))
         }
 
-        draw(sleeping, Vec3(1.8f, 0.8f, 0.3f), Vec3(0f, -0.2f, -0.55f), yAxis, "sleep-side.png")
-        draw(sleeping, Vec3(1.3f, 0.7f, 0.1f), Vec3(0.05f, -0.15f, -0.55f), yAxis, "sleep-close.png")
-        draw(sleeping, Vec3(-1.8f, 0.8f, 0.3f), Vec3(0f, -0.2f, -0.55f), yAxis, "sleep-back.png")
-        draw(sleeping, Vec3(0f, 2.7f, -0.5f), Vec3(0f, -0.2f, -0.5f), zAxis, "sleep-top.png")
-        draw(standing, Vec3(3.0f, 1.3f, 0.6f), Vec3(0f, 0.6f, -0.5f), yAxis, "sleep-before.png")
-        draw(sleeping, Vec3(3.0f, topY, -0.5f), Vec3(0f, topY, -0.5f), yAxis, "sleep-nobed.png", bed = false, ruler = true)
-        // 骨ごとに、体（揺れもので動くところを除く）のいちばん低い頂点のベッドの上の面からの高さ（負ならベッドに沈む）と、体の横（x）の広がり
-        val low = FloatArray(HumanBone.entries.size) { Float.MAX_VALUE }
-        var minX = Float.MAX_VALUE
-        var maxX = -Float.MAX_VALUE
-        for (m in sleeping) for (i in 0 until m.p.size / 3) {
-            if (m.bone[i] < 0) continue
-            low[m.bone[i]] = min(low[m.bone[i]], m.p[i * 3 + 1] - topY)
-            minX = min(minX, m.p[i * 3])
-            maxX = max(maxX, m.p[i * 3])
+        /** 部位ごとに、体（揺れもので動くところを除く）のいちばん低い頂点の、高さ [surfaceY] の面（[label]）からの高さ（cm。負なら下に出ている）を書き出す */
+        fun report(meshes: List<Mesh>, surfaceY: Float, label: String) {
+            val low = FloatArray(HumanBone.entries.size) { Float.MAX_VALUE }
+            for (m in meshes) for (i in 0 until m.p.size / 3) {
+                if (m.bone[i] < 0) continue
+                low[m.bone[i]] = min(low[m.bone[i]], m.p[i * 3 + 1] - surfaceY)
+            }
+            val fingers = listOf("_THUMB_", "_INDEX_", "_MIDDLE_", "_RING_", "_LITTLE_")
+            fun isFinger(b: HumanBone) = fingers.any { it in b.name }
+            fun fingersLow(side: String) = HumanBone.entries.filter { isFinger(it) && it.name.startsWith(side) }.minOf { low[it.ordinal] }
+            println(
+                "  ${label}からの高さ（cm）: " + HumanBone.entries.filter { low[it.ordinal] < Float.MAX_VALUE && !isFinger(it) }.joinToString("、") { "$it ${"%+.1f".format(low[it.ordinal] * 100f)}" } +
+                    "、左手の指 ${"%+.1f".format(fingersLow("LEFT") * 100f)}、右手の指 ${"%+.1f".format(fingersLow("RIGHT") * 100f)}",
+            )
         }
-        val fingers = listOf("_THUMB_", "_INDEX_", "_MIDDLE_", "_RING_", "_LITTLE_")
-        fun isFinger(b: HumanBone) = fingers.any { it in b.name }
-        fun fingersLow(side: String) = HumanBone.entries.filter { isFinger(it) && it.name.startsWith(side) }.minOf { low[it.ordinal] }
-        println(
-            "  ベッドの上の面からの高さ（cm）: " + HumanBone.entries.filter { low[it.ordinal] < Float.MAX_VALUE && !isFinger(it) }.joinToString("、") { "$it ${"%+.1f".format(low[it.ordinal] * 100f)}" } +
-                "、左手の指 ${"%+.1f".format(fingersLow("LEFT") * 100f)}、右手の指 ${"%+.1f".format(fingersLow("RIGHT") * 100f)}",
-        )
-        println("  体の横の広がり: x ${"%+.2f".format(minX)}〜${"%+.2f".format(maxX)}（ベッドは −0.5〜+0.5）")
-        println("寝る姿勢の絵: ${out.absolutePath}")
+
+        /** 部位ごとに、体（揺れもので動くところを除く）の頂点が、向きを変えていない箱 [box]（[label]）の中へ入ったいちばん深いところ（いちばん近い面までの cm）を書き出す */
+        fun reportInside(meshes: List<Mesh>, box: Solid, label: String) {
+            val lo = Vec3(box.corners.minOf { it.x }, box.corners.minOf { it.y }, box.corners.minOf { it.z })
+            val hi = Vec3(box.corners.maxOf { it.x }, box.corners.maxOf { it.y }, box.corners.maxOf { it.z })
+            val deep = FloatArray(HumanBone.entries.size)
+            for (m in meshes) for (i in 0 until m.p.size / 3) {
+                if (m.bone[i] < 0) continue
+                val x = m.p[i * 3]; val y = m.p[i * 3 + 1]; val z = m.p[i * 3 + 2]
+                val d = minOf(minOf(x - lo.x, hi.x - x), minOf(y - lo.y, hi.y - y), minOf(z - lo.z, hi.z - z))
+                if (d > deep[m.bone[i]]) deep[m.bone[i]] = d
+            }
+            val inside = HumanBone.entries.filter { deep[it.ordinal] > 0f }
+            println("  ${label}にめり込んだ深さ（cm）: " + if (inside.isEmpty()) "なし" else inside.joinToString("、") { "$it ${"%.1f".format(deep[it.ordinal] * 100f)}" })
+        }
+
+        companion object {
+            /** `-Dkeshin.check=<.keshin>`（と `-Dkeshin.eyeHeight`）のアバターで、絵を [out] に書く舞台を作る。指定が無ければ null */
+            fun load(out: File): Stage? {
+                val path = System.getProperty("keshin.check")?.takeIf { it.isNotEmpty() } ?: return null
+                out.mkdirs()
+                val limits = KeshinLimits.DEFAULT.copy(
+                    maxFileBytes = Int.MAX_VALUE, maxTriangles = Int.MAX_VALUE, maxVertices = Int.MAX_VALUE, maxModelBytes = Int.MAX_VALUE,
+                    maxSpringChains = Int.MAX_VALUE, maxColliders = Int.MAX_VALUE, maxTextureMemoryBytes = Long.MAX_VALUE,
+                )
+                val a = KeshinReader.read(File(path).readBytes(), limits)
+                val eye = System.getProperty("keshin.eyeHeight")?.toFloatOrNull() ?: HeightScale.defaultEyeHeight(a.meta.baseHeight)
+                return Stage(a, HeightScale.avatarRenderScaleForEye(eye), out)
+            }
+        }
     }
 
     /** 持ち物の絵の 1 ピクセル分の面（item/generated と同じく、表は z = 8.5/16、裏は 7.5/16、横は隣が透明な辺だけ） */
