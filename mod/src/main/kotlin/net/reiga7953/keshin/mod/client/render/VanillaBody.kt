@@ -7,6 +7,7 @@ import net.minecraft.client.model.geom.ModelLayers
 import net.minecraft.client.model.geom.ModelPart
 import net.minecraft.client.model.player.PlayerModel
 import net.minecraft.client.renderer.entity.state.AvatarRenderState
+import net.minecraft.core.Direction
 import net.minecraft.util.Mth
 import net.minecraft.world.entity.Pose
 import net.minecraft.world.entity.player.Player
@@ -23,7 +24,7 @@ import kotlin.math.sqrt
  *
  * 体の置き方（[body]）は、バニラの LivingEntityRenderer・AvatarRenderer の setupRotations の式を写したもの（設計書「体の回し方」）。
  * バニラはモデルを −Z 向きに作って Y のまわりに 180° 回してから置くが、アバターは +Z 向きなので、その 180° を挟んだ形に直してある
- * （X と Z のまわりの回転は逆向き、ずらしは X と Z が逆）。寝る姿勢（ベッド）は、まだ体の向きだけで置く。
+ * （X と Z のまわりの回転は逆向き、ずらしは X と Z が逆）。寝る姿勢（ベッド）もバニラと同じく、ベッドの向きに横にして置く（手足は待機のまま）。
  *
  * 手足の角度は、描画に使うものとは別のプレイヤーのモデルに、同じ描画状態で HumanoidModel.setupAnim を計算させて読む
  * （物を使うあいだの腕の形は、Mod が足したものも含めてそこで決まる）。
@@ -102,20 +103,35 @@ class VanillaBody {
             var bodyRot = state.bodyRot
             // 凍えて震える
             if (state.isFullyFrozen) bodyRot += (cos(floor(state.ageInTicks) * 3.25) * PI * 0.4).toFloat()
-            m.identity().rotateY(-bodyRot * Mth.DEG_TO_RAD).scale(state.scale)
-            when {
-                state.deathTime > 0f -> {
-                    val fall = min(sqrt((state.deathTime - 1f) / 20f * 1.6f), 1f)
-                    m.rotateZ(-fall * 90f * Mth.DEG_TO_RAD)
-                }
-                state.isAutoSpinAttack -> {
-                    m.rotateX((90f + state.xRot) * Mth.DEG_TO_RAD)
-                    m.rotateY(state.ageInTicks * -75f * Mth.DEG_TO_RAD)
-                }
-                state.hasPose(Pose.SLEEPING) -> {}
-                state.isUpsideDown -> {
-                    m.translate(0f, (state.boundingBoxHeight + 0.1f) / state.scale, 0f)
-                    m.rotateZ(PI.toFloat())
+            val sleeping = state.hasPose(Pose.SLEEPING)
+            m.identity()
+            // 寝ているときは、頭がベッドの頭の側に来るよう、ベッドの向きの逆へ（立ったときの目の高さ − 0.1）ずらす（LivingEntityRenderer.submit。大きさを掛ける前）
+            val bed = state.bedOrientation
+            if (sleeping && bed != null) {
+                val headOffset = state.eyeHeight - 0.1f
+                m.translate(-bed.stepX * headOffset, 0f, -bed.stepZ * headOffset)
+            }
+            m.scale(state.scale)
+            if (sleeping && state.deathTime <= 0f && !state.isAutoSpinAttack) {
+                // バニラは Ry(ベッドの向き)·Rz(90°)·Ry(270°) で横にする。アバターは +Z 向きなので、最後に Ry(180°) を足して Ry(ベッドの向き)·Rz(90°)·Ry(90°)。顔は上を向く
+                val angle = if (bed != null) sleepDirectionToRotation(bed) else bodyRot
+                m.rotateY(angle * Mth.DEG_TO_RAD).rotateZ(PI.toFloat() / 2f).rotateY(PI.toFloat() / 2f)
+            } else {
+                // バニラの Ry(180° − bodyRot) に最後の Ry(180°) を畳んだもの。寝ているときはバニラも体の向きを使わないので、Ry(180°) だけ
+                m.rotateY(if (sleeping) PI.toFloat() else -bodyRot * Mth.DEG_TO_RAD)
+                when {
+                    state.deathTime > 0f -> {
+                        val fall = min(sqrt((state.deathTime - 1f) / 20f * 1.6f), 1f)
+                        m.rotateZ(-fall * 90f * Mth.DEG_TO_RAD)
+                    }
+                    state.isAutoSpinAttack -> {
+                        m.rotateX((90f + state.xRot) * Mth.DEG_TO_RAD)
+                        m.rotateY(state.ageInTicks * -75f * Mth.DEG_TO_RAD)
+                    }
+                    state.isUpsideDown -> {
+                        m.translate(0f, (state.boundingBoxHeight + 0.1f) / state.scale, 0f)
+                        m.rotateZ(PI.toFloat())
+                    }
                 }
             }
             if (state.isFallFlying) {
@@ -126,6 +142,15 @@ class VanillaBody {
                 m.rotateX(-Mth.lerp(state.swimAmount, 0f, target) * Mth.DEG_TO_RAD)
                 if (state.isVisuallySwimming) m.translate(0f, -1f, -0.3f)
             }
+        }
+
+        /** ベッドの向きから、寝ている体の Y のまわりの角度（度。LivingEntityRenderer.sleepDirectionToRotation と同じ） */
+        fun sleepDirectionToRotation(direction: Direction): Float = when (direction) {
+            Direction.SOUTH -> 90f
+            Direction.WEST -> 0f
+            Direction.NORTH -> 270f
+            Direction.EAST -> 180f
+            else -> 0f
         }
     }
 }

@@ -62,7 +62,7 @@ import org.joml.Vector3f
  * 変換シェーダー（[ConvertedAvatar]）で描かないマテリアルは自前のシェーダー（[AvatarRenderTypes]）で描き、頂点の色にはマテリアルの番号を入れる。
  * シェーダーがその番号でマテリアルの値（[AvatarTextures.materials]）を読み、lilToon の影・バニラの光・光らない、のどれかで画素ごとに色を付ける
  *
- * 今は寝る姿勢（ベッド）、発光を扱わない。
+ * 寝る（ベッド）ときは、バニラと同じくベッドの向きに横にして置く（[VanillaBody]。手足は待機のモーションのまま）。今は発光を扱わない。
  */
 object AvatarRenderHook {
     /** フレームの番号。姿勢の計算を 1 フレームに 1 回にするのに使う */
