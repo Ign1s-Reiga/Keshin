@@ -55,7 +55,6 @@ object ActionMenuController {
     private fun rootPage() = RadialMenu.Page(
         "menu.keshin.root",
         listOf(
-            RadialMenu.Item("avatars", "menu.keshin.avatars", "avatar", page = ::avatarPage),
             RadialMenu.Item("height", "menu.keshin.height", "height", page = ::heightPage),
             RadialMenu.Item("expression", "menu.keshin.expression", "face", page = ::expressionPage),
             RadialMenu.Item("emote", "menu.keshin.emote", "emote", page = ::emotePage),
@@ -69,14 +68,6 @@ object ActionMenuController {
             RadialMenu.Item("close", "menu.keshin.close", "close", action = { menu.close() }),
         ),
     )
-
-    private fun avatarPage(): RadialMenu.Page {
-        // 区画が細くなりすぎないよう、「元のスキン」と合わせて 12 個まで
-        val entries = ClientAvatarManager.folder.list().take(RadialMenu.MAX_ITEMS - 1)
-        val items = entries.map { e -> RadialMenu.Item("avatar:${e.displayName}", LITERAL + e.displayName, "avatar", action = { ClientAvatarManager.select(e) }) } +
-            RadialMenu.Item("vanilla", "menu.keshin.vanilla_skin", "close", action = { ClientAvatarManager.select(null) })
-        return RadialMenu.Page("menu.keshin.avatars", items)
-    }
 
     /** 試し用の NPC（[TestNpc]）。avatars フォルダのアバターを選ぶと、それを着せて自分の前に出す */
     private fun npcPage(): RadialMenu.Page {

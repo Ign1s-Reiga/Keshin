@@ -20,7 +20,6 @@
   "message.keshin.npc_spawned": "試し用の NPC を出しました：%s（自分にだけ見えます）",
   "message.keshin.npc_removed": "試し用の NPC を消しました",
   "menu.keshin.root": "メニュー",
-  "menu.keshin.avatars": "アバター",
   "menu.keshin.height": "身長",
   "menu.keshin.mirror": "ミラー",
   "menu.keshin.camera": "カメラ",

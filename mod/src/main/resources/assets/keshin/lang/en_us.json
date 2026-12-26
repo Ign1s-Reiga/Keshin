@@ -20,7 +20,6 @@
   "message.keshin.npc_spawned": "Spawned a test NPC: %s (only you can see it)",
   "message.keshin.npc_removed": "Removed the test NPC",
   "menu.keshin.root": "Menu",
-  "menu.keshin.avatars": "Avatars",
   "menu.keshin.height": "Height",
   "menu.keshin.mirror": "Mirror",
   "menu.keshin.camera": "Camera",
