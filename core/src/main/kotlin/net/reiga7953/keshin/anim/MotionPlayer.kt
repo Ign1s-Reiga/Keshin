@@ -24,6 +24,8 @@ data class MotionInput(
     val headPitchDeg: Float = 0f,
     val crouching: Boolean = false,
     val sitting: Boolean = false,
+    /** ベッドで寝ている（体はバニラと同じく横にして置く）。寝るモーションにし、頭の向き（[headYawDeg]・[headPitchDeg]）は使わない */
+    val sleeping: Boolean = false,
     val sprinting: Boolean = false,
     val onGround: Boolean = true,
     /** 地面に立っていなくても体が支えられている（水の中・はしご・エリトラ）。跳ぶ・落ちる・飛ぶのモーションにしない */
@@ -117,7 +119,7 @@ class MotionPlayer(
      * 自分が飛んでいるとき、または離れてから [FALL_DELAY] 秒たっても跳ぶ・落ちるとみなしていないときは、宙に浮いているとする。
      */
     private fun updateAir(input: MotionInput, dt: Float) {
-        if (input.onGround || input.supported || input.sitting) {
+        if (input.onGround || input.supported || input.sitting || input.sleeping) {
             airborne = false
             floating = false
             airTime = 0f
@@ -148,6 +150,7 @@ class MotionPlayer(
         targets.fill(0f)
         val amount = input.limbSwingAmount.coerceIn(0f, 1f)
         when {
+            input.sleeping -> targets[MotionSlot.SLEEP.ordinal] = 1f
             input.sitting -> targets[MotionSlot.SIT.ordinal] = 1f
             airborne -> {
                 val up = (input.verticalSpeed / JUMP_FALL_SPAN + 0.5f).coerceIn(0f, 1f)
@@ -243,8 +246,9 @@ class MotionPlayer(
             hz += sample[2] * w
         }
 
-        // 親から順にモデル空間の回転へ。アバターに無い骨の回転も、ここで子の骨へ持ち越される
-        val look = Quat.axisAngle(Y, input.headYawDeg.coerceIn(-85f, 85f) * TO_RAD) * Quat.axisAngle(X, input.headPitchDeg.coerceIn(-80f, 80f) * TO_RAD)
+        // 親から順にモデル空間の回転へ。アバターに無い骨の回転も、ここで子の骨へ持ち越される。
+        // 寝ているときは頭の向きを重ねない（横向きの体では、モデル空間の X のまわりの回転が頭の上下にならない）
+        val look = if (input.sleeping) Quat.IDENTITY else Quat.axisAngle(Y, input.headYawDeg.coerceIn(-85f, 85f) * TO_RAD) * Quat.axisAngle(X, input.headPitchDeg.coerceIn(-80f, 80f) * TO_RAD)
         val half = Quat.slerp(Quat.IDENTITY, look, 0.5f)
         val attack = input.attackProgress.coerceIn(0f, 1f)
         val swing = if (attack > 0f) Quat.axisAngle(X, -sin(attack * PI.toFloat()) * ATTACK_SWING) else null

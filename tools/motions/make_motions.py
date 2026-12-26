@@ -575,6 +575,47 @@ def sit(t):
     return b, [0.0, SIT_DROP, 0.0]
 
 
+# ---- 寝る --------------------------------------------------------------------------------------
+
+# 体の置き方（ベッドの向きに仰向けで横にする）は mod がバニラと同じ式で決める（設計書「体の回し方」）。横にしたモデルでは +Y が頭の側、+Z が上。
+# このモーションは、腰の y の回転で右の側面を下（横にしたモデルの −Z）へ向けて横向きにし、少し丸める。
+# 腰の x（前後の傾き）は、横向きにしたあとではモデルの X が体の前後の軸になって横への傾きになるので使わず、丸まりは背骨・胸・首・頭の曲げで作る
+# 体の高さ（下になった肩・腰・頭がベッドの上の面に着くところ）はアバターの体つきで違うので、モーションでは決めず、
+# mod が描くときに、胴と頭・腕と脚の付け根のいちばん低いところを測ってベッドの上の面に合わせる
+SLEEP_ROLL = -90.0
+
+# 腕と脚を体の前へ出す分、体を背中の側（横にしたモデルの +X）へずらして、ベッドの幅の真ん中に置く（脚の長さを 1 とする）
+SLEEP_SHIFT = 0.1
+
+# 丸まり方（度）。上になる左の腕と脚は前へ出して内へ寄せ、下になる右の腕と脚は外へ少し開いて、どちらもベッドの側へ下ろす
+SLEEP = {
+    "spine": 10.0, "chest": 8.0, "sag": 1.5, "neck": 8.0, "tilt": -3.0, "protract": 8.0,
+    "top_thigh": 70.0, "top_knee": 85.0, "top_adduct": 20.0, "bottom_thigh": 40.0, "bottom_knee": 70.0, "bottom_abduct": 2.0,
+    "top_swing": -55.0, "top_adduct_arm": 40.0, "top_elbow": 100.0, "bottom_swing": -80.0, "bottom_abduct_arm": 8.0, "bottom_elbow": 100.0,
+}
+
+
+def sleep(t):
+    """ベッドで右を下にして横向きに寝る。4 秒で 1 回息をする"""
+    c = SLEEP
+    b = empty()
+    breath = math.sin(2 * math.pi * t / 4)
+    b["hips"] = [0.0, SLEEP_ROLL, 0.0]
+    # 背骨は前へ丸め、下（右。正の z）へ少したわませて、肩もベッドへ下ろす
+    b["spine"] = [c["spine"], 0.0, c["sag"]]
+    b["chest"] = [c["chest"] - breath, 0.0, c["sag"]]
+    # 少しうつむく。z は下（右）へ傾ける向きが正で、背骨のたわみで下がりすぎる頭を少し戻す
+    b["neck"] = [c["neck"] / 2, 0.0, c["tilt"] / 2]
+    b["head"] = [c["neck"] / 2, 0.0, c["tilt"] / 2]
+    # 足首は力を抜いて少し伸ばす
+    set_leg(b, "left", c["top_thigh"], c["top_knee"], -15, abduct=-c["top_adduct"])
+    set_leg(b, "right", c["bottom_thigh"], c["bottom_knee"], -15, abduct=c["bottom_abduct"])
+    # 下の右腕は顔の前へ出して肘を曲げ、上の左腕は胸の前で下へ寄せる
+    set_arm(b, "right", c["bottom_swing"], 90 - c["bottom_abduct_arm"], c["bottom_elbow"], shoulder_back=-c["protract"])
+    set_arm(b, "left", c["top_swing"], 90 + c["top_adduct_arm"], c["top_elbow"] + breath, shoulder_back=-c["protract"])
+    return b, [SLEEP_SHIFT, 0.0, 0.0]
+
+
 # ---- 書き出し ------------------------------------------------------------------------------------
 
 def feet_under(bones):
@@ -588,7 +629,7 @@ def build(name, fn, times, mode, length=None, loop=False):
     [fn] を [times] で切ってキーにする。[mode] は腰の高さの決め方:
     "ground" は低いほうの足を地面に着け、足首が腰の真下（立っているときと同じ所）に来るよう腰を前後にずらす、
     "above" は足が地面より下に出ないところまで上げる（宙にいる姿勢。跳んだ直後や着く直前に地面へめり込まないように）、
-    "keep" は fn のずれのまま
+    "keep" は fn のずれのまま、"lying" は fn のずれのままで、足と地面を比べない（横になった姿勢）
     """
     poses = [fn(t) for t in times]
     hips = []
@@ -599,7 +640,8 @@ def build(name, fn, times, mode, length=None, loop=False):
             hips.append([off[0], max(off[1], ground(b)), off[2]])
         else:
             hips.append(list(off))
-    check(name, poses, hips, mode)
+    if mode != "lying":
+        check(name, poses, hips, mode)
     doc = {"format": "keshin-motion", "version": 1, "name": name, "length": length}
     if loop:
         doc["loop"] = True
@@ -664,6 +706,7 @@ def main():
         build("jump", jump, [0.0], "above", length=1.0),
         build("fall", fall, [0.0], "above", length=1.0),
         build("sit", sit, [k * 0.5 for k in range(8)], "keep", length=4.0, loop=True),
+        build("sleep", sleep, [k * 0.5 for k in range(8)], "lying", length=4.0, loop=True),
     ]
     for d in docs:
         write(d)

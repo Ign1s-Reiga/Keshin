@@ -35,6 +35,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.util.Mth
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.entity.HumanoidArm
+import net.minecraft.world.entity.Pose
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.item.ItemDisplayContext
 import net.minecraft.world.item.SwingAnimationType
@@ -62,7 +63,8 @@ import org.joml.Vector3f
  * 変換シェーダー（[ConvertedAvatar]）で描かないマテリアルは自前のシェーダー（[AvatarRenderTypes]）で描き、頂点の色にはマテリアルの番号を入れる。
  * シェーダーがその番号でマテリアルの値（[AvatarTextures.materials]）を読み、lilToon の影・バニラの光・光らない、のどれかで画素ごとに色を付ける
  *
- * 寝る（ベッド）ときは、バニラと同じくベッドの向きに横にして置く（[VanillaBody]。手足は待機のモーションのまま）。今は発光を扱わない。
+ * 寝る（ベッド）ときは、バニラと同じくベッドの向きに横にして置き（[VanillaBody]）、寝るモーションで右を下にした横向きで少し丸まる。
+ * 体の高さは、描いた姿勢の胴と頭・腕と脚の付け根のいちばん低いところがベッドの上の面に来るよう、毎フレーム測って合わせる（[pose]）。今は発光を扱わない。
  */
 object AvatarRenderHook {
     /** フレームの番号。姿勢の計算を 1 フレームに 1 回にするのに使う */
@@ -379,6 +381,8 @@ object AvatarRenderHook {
         // 近くの人の手と指を揺れものに当てる
         HandContacts.beforeUpdate(player.uuid, avatar, where)
         avatar.driver.update(motionInput(avatar, player, partialTick), builtins(player), dt, where)
+        // ベッドで横になっているときは、体がベッドの上の面に着く高さを、いま変形した姿勢で測り直す（体つきで違うため）
+        avatar.vanilla.fitToBed(HeightScale.avatarRenderScaleForEye(avatar.eyeHeight), avatar.driver::lowestTrunk)
         HandContacts.afterUpdate(avatar, where)
         // 掴んでいる揺れものを囲む箱を、動かしたあとの位置で作る
         SpringGrabs.afterUpdate(player.uuid, avatar, where)
@@ -427,6 +431,7 @@ object AvatarRenderHook {
             headPitchDeg = avatar.vanilla.headPitchDeg.takeUnless { it.isNaN() } ?: player.getViewXRot(partialTick),
             crouching = player.isCrouching,
             sitting = player.isPassenger,
+            sleeping = player.hasPose(Pose.SLEEPING),
             sprinting = player.isSprinting,
             onGround = player.onGround(),
             supported = player.isInWater || player.onClimbable() || player.isFallFlying,

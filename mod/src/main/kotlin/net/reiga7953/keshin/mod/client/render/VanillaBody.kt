@@ -24,7 +24,8 @@ import kotlin.math.sqrt
  *
  * 体の置き方（[body]）は、バニラの LivingEntityRenderer・AvatarRenderer の setupRotations の式を写したもの（設計書「体の回し方」）。
  * バニラはモデルを −Z 向きに作って Y のまわりに 180° 回してから置くが、アバターは +Z 向きなので、その 180° を挟んだ形に直してある
- * （X と Z のまわりの回転は逆向き、ずらしは X と Z が逆）。寝る姿勢（ベッド）もバニラと同じく、ベッドの向きに横にして置く（手足は待機のまま）。
+ * （X と Z のまわりの回転は逆向き、ずらしは X と Z が逆）。寝る（ベッド）ときもバニラと同じく、ベッドの向きに仰向けで横にして置き、
+ * 寝るモーション（右を下にした横向き）で横向きにする。体の高さは、胴と頭・腕と脚の付け根のいちばん低いところがベッドの上の面に来るようずらす（[bedLift]）。
  *
  * 手足の角度は、描画に使うものとは別のプレイヤーのモデルに、同じ描画状態で HumanoidModel.setupAnim を計算させて読む
  * （物を使うあいだの腕の形は、Mod が足したものも含めてそこで決まる）。
@@ -55,8 +56,21 @@ class VanillaBody {
     var headPitchDeg = Float.NaN
         private set
 
+    /** ベッドで横になっている（寝ていて、ベッドの向きが分かり、倒れても激流で回ってもいない）。[body] に [bedLift] を入れる */
+    var inBed = false
+        private set
+
+    /**
+     * ベッドで横になっているあいだ、体をベッドの上の面に着けるため上へずらす量（ブロック。下へなら負）。
+     * 描いた姿勢から測って決め（[fitToBed]）、次に [read] するときから [body] に入れる。横になっていなければ 0
+     */
+    var bedLift = 0f
+        private set
+
     fun read(state: AvatarRenderState) {
-        bodyMatrix(state, body)
+        inBed = state.hasPose(Pose.SLEEPING) && state.bedOrientation != null && state.deathTime <= 0f && !state.isAutoSpinAttack
+        if (!inBed) bedLift = 0f
+        bodyMatrix(state, body, bedLift)
         hasBody = true
         rightArm = null
         leftArm = null
@@ -81,6 +95,18 @@ class VanillaBody {
     }
 
     /**
+     * ベッドで横になっているとき、変形した姿勢から [bedLift] を測り直す。
+     * [lowest] はモデルの空間の向き (dx, dy, dz) との内積がいちばん小さい頂点の値（胴と頭・腕と脚の付け根。[net.reiga7953.keshin.avatar.AvatarDriver.lowestTrunk]）、
+     * [scale] はアバターを描く倍率（[AvatarRenderHook.applyModelTransform] で [body] のあとに掛けるもの）。
+     * 描くときの点の高さは body·(scale·p) の y なので、body の 2 行目 × scale の向きに測る。body には今のずらしが入っているので、それを引いてからベッドの上の面に合わせる
+     */
+    fun fitToBed(scale: Float, lowest: (Float, Float, Float) -> Float) {
+        if (!inBed) return
+        val low = lowest(body.m01() * scale, body.m11() * scale, body.m21() * scale)
+        if (!low.isNaN()) bedLift = BED_TOP - (low + body.m31() - bedLift)
+    }
+
+    /**
      * 描画状態を読む前（フェイスミラーが先に姿勢を計算するときの最初のフレーム）は、体の向きだけで置く
      */
     fun body(player: Player, partialTick: Float): Matrix4f {
@@ -98,18 +124,27 @@ class VanillaBody {
 
         fun angles(part: ModelPart, weight: Float): LimbAngles? = if (weight <= 0f) null else LimbAngles(part.xRot, part.yRot, part.zRot, weight)
 
-        /** バニラの setupRotations（LivingEntityRenderer の後に AvatarRenderer が足す分）を、アバターの向きに直して [m] に入れる */
-        fun bodyMatrix(state: AvatarRenderState, m: Matrix4f) {
+        /**
+         * 寝ているプレイヤーの位置（ベッドのブロックの底から 0.6875 上。LivingEntity.setPosToBed）から見た、ベッドの上の面（9/16。BedBlock の形）の高さ
+         */
+        const val BED_TOP = 9f / 16f - 0.6875f
+
+        /**
+         * バニラの setupRotations（LivingEntityRenderer の後に AvatarRenderer が足す分）を、アバターの向きに直して [m] に入れる。
+         * [bedLift] はベッドで横になっているとき体を上へずらす量（[VanillaBody.bedLift]）
+         */
+        fun bodyMatrix(state: AvatarRenderState, m: Matrix4f, bedLift: Float = 0f) {
             var bodyRot = state.bodyRot
             // 凍えて震える
             if (state.isFullyFrozen) bodyRot += (cos(floor(state.ageInTicks) * 3.25) * PI * 0.4).toFloat()
             val sleeping = state.hasPose(Pose.SLEEPING)
             m.identity()
-            // 寝ているときは、頭がベッドの頭の側に来るよう、ベッドの向きの逆へ（立ったときの目の高さ − 0.1）ずらす（LivingEntityRenderer.submit。大きさを掛ける前）
+            // 寝ているときは、頭がベッドの頭の側に来るよう、ベッドの向きの逆へ（立ったときの目の高さ − 0.1）ずらす（LivingEntityRenderer.submit。大きさを掛ける前）。
+            // 上へは、体をベッドの上の面に着ける分（bedLift）だけずらす
             val bed = state.bedOrientation
             if (sleeping && bed != null) {
                 val headOffset = state.eyeHeight - 0.1f
-                m.translate(-bed.stepX * headOffset, 0f, -bed.stepZ * headOffset)
+                m.translate(-bed.stepX * headOffset, bedLift, -bed.stepZ * headOffset)
             }
             m.scale(state.scale)
             if (sleeping && state.deathTime <= 0f && !state.isAutoSpinAttack) {

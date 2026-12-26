@@ -199,6 +199,24 @@ class SkinnedAvatar(val avatar: Avatar) {
         }
     }
 
+    /**
+     * [skinAll] の結果のうち、[vertices]（プリミティブごとの頂点の番号。[BodyParts.trunk] など）の頂点で、(dx, dy, dz) との内積のいちばん小さい値（モデルの空間）。
+     * 隠れているプリミティブは見ない。頂点が 1 つも無ければ NaN
+     */
+    fun lowest(vertices: Array<IntArray>, dx: Float, dy: Float, dz: Float): Float {
+        var low = Float.POSITIVE_INFINITY
+        for (p in vertices.indices) {
+            if (p >= primitives.size || !primitiveVisible(p)) continue
+            val pos = posBuf[p]
+            for (v in vertices[p]) {
+                val o = v * 3
+                val d = pos[o] * dx + pos[o + 1] * dy + pos[o + 2] * dz
+                if (d < low) low = d
+            }
+        }
+        return if (low == Float.POSITIVE_INFINITY) Float.NaN else low
+    }
+
     /** [skinAll] の結果のうち、プリミティブ 1 つの三角形を書き出す。マテリアルの差し替えは呼ぶ側で選ぶ */
     fun emitPrimitive(primitive: Int, sink: VertexSink) {
         if (!primitiveVisible(primitive)) return

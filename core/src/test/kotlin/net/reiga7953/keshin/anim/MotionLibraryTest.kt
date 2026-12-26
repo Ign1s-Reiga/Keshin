@@ -32,7 +32,7 @@ class MotionLibraryTest {
             assertTrue(m.hips != null, "$slot: hips")
         }
         for (slot in listOf(MotionSlot.WALK, MotionSlot.RUN, MotionSlot.CROUCH_WALK)) assertTrue(motion(slot).cycle, "$slot")
-        for (slot in listOf(MotionSlot.IDLE, MotionSlot.CROUCH_IDLE, MotionSlot.SIT)) assertTrue(!motion(slot).cycle && motion(slot).loop, "$slot")
+        for (slot in listOf(MotionSlot.IDLE, MotionSlot.CROUCH_IDLE, MotionSlot.SIT, MotionSlot.SLEEP)) assertTrue(!motion(slot).cycle && motion(slot).loop, "$slot")
         assertFalse(motion(MotionSlot.JUMP).loop)
     }
 

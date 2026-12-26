@@ -10,8 +10,8 @@ private fun vanillaCycles(perTick: Float): Float = (perTick * 20.0 * 0.6662 / (2
 enum class MotionSlot(
     /** 同梱するファイルの名前。同梱しないものは null */
     val file: String?,
-    /** motions.json での状態の名前 */
-    val key: String,
+    /** motions.json での状態の名前。アバターが持てない状態（寝る）は null */
+    val key: String?,
     /**
      * 足の運びの時計で進める（cycle の）状態だけ: その状態のふつうの速さでの、バニラの脚の振りの周期の速さ（1 秒あたり）。
      * 歩きは limbSwing が 1 tick に 0.86、ダッシュは 1、しゃがみ歩きは 0.26 進む
@@ -27,6 +27,9 @@ enum class MotionSlot(
     FALL("fall", "fall"),
     SIT("sit", "sit"),
     FLY(null, "fly"),
+
+    /** ベッドで寝る。VRChat には無い状態なので、いつも同梱のものを使う */
+    SLEEP("sleep", null),
 }
 
 /**
@@ -51,7 +54,7 @@ class MotionLibrary(private val tracks: List<MotionTrack?>) {
      */
     fun withAvatar(motions: AvatarMotions, rig: HumanoidRig): MotionLibrary {
         if (motions.motions.isEmpty()) return this
-        return MotionLibrary(MotionSlot.entries.map { s -> motions[s.key]?.let { AvatarMotionTrack.of(it, motions.fps, s, rig, tracks[s.ordinal]?.cadence) } ?: tracks[s.ordinal] })
+        return MotionLibrary(MotionSlot.entries.map { s -> s.key?.let { motions[it] }?.let { AvatarMotionTrack.of(it, motions.fps, s, rig, tracks[s.ordinal]?.cadence) } ?: tracks[s.ordinal] })
     }
 
     companion object {

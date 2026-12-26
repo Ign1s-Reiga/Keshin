@@ -13,6 +13,7 @@ import net.reiga7953.keshin.anim.MotionSlot
 import net.reiga7953.keshin.constraint.ConstraintSolver
 import net.reiga7953.keshin.gimmick.GimmickRuntime
 import net.reiga7953.keshin.model.Avatar
+import net.reiga7953.keshin.skin.BodyParts
 import net.reiga7953.keshin.skin.SkinnedAvatar
 import net.reiga7953.keshin.spring.Placement
 import net.reiga7953.keshin.spring.SpringSimulator
@@ -34,7 +35,7 @@ data class BuiltinInput(
 /**
  * 1 体のアバターの毎フレームの処理をまとめる。
  *
- * 1. 体のモーション（状態に合わせて同梱のモーションを混ぜ、頭の向きと腕振りを重ねる）。しゃがんでいて寝姿勢があれば、体全体を寝姿勢にする
+ * 1. 体のモーション（状態に合わせて同梱のモーションを混ぜ、頭の向きと腕振りを重ねる。ベッドで寝ているときは右を下にした横向き）。しゃがんでいて寝姿勢があれば、体全体を寝姿勢にする
  * 2. 体のエモート（手を振るなど）で一部のボーンを上書き
  * 3. 手の形（ジェスチャーと持ち物に合わせて指の骨を上書き。手の形を持つアバターだけ）
  * 4. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
@@ -168,6 +169,15 @@ class AvatarDriver(val avatar: Avatar) {
 
     /** プリミティブ（通し番号）を描くときのマテリアル（ギミックで差し替えられていればそちら） */
     fun materialOf(primitive: Int): Int = gimmicks.primitiveMaterial(primitive)
+
+    /** 頂点ごとの体の部位。横になった体の高さを測るときに初めて作る */
+    val bodyParts: BodyParts by lazy(LazyThreadSafetyMode.NONE) { BodyParts(avatar) }
+
+    /**
+     * 変形した頂点のうち、胴と頭・腕と脚の付け根（[BodyParts.trunk]。髪やスカートなど揺れもので動くところを除く）の、(dx, dy, dz) との内積のいちばん小さい値（モデルの空間）。
+     * 横になった体をベッドの上の面に着けるのに使い、[update] で頂点を変形したあとに呼ぶ。測る頂点が無ければ NaN
+     */
+    fun lowestTrunk(dx: Float, dy: Float, dz: Float): Float = skinned.lowest(bodyParts.trunk, dx, dy, dz)
 
     companion object {
         const val IS_LOCAL = "IsLocal"

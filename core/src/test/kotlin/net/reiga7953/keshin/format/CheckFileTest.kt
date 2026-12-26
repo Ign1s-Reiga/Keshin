@@ -635,7 +635,8 @@ class CheckFileTest {
             MotionSlot.FLY to MotionInput(onGround = false, flying = true),
         )
         for ((slot, input) in inputs) {
-            if (a.motions[slot.key] == null) continue
+            val key = slot.key ?: continue
+            if (a.motions[key] == null) continue
             val skinner = Skinner(a)
             val rig = HumanoidRig(a, skinner)
             skinner.update()

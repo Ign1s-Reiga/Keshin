@@ -299,4 +299,48 @@ class MotionPlayerTest {
         assertFalse(r.player.floating)
         assertFalse(r.player.airborne)
     }
+
+    /**
+     * 寝ているときは、右を下にした横向きで少し丸まる（体を横にする置き方は Mod。横にしたモデルでは +Z が上なので、右の側面は −Z、顔は −X を向く）。
+     * 頭の向きは使わず、宙にいても跳ぶ・落ちるにしない
+     */
+    @Test
+    fun sleepingLiesOnTheRightSideCurledUp() {
+        val r = Rigged(TestAvatars.humanoid(eyes = true))
+        repeat(30) { r.step(MotionInput(sleeping = true, headYawDeg = 60f, headPitchDeg = 30f)) }
+        assertEquals(1f, r.player.weight(MotionSlot.SLEEP), 1e-3f)
+        val across = r.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.RIGHT_UPPER_ARM)
+        assertTrue(across.z < -0.95f, "the right shoulder is below the left: $across")
+        val hips = r.dir(HumanBone.LEFT_UPPER_LEG, HumanBone.RIGHT_UPPER_LEG)
+        assertTrue(hips.z < -0.95f, "the right hip is below the left: $hips")
+        val legs = listOf(
+            Triple(HumanBone.LEFT_UPPER_LEG, HumanBone.LEFT_LOWER_LEG, HumanBone.LEFT_FOOT),
+            Triple(HumanBone.RIGHT_UPPER_LEG, HumanBone.RIGHT_LOWER_LEG, HumanBone.RIGHT_FOOT),
+        )
+        for ((thigh, knee, foot) in legs) {
+            assertTrue(r.dir(thigh, knee).x < -0.5f, "$thigh: the thigh comes forward (toward the face, −X)")
+            assertTrue(r.bend(thigh, knee, foot) > 60.0, "$thigh: the knee bends")
+        }
+        // 上（左）の脚は下（右）の脚より前へ出る
+        assertTrue(r.pos(HumanBone.LEFT_LOWER_LEG).x < r.pos(HumanBone.RIGHT_LOWER_LEG).x - 0.05f)
+        // 肘を曲げて、両手は胸より前（−X）
+        val arms = listOf(
+            Triple(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND),
+            Triple(HumanBone.RIGHT_UPPER_ARM, HumanBone.RIGHT_LOWER_ARM, HumanBone.RIGHT_HAND),
+        )
+        for ((upper, lower, hand) in arms) {
+            assertTrue(r.bend(upper, lower, hand) > 80.0, "$upper: the elbow bends")
+            assertTrue(r.pos(hand).x < r.pos(HumanBone.CHEST).x - 0.1f, "$upper: the hand is in front of the chest")
+        }
+
+        // 頭の向きを入れても入れなくても、目の位置は同じ
+        val still = Rigged(TestAvatars.humanoid(eyes = true))
+        repeat(30) { still.step(MotionInput(sleeping = true)) }
+        assertNear(still.pos(HumanBone.LEFT_EYE), r.pos(HumanBone.LEFT_EYE))
+
+        r.step(MotionInput(sleeping = true, onGround = false, verticalSpeed = -8f))
+        repeat(30) { r.step(MotionInput(sleeping = true, onGround = false, verticalSpeed = -8f)) }
+        assertFalse(r.player.airborne)
+        assertEquals(1f, r.player.weight(MotionSlot.SLEEP), 1e-3f)
+    }
 }
