@@ -58,6 +58,7 @@ object KeshinClientConfig {
         .comment(
             "画面の縁のギザギザを、描き終えた画面に掛ける後処理（FXAA）でなめらかにする。",
             "アバターだけでなく画面全体に効くので、ブロックのドット絵の色の境目も少しぼやける。",
+            "ActionMenu の「設定」からも切り替えられる。",
         )
         .define("fxaa", true)
 
@@ -65,6 +66,7 @@ object KeshinClientConfig {
         .comment(
             "ほかの人のアバターを、持ち主が選んでいれば変換シェーダー（書き出しのときにアバターのシェーダーを変換したもの）で描く。",
             "オフにすると、ほかの人のアバターはいつも Mod 独自のシェーダーで描く。変換シェーダーはパイプラインとテクスチャが増えるぶん重い。",
+            "ActionMenu の「設定」からも切り替えられる。",
         )
         .define("convertedShadersForOthers", false)
 
@@ -72,7 +74,7 @@ object KeshinClientConfig {
         .comment(
             "鏡（壁ミラーとパーソナルミラー）に、プレイヤーだけでなく空と地形も映す（HQ）。",
             "鏡が見えている間はワールドをもう 1 回描くので重くなる。オフにすると、鏡の前のプレイヤーだけを単色の背景に映す（LQ）。",
-            "ActionMenu の「ミラー」からも切り替えられる。",
+            "ActionMenu の「ミラー」と「設定」からも切り替えられる。",
         )
         .define("hqMirror", true)
 

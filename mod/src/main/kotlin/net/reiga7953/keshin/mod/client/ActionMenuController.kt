@@ -3,6 +3,7 @@ package net.reiga7953.keshin.mod.client
 import net.reiga7953.keshin.anim.BodyEmote
 import net.reiga7953.keshin.avatar.AvatarDriver
 import net.reiga7953.keshin.menu.Puppets
+import net.reiga7953.keshin.mod.KeshinMod
 import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
 import net.reiga7953.keshin.mod.client.mirror.MirrorPass
@@ -12,10 +13,14 @@ import net.reiga7953.keshin.model.ControlType
 import net.reiga7953.keshin.model.MenuControl
 import net.reiga7953.keshin.mod.network.HeightRequestC2S
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 import net.neoforged.bus.api.IEventBus
+import net.neoforged.fml.ModList
+import net.neoforged.neoforge.client.gui.ConfigurationScreen
 import net.neoforged.neoforge.client.event.CalculatePlayerTurnEvent
 import net.neoforged.neoforge.client.event.InputEvent
+import net.neoforged.neoforge.common.ModConfigSpec
 
 /**
  * R キーで円形メニューを開閉する（VRChat のデスクトップ版と同じトグル式）。
@@ -64,7 +69,7 @@ object ActionMenuController {
             RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", page = ::mirrorPage),
             RadialMenu.Item("npc", "menu.keshin.npc", "avatar", page = ::npcPage),
             RadialMenu.Item("camera", "menu.keshin.camera", "camera", action = { menu.close(); PhotoCamera.open() }),
-            RadialMenu.Item("settings", "menu.keshin.settings", "settings", action = { notYet() }),
+            RadialMenu.Item("settings", "menu.keshin.settings", "settings", page = ::settingsPage),
             RadialMenu.Item("close", "menu.keshin.close", "close", action = { menu.close() }),
         ),
     )
@@ -227,8 +232,51 @@ object ActionMenuController {
     private fun messagePage(title: String, message: String) =
         RadialMenu.Page(title, listOf(RadialMenu.Item("message", message, "close")))
 
-    private fun notYet() {
-        ClientAvatarManager.toast("message.keshin.not_yet")
+    /**
+     * 設定。クライアント設定（[KeshinClientConfig]）のうち切り替えるとすぐ効くもの（画面の FXAA・ほかの人の変換シェーダー・鏡に空と地形も映す）を切り替え、設定のファイルにも書く。
+     * 「すべての設定」は NeoForge の設定画面（Mod 一覧の「設定」と同じ）を開く。P2P やテクスチャの上限のように、つなぎ直しや読み直しで効くものはそこで変える。メニューは開いたまま
+     */
+    private fun settingsPage() = RadialMenu.Page(
+        "menu.keshin.settings",
+        listOf(
+            RadialMenu.Item(
+                "settings:fxaa", "menu.keshin.setting_fxaa", "settings",
+                action = { toggle(KeshinClientConfig.FXAA, KeshinClientConfig.fxaa(), "message.keshin.setting_fxaa") }, active = { KeshinClientConfig.fxaa() },
+            ),
+            RadialMenu.Item(
+                "settings:converted", "menu.keshin.setting_converted", "settings",
+                action = { toggle(KeshinClientConfig.CONVERTED_FOR_OTHERS, KeshinClientConfig.convertedForOthers(), "message.keshin.setting_converted") },
+                active = { KeshinClientConfig.convertedForOthers() },
+            ),
+            RadialMenu.Item("settings:mirror_hq", "menu.keshin.mirror_hq", "mirror", action = { MirrorPass.toggleQuality() }, active = { MirrorPass.enabled() }),
+            RadialMenu.Item("settings:all", "menu.keshin.setting_all", "settings", action = { menu.close(); openSettingsScreen() }),
+        ),
+    )
+
+    /** 設定 [value]（今は [current]）を切り替えて設定のファイルに書き、[message] に "_on" か "_off" を付けた知らせを出す */
+    private fun toggle(value: ModConfigSpec.BooleanValue, current: Boolean, message: String) {
+        val on = !current
+        runCatching {
+            value.set(on)
+            value.save()
+        }.onFailure { e -> KeshinMod.LOGGER.warn("設定を書けませんでした: {}", e.toString()) }
+        ClientAvatarManager.toast(message + if (on) "_on" else "_off")
+    }
+
+    /** NeoForge の設定画面を開く。閉じると、戻り先の [BackToGame] がすぐ閉じてゲームに戻る */
+    private fun openSettingsScreen() {
+        val container = ModList.get().getModContainerById(KeshinMod.MOD_ID).orElse(null) ?: return
+        Minecraft.getInstance().gui.setScreen(ConfigurationScreen(container, BackToGame()))
+    }
+
+    /**
+     * 設定画面の戻り先。開かれたらすぐ画面を閉じてゲームに戻る（設定画面の戻り先は null にできないため）。
+     * Gui.setScreen は added → マウスを放す → init の順に呼ぶので、added で閉じると、そのあとでマウスが放されたままゲームに戻る。init で閉じれば、マウスを放したあとで掴み直す
+     */
+    private class BackToGame : Screen(Component.empty()) {
+        override fun init() {
+            Minecraft.getInstance().gui.setScreen(null)
+        }
     }
 
     fun label(item: RadialMenu.Item): Component =
