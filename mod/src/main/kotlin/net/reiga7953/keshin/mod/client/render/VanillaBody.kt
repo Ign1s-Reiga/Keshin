@@ -1,6 +1,7 @@
 package net.reiga7953.keshin.mod.client.render
 
 import net.reiga7953.keshin.anim.LimbAngles
+import net.reiga7953.keshin.avatar.AvatarDriver
 import net.minecraft.client.Minecraft
 import net.minecraft.client.model.HumanoidModel
 import net.minecraft.client.model.geom.ModelLayers
@@ -9,6 +10,7 @@ import net.minecraft.client.model.player.PlayerModel
 import net.minecraft.client.renderer.entity.state.AvatarRenderState
 import net.minecraft.core.Direction
 import net.minecraft.util.Mth
+import net.minecraft.world.entity.Avatar
 import net.minecraft.world.entity.Pose
 import net.minecraft.world.entity.player.Player
 import org.joml.Matrix4f
@@ -25,7 +27,12 @@ import kotlin.math.sqrt
  * 体の置き方（[body]）は、バニラの LivingEntityRenderer・AvatarRenderer の setupRotations の式を写したもの（設計書「体の回し方」）。
  * バニラはモデルを −Z 向きに作って Y のまわりに 180° 回してから置くが、アバターは +Z 向きなので、その 180° を挟んだ形に直してある
  * （X と Z のまわりの回転は逆向き、ずらしは X と Z が逆）。寝る（ベッド）ときもバニラと同じく、ベッドの向きに仰向けで横にして置き、
- * 寝るモーション（右を下にした横向き）で横向きにする。体の高さは、胴と頭・腕と脚の付け根のいちばん低いところがベッドの上の面に来るようずらす（[bedLift]）。
+ * 寝るモーション（右を下にした横向き）で横向きにする。
+ *
+ * 体を面に着ける置き方（[contact]）では、体の高さを描いた姿勢から測って上下にずらす（[lift]・[fit]）。体つきで着く高さが違うため:
+ * - ベッド: 胴と頭・腕と脚の付け根のいちばん低いところを、ベッドの上の面に合わせる
+ * - 乗り物・動物: 腰のいちばん低いところ（尻と股）を、プレイヤーの乗る点（足元から 0.6 × 大きさ上。Avatar.DEFAULT_VEHICLE_ATTACHMENT）に合わせる。
+ *   乗る点は乗り物の座面（馬なら背中の上の面）で、バニラのプレイヤーも前へ出した脚の裏がそこに着く
  *
  * 手足の角度は、描画に使うものとは別のプレイヤーのモデルに、同じ描画状態で HumanoidModel.setupAnim を計算させて読む
  * （物を使うあいだの腕の形は、Mod が足したものも含めてそこで決まる）。
@@ -56,21 +63,40 @@ class VanillaBody {
     var headPitchDeg = Float.NaN
         private set
 
-    /** ベッドで横になっている（寝ていて、ベッドの向きが分かり、倒れても激流で回ってもいない）。[body] に [bedLift] を入れる */
-    var inBed = false
+    /** 体を着ける面。[body] に [lift] を入れる */
+    enum class Contact {
+        NONE,
+
+        /** ベッドで横になっている（寝ていて、ベッドの向きが分かり、倒れても激流で回ってもいない） */
+        BED,
+
+        /** 乗り物か動物に乗っている */
+        SEAT,
+    }
+
+    var contact = Contact.NONE
         private set
 
+    /** [contact] の面の高さ（足元からのブロック）。ベッドは [BED_TOP]、乗り物は乗る点 */
+    private var surface = 0f
+
     /**
-     * ベッドで横になっているあいだ、体をベッドの上の面に着けるため上へずらす量（ブロック。下へなら負）。
-     * 描いた姿勢から測って決め（[fitToBed]）、次に [read] するときから [body] に入れる。横になっていなければ 0
+     * 体を [contact] の面に着けるため上へずらす量（ブロック。下へなら負）。
+     * 描いた姿勢から測って決め（[fit]）、次に [read] するときから [body] に入れる。面が変わると 0 から測り直す
      */
-    var bedLift = 0f
+    var lift = 0f
         private set
 
     fun read(state: AvatarRenderState) {
-        inBed = state.hasPose(Pose.SLEEPING) && state.bedOrientation != null && state.deathTime <= 0f && !state.isAutoSpinAttack
-        if (!inBed) bedLift = 0f
-        bodyMatrix(state, body, bedLift)
+        val next = when {
+            state.hasPose(Pose.SLEEPING) -> if (state.bedOrientation != null && state.deathTime <= 0f && !state.isAutoSpinAttack) Contact.BED else Contact.NONE
+            state.isPassenger -> Contact.SEAT
+            else -> Contact.NONE
+        }
+        if (next != contact) lift = 0f
+        contact = next
+        surface = if (next == Contact.BED) BED_TOP else (Avatar.DEFAULT_VEHICLE_ATTACHMENT.y * state.scale).toFloat()
+        bodyMatrix(state, body, if (next == Contact.NONE) 0f else lift)
         hasBody = true
         rightArm = null
         leftArm = null
@@ -95,15 +121,20 @@ class VanillaBody {
     }
 
     /**
-     * ベッドで横になっているとき、変形した姿勢から [bedLift] を測り直す。
-     * [lowest] はモデルの空間の向き (dx, dy, dz) との内積がいちばん小さい頂点の値（胴と頭・腕と脚の付け根。[net.reiga7953.keshin.avatar.AvatarDriver.lowestTrunk]）、
-     * [scale] はアバターを描く倍率（[AvatarRenderHook.applyModelTransform] で [body] のあとに掛けるもの）。
+     * 体を面に着けているとき、[driver] が変形した姿勢から [lift] を測り直す。測る頂点はベッドなら胴と頭・腕と脚の付け根（AvatarDriver.lowestTrunk）、
+     * 乗り物なら腰（AvatarDriver.lowestSeat）。[scale] はアバターを描く倍率（[AvatarRenderHook.applyModelTransform] で [body] のあとに掛けるもの）。
      * 描くときの点の高さは body·(scale·p) の y なので、body の 2 行目 × scale の向きに測る。body には今のずらしが入っているので、それを引いてからベッドの上の面に合わせる
      */
-    fun fitToBed(scale: Float, lowest: (Float, Float, Float) -> Float) {
-        if (!inBed) return
-        val low = lowest(body.m01() * scale, body.m11() * scale, body.m21() * scale)
-        if (!low.isNaN()) bedLift = BED_TOP - (low + body.m31() - bedLift)
+    fun fit(scale: Float, driver: AvatarDriver) {
+        val dx = body.m01() * scale
+        val dy = body.m11() * scale
+        val dz = body.m21() * scale
+        val low = when (contact) {
+            Contact.NONE -> return
+            Contact.BED -> driver.lowestTrunk(dx, dy, dz)
+            Contact.SEAT -> driver.lowestSeat(dx, dy, dz)
+        }
+        if (!low.isNaN()) lift = surface - (low + body.m31() - lift)
     }
 
     /**
@@ -131,20 +162,22 @@ class VanillaBody {
 
         /**
          * バニラの setupRotations（LivingEntityRenderer の後に AvatarRenderer が足す分）を、アバターの向きに直して [m] に入れる。
-         * [bedLift] はベッドで横になっているとき体を上へずらす量（[VanillaBody.bedLift]）
+         * [lift] は体を面に着けるため上へずらす量（[VanillaBody.lift]）
          */
-        fun bodyMatrix(state: AvatarRenderState, m: Matrix4f, bedLift: Float = 0f) {
+        fun bodyMatrix(state: AvatarRenderState, m: Matrix4f, lift: Float = 0f) {
             var bodyRot = state.bodyRot
             // 凍えて震える
             if (state.isFullyFrozen) bodyRot += (cos(floor(state.ageInTicks) * 3.25) * PI * 0.4).toFloat()
             val sleeping = state.hasPose(Pose.SLEEPING)
             m.identity()
+            // 乗り物では、まず体を乗る点に合わせてずらす（寝ているときは下でベッドの頭の側へのずらしと一緒に入れる）
+            if (!sleeping && lift != 0f) m.translate(0f, lift, 0f)
             // 寝ているときは、頭がベッドの頭の側に来るよう、ベッドの向きの逆へ（立ったときの目の高さ − 0.1）ずらす（LivingEntityRenderer.submit。大きさを掛ける前）。
-            // 上へは、体をベッドの上の面に着ける分（bedLift）だけずらす
+            // 上へは、体をベッドの上の面に着ける分（lift）だけずらす
             val bed = state.bedOrientation
             if (sleeping && bed != null) {
                 val headOffset = state.eyeHeight - 0.1f
-                m.translate(-bed.stepX * headOffset, bedLift, -bed.stepZ * headOffset)
+                m.translate(-bed.stepX * headOffset, lift, -bed.stepZ * headOffset)
             }
             m.scale(state.scale)
             if (sleeping && state.deathTime <= 0f && !state.isAutoSpinAttack) {

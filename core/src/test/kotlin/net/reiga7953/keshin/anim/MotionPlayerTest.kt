@@ -343,4 +343,37 @@ class MotionPlayerTest {
         assertFalse(r.player.airborne)
         assertEquals(1f, r.player.weight(MotionSlot.SLEEP), 1e-3f)
     }
+
+    /**
+     * 生き物に乗るときはまたがる: 太ももを外へ開き、すねはほぼまっすぐ下へ垂らす。脚の開きは胴の幅（モデル空間の長さ）を脚の長さで割った値で、
+     * 馬の幅（0.36）の形とストライダーの幅（0.52）の形を混ぜて決める。乗り物（またがらない）は座るモーションのまま
+     */
+    @Test
+    fun ridingStraddlesAndSpreadsTheLegsWithTheMountWidth() {
+        fun riding(width: Float) = Rigged(TestAvatars.humanoid()).also { r -> repeat(30) { r.step(MotionInput(onGround = false, sitting = true, riding = true, rideWidth = width)) } }
+        fun kneeGap(r: Rigged) = r.pos(HumanBone.LEFT_LOWER_LEG).x - r.pos(HumanBone.RIGHT_LOWER_LEG).x
+        val leg = Rigged(TestAvatars.humanoid()).rig.legLength
+
+        val narrow = riding(0f)
+        assertEquals(1f, narrow.player.weight(MotionSlot.RIDE), 1e-3f)
+        assertFalse(narrow.player.airborne)
+        for ((thigh, knee, foot) in listOf(
+            Triple(HumanBone.LEFT_UPPER_LEG, HumanBone.LEFT_LOWER_LEG, HumanBone.LEFT_FOOT),
+            Triple(HumanBone.RIGHT_UPPER_LEG, HumanBone.RIGHT_LOWER_LEG, HumanBone.RIGHT_FOOT),
+        )) {
+            val out = narrow.dir(thigh, knee)
+            assertTrue(abs(out.x) > 0.7f, "$thigh: the thigh spreads out: $out")
+            assertTrue(narrow.dir(knee, foot).y < -0.95f, "$knee: the shin hangs down")
+        }
+        // 馬の幅ちょうどなら馬の形のまま、ストライダーの幅ならその形、真ん中なら半分ずつ
+        assertEquals(1f, riding(0.36f * leg).player.weight(MotionSlot.RIDE), 1e-3f)
+        val wide = riding(0.52f * leg)
+        assertEquals(1f, wide.player.weight(MotionSlot.RIDE_WIDE), 1e-3f)
+        assertEquals(0.5f, riding(0.44f * leg).player.weight(MotionSlot.RIDE_WIDE), 1e-3f)
+        assertTrue(kneeGap(wide) > kneeGap(narrow) + 0.1f, "${kneeGap(wide)} / ${kneeGap(narrow)}")
+
+        val seated = Rigged(TestAvatars.humanoid())
+        repeat(30) { seated.step(MotionInput(onGround = false, sitting = true)) }
+        assertEquals(1f, seated.player.weight(MotionSlot.SIT), 1e-3f)
+    }
 }

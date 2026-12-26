@@ -35,6 +35,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.util.Mth
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.entity.HumanoidArm
+import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.entity.Pose
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.item.ItemDisplayContext
@@ -65,6 +66,8 @@ import org.joml.Vector3f
  *
  * 寝る（ベッド）ときは、バニラと同じくベッドの向きに横にして置き（[VanillaBody]）、寝るモーションで右を下にした横向きで少し丸まる。
  * 体の高さは、描いた姿勢の胴と頭・腕と脚の付け根のいちばん低いところがベッドの上の面に来るよう、毎フレーム測って合わせる（[pose]）。今は発光を扱わない。
+ * 乗るときは、生き物にはまたがり（脚の開きは胴の幅に合わせる。[MountWidth]）、乗り物と背中が広すぎる生き物には座る。
+ * どちらも、描いた姿勢の腰のいちばん低いところがプレイヤーの乗る点に来るよう、毎フレーム測って合わせる（[pose]）。
  */
 object AvatarRenderHook {
     /** フレームの番号。姿勢の計算を 1 フレームに 1 回にするのに使う */
@@ -381,8 +384,8 @@ object AvatarRenderHook {
         // 近くの人の手と指を揺れものに当てる
         HandContacts.beforeUpdate(player.uuid, avatar, where)
         avatar.driver.update(motionInput(avatar, player, partialTick), builtins(player), dt, where)
-        // ベッドで横になっているときは、体がベッドの上の面に着く高さを、いま変形した姿勢で測り直す（体つきで違うため）
-        avatar.vanilla.fitToBed(HeightScale.avatarRenderScaleForEye(avatar.eyeHeight), avatar.driver::lowestTrunk)
+        // ベッドで横になっているときや乗り物に乗っているときは、体が面に着く高さを、いま変形した姿勢で測り直す（体つきで違うため）
+        avatar.vanilla.fit(HeightScale.avatarRenderScaleForEye(avatar.eyeHeight), avatar.driver)
         HandContacts.afterUpdate(avatar, where)
         // 掴んでいる揺れものを囲む箱を、動かしたあとの位置で作る
         SpringGrabs.afterUpdate(player.uuid, avatar, where)
@@ -419,6 +422,9 @@ object AvatarRenderHook {
     /** プレイヤーの状態。手足の角度は、最後に描いたときにバニラが決めたもの（[LoadedAvatar.vanilla]） */
     private fun motionInput(avatar: LoadedAvatar, player: Player, partialTick: Float): MotionInput {
         val bodyYaw = Mth.rotLerp(partialTick, player.yBodyRotO, player.yBodyRot)
+        // 生き物にはまたがり、脚の開きを胴の幅（アバターのモデル空間の長さに直す）に合わせる。乗り物と、背中が広すぎる生き物には座る
+        val mountWidth = (player.vehicle as? LivingEntity)?.let { MountWidth.of(it) }
+        val avatarScale = player.scale * HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
         // Minecraft のヨーは右回りが正。アバター側は左を向くのが正なので符号を反転する
         val netHeadYaw = Mth.wrapDegrees(player.getViewYRot(partialTick) - bodyYaw)
         // 速さは 1 tick の位置の差から出す（ほかのプレイヤーには deltaMovement が届かないことがある）。ブロック/秒、+Z が体の前
@@ -431,6 +437,8 @@ object AvatarRenderHook {
             headPitchDeg = avatar.vanilla.headPitchDeg.takeUnless { it.isNaN() } ?: player.getViewXRot(partialTick),
             crouching = player.isCrouching,
             sitting = player.isPassenger,
+            riding = mountWidth != null,
+            rideWidth = (mountWidth ?: 0f) / avatarScale,
             sleeping = player.hasPose(Pose.SLEEPING),
             sprinting = player.isSprinting,
             onGround = player.onGround(),

@@ -79,6 +79,8 @@ class BodyPartsTest {
         )
         // 胴と頭・腕の付け根だけ（手・揺れもの・Humanoid の下に無いものは除く）
         assertContentEquals(intArrayOf(0, 1, 2, 5, 6), parts.trunk.single())
+        // 座った体を測るのは腰だけ
+        assertContentEquals(intArrayOf(0), parts.seat.single())
     }
 
     @Test

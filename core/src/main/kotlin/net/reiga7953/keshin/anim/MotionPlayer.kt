@@ -24,6 +24,13 @@ data class MotionInput(
     val headPitchDeg: Float = 0f,
     val crouching: Boolean = false,
     val sitting: Boolean = false,
+    /** 生き物（馬・ブタ・ラクダなど）にまたがって乗っている。[sitting] より先に見る（またがるモーションにする） */
+    val riding: Boolean = false,
+    /**
+     * またがっている動物の、乗る位置での胴の半分の幅（アバターのモデル空間の長さ）。脚の開きをこれに合わせる（[MotionPlayer] の RIDE_WIDTH_NARROW・RIDE_WIDTH_WIDE）。
+     * 0 以下なら馬の幅の形（[MotionSlot.RIDE]）にする
+     */
+    val rideWidth: Float = 0f,
     /** ベッドで寝ている（体はバニラと同じく横にして置く）。寝るモーションにし、頭の向き（[headYawDeg]・[headPitchDeg]）は使わない */
     val sleeping: Boolean = false,
     val sprinting: Boolean = false,
@@ -119,7 +126,7 @@ class MotionPlayer(
      * 自分が飛んでいるとき、または離れてから [FALL_DELAY] 秒たっても跳ぶ・落ちるとみなしていないときは、宙に浮いているとする。
      */
     private fun updateAir(input: MotionInput, dt: Float) {
-        if (input.onGround || input.supported || input.sitting || input.sleeping) {
+        if (input.onGround || input.supported || input.sitting || input.riding || input.sleeping) {
             airborne = false
             floating = false
             airTime = 0f
@@ -151,6 +158,12 @@ class MotionPlayer(
         val amount = input.limbSwingAmount.coerceIn(0f, 1f)
         when {
             input.sleeping -> targets[MotionSlot.SLEEP.ordinal] = 1f
+            input.riding -> {
+                // 胴の幅を脚の長さで割った値で、馬の幅の形とストライダーの幅の形を混ぜる（範囲の外はどちらかの形のまま）
+                val wide = if (input.rideWidth > 0f && rig.legLength > 0f) ((input.rideWidth / rig.legLength - RIDE_WIDTH_NARROW) / (RIDE_WIDTH_WIDE - RIDE_WIDTH_NARROW)).coerceIn(0f, 1f) else 0f
+                targets[MotionSlot.RIDE.ordinal] = 1f - wide
+                targets[MotionSlot.RIDE_WIDE.ordinal] = wide
+            }
             input.sitting -> targets[MotionSlot.SIT.ordinal] = 1f
             airborne -> {
                 val up = (input.verticalSpeed / JUMP_FALL_SPAN + 0.5f).coerceIn(0f, 1f)
@@ -334,6 +347,13 @@ class MotionPlayer(
 
         /** 攻撃・使用で腕を前へ振り上げるいちばん大きい角度（ラジアン） */
         const val ATTACK_SWING = 1.3f
+
+        /**
+         * またがるモーションが合わせた、乗る位置での動物の胴の半分の幅（脚の長さを 1 とする）。[MotionSlot.RIDE] は馬、[MotionSlot.RIDE_WIDE] はストライダーで、
+         * すねの内側が胴の横にちょうど沿う（tools/motions/make_motions.py の RIDE・RIDE_WIDE）
+         */
+        const val RIDE_WIDTH_NARROW = 0.36f
+        const val RIDE_WIDTH_WIDE = 0.52f
 
         /** Humanoid の骨の親の番号（アバターが持っていない骨も含めた、決まった親子関係）。無ければ -1 */
         val PARENT: IntArray = IntArray(HumanBone.entries.size) { i -> HumanBone.PARENT[HumanBone.entries[i]]?.ordinal ?: -1 }

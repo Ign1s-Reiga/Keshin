@@ -15,6 +15,9 @@ class BodyParts(avatar: Avatar) {
     /** 横になった体の高さを測る頂点（部位が [TRUNK] のもの）。プリミティブごとの頂点の番号 */
     val trunk: Array<IntArray>
 
+    /** 座ったりまたがったりした体の高さを測る頂点（部位が腰のもの。尻と股）。プリミティブごとの頂点の番号 */
+    val seat: Array<IntArray>
+
     init {
         val human = HashMap<Int, Int>()
         for (b in HumanBone.entries) avatar.humanoid[b].takeIf { it >= 0 }?.let { human[it] = b.ordinal }
@@ -36,7 +39,6 @@ class BodyParts(avatar: Avatar) {
             while (k >= 0 && k !in human && steps++ < avatar.nodes.size) k = avatar.nodes[k].parent
             if (k < 0) -1 else human[k] ?: -1
         }
-        val trunkBones = BooleanArray(HumanBone.entries.size).also { for (b in TRUNK) it[b.ordinal] = true }
         val bones = ArrayList<IntArray>()
         for (mesh in avatar.meshes) for (prim in mesh.primitives) {
             val joints = prim.joints
@@ -52,7 +54,14 @@ class BodyParts(avatar: Avatar) {
             }
         }
         this.bones = bones.toTypedArray()
-        trunk = Array(bones.size) { p -> bones[p].indices.filter { v -> bones[p][v].let { it >= 0 && trunkBones[it] } }.toIntArray() }
+        trunk = select(TRUNK)
+        seat = select(setOf(HumanBone.HIPS))
+    }
+
+    /** 部位が [parts] のどれかの頂点。プリミティブごとの頂点の番号 */
+    private fun select(parts: Set<HumanBone>): Array<IntArray> {
+        val wanted = BooleanArray(HumanBone.entries.size).also { for (b in parts) it[b.ordinal] = true }
+        return Array(bones.size) { p -> bones[p].indices.filter { v -> bones[p][v].let { it >= 0 && wanted[it] } }.toIntArray() }
     }
 
     companion object {

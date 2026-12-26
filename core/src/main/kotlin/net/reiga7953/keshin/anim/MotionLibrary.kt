@@ -30,6 +30,12 @@ enum class MotionSlot(
 
     /** ベッドで寝る。VRChat には無い状態なので、いつも同梱のものを使う */
     SLEEP("sleep", null),
+
+    /** 生き物（馬・ブタ・ラクダなど）にまたがって乗る。VRChat には無い状態なので、いつも同梱のものを使う。馬の幅に合わせた形 */
+    RIDE("ride", null),
+
+    /** [RIDE] の、幅の広い動物（ストライダー）に合わせた形。乗っている動物の胴の幅で [RIDE] と混ぜる */
+    RIDE_WIDE("ride-wide", null),
 }
 
 /**

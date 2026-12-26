@@ -575,6 +575,67 @@ def sit(t):
     return b, [0.0, SIT_DROP, 0.0]
 
 
+# ---- またがる ------------------------------------------------------------------------------------
+
+# 動物（馬・ブタ・ラクダなど）にまたがって乗る。太ももは胴の横へ開き、すねは胴の横にほぼまっすぐ垂らして、かかとを下げる。手は前で手綱を持つ。
+# 腰の高さは乗る点（鞍の上の面）に合わせる必要があり、アバターの体つきで違うので、モーションでは決めず、mod が描くときに腰のいちばん低いところを測って合わせる
+# 動物の胴の幅で脚の開きを変えるため、2 つ作る: ride は馬（乗る位置での胴の半分の幅が脚の長さの 0.36）、ride-wide はストライダー（0.52）に合わせ、
+# すねの内側が胴の横にちょうど沿うよう開く（SELESTIA で確かめた）。Keshin は乗っている動物の幅でこの 2 つを混ぜる（MotionPlayer の RIDE_WIDTH_NARROW・RIDE_WIDTH_WIDE と同じ値）
+RIDE = {
+    "spine": 4.0, "chest": 2.0,
+    "thigh": 35.0, "abduct": 55.0, "back": 10.0, "out": 0.0, "heel": 10.0, "toe_out": 15.0,
+    "swing": -15.0, "lower": 80.0, "elbow": 85.0,
+}
+# 幅の広い動物では、太ももを背中の上にほぼ寝かせ、すねは胴の縁から少し外へ向けて垂らす
+RIDE_WIDE = dict(RIDE, thigh=20.0, abduct=88.0, back=5.0, out=35.0)
+
+
+def straddle_leg(b, side, abduct, forward, back, out, heel, toe_out):
+    """
+    太ももを外へ abduct 度開いて前へ forward 度出し、すねを鉛直から back 度後ろへ、out 度外へ倒して垂らす脚。左の値で求めて、右は左右を反転する。
+    膝はすねがその向きになるだけ曲げ、膝の曲がる向きがすねの向きに合うよう太ももを自分の軸のまわりにひねる（股関節の外旋）。
+    足は、足の裏を水平から heel 度かかとを下げ、つま先を外へ toe_out 度向ける
+    """
+    t0 = mul(mat_x(-forward), mat_z(abduct))
+    thigh_dir = apply(t0, [0.0, -1.0, 0.0])
+    co = math.cos(math.radians(out))
+    shin_dir = [math.sin(math.radians(out)), -co * math.cos(math.radians(back)), -co * math.sin(math.radians(back))]
+    along = sum(thigh_dir[i] * shin_dir[i] for i in range(3))
+    knee = math.degrees(math.acos(min(max(along, -1.0), 1.0)))
+    # 膝を曲げるとすねは太ももの後ろ（ひねる前は t0·(0, 0, −1)）へ向かうので、その後ろがすねの向きの太ももに直交する成分へ来るようひねる
+    behind = sub(shin_dir, [along * v for v in thigh_dir])
+    n = math.sqrt(sum(v * v for v in behind))
+    behind = [v / n for v in behind]
+    side_axis = apply(t0, [1.0, 0.0, 0.0])
+    front_axis = apply(t0, [0.0, 0.0, 1.0])
+    twist = math.degrees(math.atan2(-sum(behind[i] * side_axis[i] for i in range(3)), -sum(behind[i] * front_axis[i] for i in range(3))))
+    thigh = mul(t0, mat_y(twist))
+    shin = mul(thigh, mat_x(knee))
+    foot = mul(transpose(shin), mul(mat_y(toe_out), mat_x(-heel)))
+    vals = {"UpperLeg": to_euler(thigh), "LowerLeg": [knee, 0.0, 0.0], "Foot": to_euler(foot), "Toes": [0.0, 0.0, 0.0]}
+    for k, v in vals.items():
+        b[side + k] = v if side == "left" else mirror(v)
+
+
+def ride(t, c=None):
+    """動物にまたがる。4 秒で 1 回息をする"""
+    c = c or RIDE
+    b = empty()
+    breath = math.sin(2 * math.pi * t / 4)
+    b["spine"] = [c["spine"], 0.0, 0.0]
+    b["chest"] = [c["chest"] - breath, 0.0, 0.0]
+    head_level(b)
+    for side in ("left", "right"):
+        straddle_leg(b, side, c["abduct"], c["thigh"], c["back"], c["out"], c["heel"], c["toe_out"])
+        set_arm(b, side, c["swing"], c["lower"], c["elbow"] + breath)
+    return b, [0.0, 0.0, 0.0]
+
+
+def ride_wide(t):
+    """幅の広い動物にまたがる"""
+    return ride(t, RIDE_WIDE)
+
+
 # ---- 寝る --------------------------------------------------------------------------------------
 
 # 体の置き方（ベッドの向きに仰向けで横にする）は mod がバニラと同じ式で決める（設計書「体の回し方」）。横にしたモデルでは +Y が頭の側、+Z が上。
@@ -706,6 +767,8 @@ def main():
         build("jump", jump, [0.0], "above", length=1.0),
         build("fall", fall, [0.0], "above", length=1.0),
         build("sit", sit, [k * 0.5 for k in range(8)], "keep", length=4.0, loop=True),
+        build("ride", ride, [k * 0.5 for k in range(8)], "keep", length=4.0, loop=True),
+        build("ride-wide", ride_wide, [k * 0.5 for k in range(8)], "keep", length=4.0, loop=True),
         build("sleep", sleep, [k * 0.5 for k in range(8)], "lying", length=4.0, loop=True),
     ]
     for d in docs:
