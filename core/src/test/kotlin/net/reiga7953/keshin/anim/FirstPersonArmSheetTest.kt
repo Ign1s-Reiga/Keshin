@@ -13,6 +13,7 @@ import net.reiga7953.keshin.model.AlphaMode
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.ImageFormat
 import net.reiga7953.keshin.scale.HeightScale
+import net.reiga7953.keshin.skin.BodyParts
 import net.reiga7953.keshin.skin.Skinner
 import net.reiga7953.keshin.skin.VertexSink
 import net.reiga7953.keshin.spring.Placement
@@ -305,10 +306,13 @@ class FirstPersonArmSheetTest {
 
     /**
      * ベッドで寝ているアバターを描く（`-Dkeshin.check=<.keshin> -Dkeshin.sleepOut=<フォルダー>`）。
-     * 姿勢はゲームと同じ [AvatarDriver]（待機のモーション・手の形・ギミック・揺れもの・コンストレイント）で作る。置き方は mod の VanillaBody と同じ式で、
+     * 姿勢はゲームと同じ [AvatarDriver]（寝るモーション・手の形・ギミック・揺れもの・コンストレイント）で作る。置き方は mod の VanillaBody と同じ式で、
      * ベッドの向きの逆へ（立ったときの目の高さ 1.62 − 0.1）ずらし、Ry(ベッドの向き)·Rz(90°)·Ry(90°) で横にする（ベッドは南向き＝頭が +Z、プレイヤーの位置が原点で、
      * 頭の側のブロックの真ん中・ベッドのブロックの底から 0.6875 上）。揺れものの置き方（重力の向き）もゲームと同じく、その行列から作る。
-     * `sleep-side.png`（横から）・`sleep-top.png`（上から）・`sleep-nobed.png`（ベッドを消して横から。ベッドに隠れたところを見る）と、比べるための直す前（立ったまま）の `sleep-before.png` を出す
+     * 体の高さも mod と同じく、胴と頭・腕と脚の付け根のいちばん低いところ（[AvatarDriver.lowestTrunk]）をベッドの上の面に合わせる。
+     * `sleep-side.png`（顔の側から）・`sleep-close.png`（顔の側から近く）・`sleep-back.png`（背中の側から）・`sleep-top.png`（上から）・
+     * `sleep-nobed.png`（ベッドを消して真横から。赤い線がベッドの上の面の高さ）と、比べるための立った姿の `sleep-before.png` を出し、
+     * 部位ごとのベッドの上の面からの高さと、体の横の広がりを書き出す
      */
     @Test
     fun drawsSleeping() {
@@ -327,12 +331,19 @@ class FirstPersonArmSheetTest {
         val yAxis = Vec3(0f, 1f, 0f)
         val zAxis = Vec3(0f, 0f, 1f)
 
-        /** 置き方（モデル空間 → プレイヤーの位置が原点のブロック単位）で姿勢を作り、見えているプリミティブの三角形を世界の位置・法線・UV で返す */
-        class Mesh(val material: Int, val p: FloatArray, val n: FloatArray, val t: FloatArray)
-        fun posed(at: Vec3, rotation: Quat): List<Mesh> {
+        /**
+         * 置き方（モデル空間 → プレイヤーの位置が原点のブロック単位）で姿勢を作り、見えているプリミティブの三角形を世界の位置・法線・UV で返す。
+         * [bone] は頂点の体の部位（[BodyParts.bones]。揺れもので動く頂点は -1）
+         */
+        class Mesh(val material: Int, val p: FloatArray, val n: FloatArray, val t: FloatArray, val bone: IntArray)
+        val prims = a.meshes.flatMap { it.primitives }
+
+        /** [lowest] は、胴と頭・腕と脚の付け根のいちばん低いところの世界の高さ（[AvatarDriver.lowestTrunk]。mod が体をベッドに着けるのと同じ測り方） */
+        class Posed(val meshes: List<Mesh>, val lowest: Float)
+        fun posed(at: Vec3, rotation: Quat, sleeping: Boolean): Posed {
             val driver = AvatarDriver(a)
             val placement = Placement(at.x.toDouble(), at.y.toDouble(), at.z.toDouble(), rotation, s)
-            repeat(60) { driver.update(MotionInput(onGround = true), BuiltinInput(isLocal = true, grounded = true), 1f / 20f, placement) }
+            repeat(60) { driver.update(MotionInput(onGround = true, sleeping = sleeping), BuiltinInput(isLocal = true, grounded = true), 1f / 20f, placement) }
             val model = Mat4.fromTRS(at, rotation, Vec3(s, s, s))
             val meshes = ArrayList<Mesh>()
             for (primitive in 0 until a.primitiveCount) {
@@ -349,25 +360,35 @@ class FirstPersonArmSheetTest {
                         t += u; t += v
                     }
                 })
-                if (p.isNotEmpty()) meshes += Mesh(driver.materialOf(primitive), p.toFloatArray(), n.toFloatArray(), t.toFloatArray())
+                val bones = driver.bodyParts.bones[primitive]
+                val indices = prims[primitive].indices
+                if (p.isNotEmpty()) meshes += Mesh(driver.materialOf(primitive), p.toFloatArray(), n.toFloatArray(), t.toFloatArray(), IntArray(p.size / 3) { bones[indices[it]] })
             }
-            return meshes
+            // 世界の高さ = at.y + s·(R·p).y なので、モデルの空間では s·Rᵀ·(0, 1, 0) の向きに測る
+            val up = rotation.conjugate().rotate(yAxis) * s
+            return Posed(meshes, driver.lowestTrunk(up.x, up.y, up.z) + at.y)
         }
 
         // 寝ている（南向きのベッド）と、直す前（立ったまま。体の向きは南）
-        val sleeping = posed(Vec3(0f, 0f, -(1.62f - 0.1f)), Quat.axisAngle(yAxis, deg90) * Quat.axisAngle(zAxis, deg90) * Quat.axisAngle(yAxis, deg90))
-        val standing = posed(Vec3.ZERO, Quat.IDENTITY)
+        val lying = posed(Vec3(0f, 0f, -(1.62f - 0.1f)), Quat.axisAngle(yAxis, deg90) * Quat.axisAngle(zAxis, deg90) * Quat.axisAngle(yAxis, deg90), true)
+        val sleeping = lying.meshes
+        val standing = posed(Vec3.ZERO, Quat.IDENTITY, false).meshes
 
-        // ベッド（頭の側のブロックの真ん中が原点。底は −0.6875、上の面は −0.125）と床
+        // ベッド（頭の側のブロックの真ん中が原点。底は −0.6875、上の面は −0.125）と床。バニラのベッドの枕は絵だけで高さが無いので、枕は色だけ変えたごく薄い板にする
         val floorY = -0.6875f
         val topY = floorY + 9f / 16f
         class Box(val min: Vec3, val max: Vec3, val top: Int, val side: Int)
         val boxes = listOf(
             Box(Vec3(-0.5f, floorY, -1.5f), Vec3(0.5f, topY, 0.5f), 0xA0262A, 0x7A1F22),
-            Box(Vec3(-0.44f, topY, 0.1f), Vec3(0.44f, topY + 1f / 16f, 0.44f), 0xEDEDED, 0xC8C8C8),
+            Box(Vec3(-0.44f, topY, 0.1f), Vec3(0.44f, topY + 0.001f, 0.44f), 0xEDEDED, 0xC8C8C8),
         )
 
-        fun draw(meshes: List<Mesh>, eyeAt: Vec3, target: Vec3, up: Vec3, file: String, bed: Boolean = true) {
+        // 胴と頭・腕と脚の付け根のいちばん低いところを、ベッドの上の面に合わせる（mod が描くときと同じ）
+        val lift = topY - lying.lowest
+        for (m in sleeping) for (i in 0 until m.p.size / 3) m.p[i * 3 + 1] += lift
+        println("  体を ${"%+.1f".format(lift * 100f)} cm 動かしてベッドに着ける")
+
+        fun draw(meshes: List<Mesh>, eyeAt: Vec3, target: Vec3, up: Vec3, file: String, bed: Boolean = true, ruler: Boolean = false) {
             val f = (target - eyeAt).normalized()
             val r = f.cross(up).normalized()
             val u = r.cross(f)
@@ -395,6 +416,8 @@ class FirstPersonArmSheetTest {
                 quad(listOf(Vec3(x0, y0, z0), Vec3(x0, y0, z1), Vec3(x0, y1, z1), Vec3(x0, y1, z0)), Vec3(-1f, 0f, 0f), b.side)
                 quad(listOf(Vec3(x1, y0, z0), Vec3(x1, y0, z1), Vec3(x1, y1, z1), Vec3(x1, y1, z0)), Vec3(1f, 0f, 0f), b.side)
             }
+            // ベッドの上の面の高さの線（体の奥に立てた細い板。真横から見て、線より下に出たところがベッドに沈む）
+            if (ruler) quad(listOf(Vec3(-0.6f, topY - 0.012f, -1.5f), Vec3(-0.6f, topY - 0.012f, 0.5f), Vec3(-0.6f, topY + 0.012f, 0.5f), Vec3(-0.6f, topY + 0.012f, -1.5f)), Vec3(1f, 0f, 0f), 0xFF3030)
             for (m in meshes) {
                 val p = FloatArray(m.p.size)
                 val n = FloatArray(m.n.size)
@@ -410,9 +433,29 @@ class FirstPersonArmSheetTest {
         }
 
         draw(sleeping, Vec3(1.8f, 0.8f, 0.3f), Vec3(0f, -0.2f, -0.55f), yAxis, "sleep-side.png")
+        draw(sleeping, Vec3(1.3f, 0.7f, 0.1f), Vec3(0.05f, -0.15f, -0.55f), yAxis, "sleep-close.png")
+        draw(sleeping, Vec3(-1.8f, 0.8f, 0.3f), Vec3(0f, -0.2f, -0.55f), yAxis, "sleep-back.png")
         draw(sleeping, Vec3(0f, 2.7f, -0.5f), Vec3(0f, -0.2f, -0.5f), zAxis, "sleep-top.png")
         draw(standing, Vec3(3.0f, 1.3f, 0.6f), Vec3(0f, 0.6f, -0.5f), yAxis, "sleep-before.png")
-        draw(sleeping, Vec3(1.8f, 0.8f, 0.3f), Vec3(0f, -0.2f, -0.55f), yAxis, "sleep-nobed.png", bed = false)
+        draw(sleeping, Vec3(3.0f, topY, -0.5f), Vec3(0f, topY, -0.5f), yAxis, "sleep-nobed.png", bed = false, ruler = true)
+        // 骨ごとに、体（揺れもので動くところを除く）のいちばん低い頂点のベッドの上の面からの高さ（負ならベッドに沈む）と、体の横（x）の広がり
+        val low = FloatArray(HumanBone.entries.size) { Float.MAX_VALUE }
+        var minX = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        for (m in sleeping) for (i in 0 until m.p.size / 3) {
+            if (m.bone[i] < 0) continue
+            low[m.bone[i]] = min(low[m.bone[i]], m.p[i * 3 + 1] - topY)
+            minX = min(minX, m.p[i * 3])
+            maxX = max(maxX, m.p[i * 3])
+        }
+        val fingers = listOf("_THUMB_", "_INDEX_", "_MIDDLE_", "_RING_", "_LITTLE_")
+        fun isFinger(b: HumanBone) = fingers.any { it in b.name }
+        fun fingersLow(side: String) = HumanBone.entries.filter { isFinger(it) && it.name.startsWith(side) }.minOf { low[it.ordinal] }
+        println(
+            "  ベッドの上の面からの高さ（cm）: " + HumanBone.entries.filter { low[it.ordinal] < Float.MAX_VALUE && !isFinger(it) }.joinToString("、") { "$it ${"%+.1f".format(low[it.ordinal] * 100f)}" } +
+                "、左手の指 ${"%+.1f".format(fingersLow("LEFT") * 100f)}、右手の指 ${"%+.1f".format(fingersLow("RIGHT") * 100f)}",
+        )
+        println("  体の横の広がり: x ${"%+.2f".format(minX)}〜${"%+.2f".format(maxX)}（ベッドは −0.5〜+0.5）")
         println("寝る姿勢の絵: ${out.absolutePath}")
     }
 
