@@ -2,15 +2,20 @@ package net.reiga7953.keshin.anim
 
 import net.reiga7953.keshin.format.KeshinLimits
 import net.reiga7953.keshin.format.KeshinReader
+import net.reiga7953.keshin.avatar.AvatarDriver
+import net.reiga7953.keshin.avatar.BuiltinInput
 import net.reiga7953.keshin.gimmick.GimmickRuntime
 import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.math.Mat4
+import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.AlphaMode
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.ImageFormat
 import net.reiga7953.keshin.scale.HeightScale
 import net.reiga7953.keshin.skin.Skinner
+import net.reiga7953.keshin.skin.VertexSink
+import net.reiga7953.keshin.spring.Placement
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font
@@ -298,6 +303,119 @@ class FirstPersonArmSheetTest {
         }
     }
 
+    /**
+     * ベッドで寝ているアバターを描く（`-Dkeshin.check=<.keshin> -Dkeshin.sleepOut=<フォルダー>`）。
+     * 姿勢はゲームと同じ [AvatarDriver]（待機のモーション・手の形・ギミック・揺れもの・コンストレイント）で作る。置き方は mod の VanillaBody と同じ式で、
+     * ベッドの向きの逆へ（立ったときの目の高さ 1.62 − 0.1）ずらし、Ry(ベッドの向き)·Rz(90°)·Ry(90°) で横にする（ベッドは南向き＝頭が +Z、プレイヤーの位置が原点で、
+     * 頭の側のブロックの真ん中・ベッドのブロックの底から 0.6875 上）。揺れものの置き方（重力の向き）もゲームと同じく、その行列から作る。
+     * `sleep-side.png`（横から）・`sleep-top.png`（上から）・`sleep-nobed.png`（ベッドを消して横から。ベッドに隠れたところを見る）と、比べるための直す前（立ったまま）の `sleep-before.png` を出す
+     */
+    @Test
+    fun drawsSleeping() {
+        val path = System.getProperty("keshin.check")?.takeIf { it.isNotEmpty() } ?: return
+        val out = System.getProperty("keshin.sleepOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        out.mkdirs()
+        val limits = KeshinLimits.DEFAULT.copy(
+            maxFileBytes = Int.MAX_VALUE, maxTriangles = Int.MAX_VALUE, maxVertices = Int.MAX_VALUE, maxModelBytes = Int.MAX_VALUE,
+            maxSpringChains = Int.MAX_VALUE, maxColliders = Int.MAX_VALUE, maxTextureMemoryBytes = Long.MAX_VALUE,
+        )
+        val a = KeshinReader.read(File(path).readBytes(), limits)
+        val eye = System.getProperty("keshin.eyeHeight")?.toFloatOrNull() ?: HeightScale.defaultEyeHeight(a.meta.baseHeight)
+        val s = HeightScale.avatarRenderScaleForEye(eye)
+        val textures = Textures(a)
+        val deg90 = (PI / 2).toFloat()
+        val yAxis = Vec3(0f, 1f, 0f)
+        val zAxis = Vec3(0f, 0f, 1f)
+
+        /** 置き方（モデル空間 → プレイヤーの位置が原点のブロック単位）で姿勢を作り、見えているプリミティブの三角形を世界の位置・法線・UV で返す */
+        class Mesh(val material: Int, val p: FloatArray, val n: FloatArray, val t: FloatArray)
+        fun posed(at: Vec3, rotation: Quat): List<Mesh> {
+            val driver = AvatarDriver(a)
+            val placement = Placement(at.x.toDouble(), at.y.toDouble(), at.z.toDouble(), rotation, s)
+            repeat(60) { driver.update(MotionInput(onGround = true), BuiltinInput(isLocal = true, grounded = true), 1f / 20f, placement) }
+            val model = Mat4.fromTRS(at, rotation, Vec3(s, s, s))
+            val meshes = ArrayList<Mesh>()
+            for (primitive in 0 until a.primitiveCount) {
+                if (!driver.skinned.primitiveVisible(primitive)) continue
+                val p = ArrayList<Float>()
+                val n = ArrayList<Float>()
+                val t = ArrayList<Float>()
+                driver.skinned.emitPrimitive(primitive, object : VertexSink {
+                    override fun vertex(x: Float, y: Float, z: Float, u: Float, v: Float, nx: Float, ny: Float, nz: Float) {
+                        val w = model.transformPoint(Vec3(x, y, z))
+                        val wn = rotation.rotate(Vec3(nx, ny, nz))
+                        p += w.x; p += w.y; p += w.z
+                        n += wn.x; n += wn.y; n += wn.z
+                        t += u; t += v
+                    }
+                })
+                if (p.isNotEmpty()) meshes += Mesh(driver.materialOf(primitive), p.toFloatArray(), n.toFloatArray(), t.toFloatArray())
+            }
+            return meshes
+        }
+
+        // 寝ている（南向きのベッド）と、直す前（立ったまま。体の向きは南）
+        val sleeping = posed(Vec3(0f, 0f, -(1.62f - 0.1f)), Quat.axisAngle(yAxis, deg90) * Quat.axisAngle(zAxis, deg90) * Quat.axisAngle(yAxis, deg90))
+        val standing = posed(Vec3.ZERO, Quat.IDENTITY)
+
+        // ベッド（頭の側のブロックの真ん中が原点。底は −0.6875、上の面は −0.125）と床
+        val floorY = -0.6875f
+        val topY = floorY + 9f / 16f
+        class Box(val min: Vec3, val max: Vec3, val top: Int, val side: Int)
+        val boxes = listOf(
+            Box(Vec3(-0.5f, floorY, -1.5f), Vec3(0.5f, topY, 0.5f), 0xA0262A, 0x7A1F22),
+            Box(Vec3(-0.44f, topY, 0.1f), Vec3(0.44f, topY + 1f / 16f, 0.44f), 0xEDEDED, 0xC8C8C8),
+        )
+
+        fun draw(meshes: List<Mesh>, eyeAt: Vec3, target: Vec3, up: Vec3, file: String, bed: Boolean = true) {
+            val f = (target - eyeAt).normalized()
+            val r = f.cross(up).normalized()
+            val u = r.cross(f)
+            fun cam(w: Vec3): Vec3 { val d = w - eyeAt; return Vec3(d.dot(r), d.dot(u), -d.dot(f)) }
+            fun camDir(w: Vec3) = Vec3(w.dot(r), w.dot(u), -w.dot(f))
+            val frame = Frame(960, 540)
+            fun quad(c: List<Vec3>, normal: Vec3, rgb: Int) {
+                val k = c.map { cam(it) }
+                val nn = camDir(normal)
+                frame.flat(k[0], k[1], k[2], nn, rgb)
+                frame.flat(k[0], k[2], k[3], nn, rgb)
+            }
+            // 床は 1 ブロックごとの市松（目より後ろに頂点がある三角形は描かれないので、小さく分ける）
+            for (gx in -4 until 4) for (gz in -5 until 4) {
+                val x0 = gx - 0.5f
+                val z0 = gz - 0.5f
+                quad(listOf(Vec3(x0, floorY, z0), Vec3(x0 + 1f, floorY, z0), Vec3(x0 + 1f, floorY, z0 + 1f), Vec3(x0, floorY, z0 + 1f)), yAxis, if ((gx + gz) % 2 == 0) 0x9C7B52 else 0x8A6C47)
+            }
+            for (b in if (bed) boxes else emptyList()) {
+                val (x0, y0, z0) = Triple(b.min.x, b.min.y, b.min.z)
+                val (x1, y1, z1) = Triple(b.max.x, b.max.y, b.max.z)
+                quad(listOf(Vec3(x0, y1, z0), Vec3(x1, y1, z0), Vec3(x1, y1, z1), Vec3(x0, y1, z1)), yAxis, b.top)
+                quad(listOf(Vec3(x0, y0, z0), Vec3(x1, y0, z0), Vec3(x1, y1, z0), Vec3(x0, y1, z0)), Vec3(0f, 0f, -1f), b.side)
+                quad(listOf(Vec3(x0, y0, z1), Vec3(x1, y0, z1), Vec3(x1, y1, z1), Vec3(x0, y1, z1)), zAxis, b.side)
+                quad(listOf(Vec3(x0, y0, z0), Vec3(x0, y0, z1), Vec3(x0, y1, z1), Vec3(x0, y1, z0)), Vec3(-1f, 0f, 0f), b.side)
+                quad(listOf(Vec3(x1, y0, z0), Vec3(x1, y0, z1), Vec3(x1, y1, z1), Vec3(x1, y1, z0)), Vec3(1f, 0f, 0f), b.side)
+            }
+            for (m in meshes) {
+                val p = FloatArray(m.p.size)
+                val n = FloatArray(m.n.size)
+                for (i in 0 until m.p.size / 3) {
+                    val c = cam(Vec3(m.p[i * 3], m.p[i * 3 + 1], m.p[i * 3 + 2]))
+                    val d = camDir(Vec3(m.n[i * 3], m.n[i * 3 + 1], m.n[i * 3 + 2]))
+                    p[i * 3] = c.x; p[i * 3 + 1] = c.y; p[i * 3 + 2] = c.z
+                    n[i * 3] = d.x; n[i * 3 + 1] = d.y; n[i * 3 + 2] = d.z
+                }
+                frame.triangles(a, p, n, m.t, IntArray(m.p.size / 3) { it }, m.material, textures)
+            }
+            ImageIO.write(frame.image(), "png", File(out, file))
+        }
+
+        draw(sleeping, Vec3(1.8f, 0.8f, 0.3f), Vec3(0f, -0.2f, -0.55f), yAxis, "sleep-side.png")
+        draw(sleeping, Vec3(0f, 2.7f, -0.5f), Vec3(0f, -0.2f, -0.5f), zAxis, "sleep-top.png")
+        draw(standing, Vec3(3.0f, 1.3f, 0.6f), Vec3(0f, 0.6f, -0.5f), yAxis, "sleep-before.png")
+        draw(sleeping, Vec3(1.8f, 0.8f, 0.3f), Vec3(0f, -0.2f, -0.55f), yAxis, "sleep-nobed.png", bed = false)
+        println("寝る姿勢の絵: ${out.absolutePath}")
+    }
+
     /** 持ち物の絵の 1 ピクセル分の面（item/generated と同じく、表は z = 8.5/16、裏は 7.5/16、横は隣が透明な辺だけ） */
     private class Quad(val corners: List<Vec3>, val normal: Vec3, val argb: Int)
 
@@ -443,16 +561,16 @@ class FirstPersonArmSheetTest {
             return floatArrayOf((p.x * iw * f / aspect + 1f) * 0.5f * w, (1f - p.y * iw * f) * 0.5f * h, iw)
         }
 
-        fun part(a: Avatar, part: FirstPersonArm.Part, materialIndex: Int, textures: Textures) {
+        fun part(a: Avatar, part: FirstPersonArm.Part, materialIndex: Int, textures: Textures) =
+            triangles(a, part.positions, part.normals, part.uvs, part.indices, materialIndex, textures)
+
+        /** 三角形（[p]・[n] はカメラの空間の位置と法線、[t] は UV、[idx] は 3 つで 1 枚の頂点の番号）を、アバター [a] のマテリアル [materialIndex] の色と画像で塗る */
+        fun triangles(a: Avatar, p: FloatArray, n: FloatArray, t: FloatArray, idx: IntArray, materialIndex: Int, textures: Textures) {
             val material = a.materials.getOrNull(materialIndex)
             val texture = material?.image?.takeIf { it >= 0 }?.let { textures[it] }
             val base = material?.baseColor ?: floatArrayOf(1f, 1f, 1f, 1f)
             val cutout = material != null && material.alphaMode != AlphaMode.OPAQUE
             val doubleSided = material?.doubleSided == true
-            val p = part.positions
-            val n = part.normals
-            val t = part.uvs
-            val idx = part.indices
             for (tri in 0 until idx.size / 3) {
                 val v = IntArray(3) { idx[tri * 3 + it] }
                 val s0 = project(Vec3(p[v[0] * 3], p[v[0] * 3 + 1], p[v[0] * 3 + 2])) ?: continue
