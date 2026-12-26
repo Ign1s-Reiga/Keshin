@@ -240,8 +240,8 @@ class FirstPersonArm private constructor(
     internal class FistHole(val offset: Vec3, val axis: Vec3, val toWrist: Vec3)
 
     /**
-     * 指を [fingers] にしたときの拳の穴（T ポーズの腕で、モデル空間）。真ん中は、中指の付け根・中の関節・先の関節と、手の骨の付け根と中指の付け根の真ん中（手のひら）の平均。
-     * 向きは人差し指の付け根から小指の付け根へ。指の骨が無ければ、手首から前腕の向きに前腕の長さの 0.4 倍の所を真ん中に、モデルの後ろ（−Z。右手も左手も T ポーズの親指は前）を向きにする
+     * 指を [fingers] にしたときの拳の穴（T ポーズの腕で、モデル空間）。真ん中は [ItemAnchors.fistCenter]（中指の付け根・中の関節・先の関節と、手の骨の付け根と中指の付け根の真ん中（手のひら）の平均。
+     * 指の骨が無ければ、手首から前腕の向きに前腕の長さの 0.4 倍の所）。向きは人差し指の付け根から小指の付け根へで、指の骨が無ければモデルの後ろ（−Z。右手も左手も T ポーズの親指は前）
      */
     internal fun fistHole(fingers: Array<Quat?>?): FistHole {
         for (bone in HumanBone.entries) {
@@ -258,14 +258,14 @@ class FirstPersonArm private constructor(
         fun at(b: HumanBone) = avatar.humanoid[b].takeIf { it >= 0 }?.let { skinner.globals[it].translation() }
         val hand = at(handBone)!!
         val r = right
-        val middle = at(if (r) HumanBone.RIGHT_MIDDLE_PROXIMAL else HumanBone.LEFT_MIDDLE_PROXIMAL)
-        val center = if (middle == null) {
-            hand + (hand - at(lowerBone)!!).normalized() * (lowerLength * 0.4f)
-        } else {
-            val mi = at(if (r) HumanBone.RIGHT_MIDDLE_INTERMEDIATE else HumanBone.LEFT_MIDDLE_INTERMEDIATE) ?: middle
-            val md = at(if (r) HumanBone.RIGHT_MIDDLE_DISTAL else HumanBone.LEFT_MIDDLE_DISTAL) ?: mi
-            (middle + mi + md + (hand + middle) * 0.5f) * 0.25f
-        }
+        val center = ItemAnchors.fistCenter(
+            hand,
+            at(if (r) HumanBone.RIGHT_MIDDLE_PROXIMAL else HumanBone.LEFT_MIDDLE_PROXIMAL),
+            at(if (r) HumanBone.RIGHT_MIDDLE_INTERMEDIATE else HumanBone.LEFT_MIDDLE_INTERMEDIATE),
+            at(if (r) HumanBone.RIGHT_MIDDLE_DISTAL else HumanBone.LEFT_MIDDLE_DISTAL),
+            (hand - at(lowerBone)!!).normalized(),
+            lowerLength,
+        )
         val index = at(if (r) HumanBone.RIGHT_INDEX_PROXIMAL else HumanBone.LEFT_INDEX_PROXIMAL)
         val little = at(if (r) HumanBone.RIGHT_LITTLE_PROXIMAL else HumanBone.LEFT_LITTLE_PROXIMAL)
         val axis = if (index != null && little != null && (little - index).length() > 1e-4f) (little - index).normalized() else Vec3(0f, 0f, -1f)

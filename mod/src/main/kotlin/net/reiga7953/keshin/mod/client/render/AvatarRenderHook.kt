@@ -3,11 +3,13 @@ package net.reiga7953.keshin.mod.client.render
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.blaze3d.vertex.VertexConsumer
 import com.mojang.math.Axis
+import net.reiga7953.keshin.anim.FirstPersonArm
 import net.reiga7953.keshin.anim.HeadFrame
 import net.reiga7953.keshin.anim.MotionInput
 import net.reiga7953.keshin.avatar.BuiltinInput
 import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.math.Quat
+import net.reiga7953.keshin.math.Mat4
 import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.HandContacts
@@ -34,6 +36,7 @@ import net.minecraft.util.Mth
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.entity.HumanoidArm
 import net.minecraft.world.entity.player.Player
+import net.minecraft.world.item.ItemDisplayContext
 import net.minecraft.world.item.SwingAnimationType
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.neoforge.client.event.RenderArmEvent
@@ -193,6 +196,10 @@ object AvatarRenderHook {
     /** 持ち物の座標（[net.reiga7953.keshin.anim.ItemAnchors.hand] の結果）を受け取る作業用の配列。描画スレッドだけで使う */
     private val grip = FloatArray(12)
 
+    /** 柄のある持ち物の、絵の空間からモデル空間への変換を作る作業用の PoseStack と、その値（列優先）。描画スレッドだけで使う */
+    private val spriteScratch = PoseStack()
+    private val spriteValues = FloatArray(16)
+
     /** 最後に翼を探したプレイヤーの描画と、その翼の重ね描き（資源の読み直しで描画が作り直されたら探し直す） */
     private var wingsRenderer: Any? = null
     private var wingsLayer: WingsLayer<*, *>? = null
@@ -233,6 +240,8 @@ object AvatarRenderHook {
      * 手に持っている物を、バニラの ItemInHandLayer と同じ描き方でアバターの手に付けて出す。[poseStack] はアバターのモデル空間。
      * 手の座標（[net.reiga7953.keshin.anim.ItemAnchors]）は、バニラが腕の先に置く座標（腕を下ろしたとき x が右、y が前、z が上）と同じ向きなので、
      * そこでバニラのモデルの大きさに直せば、あとはバニラと同じ（槍の突き・使っているときの動き・持ち物そのものの向きと大きさ）。
+     * 置き方が item/handheld と同じ持ち物（[HandheldItem]。つるはし・剣など）は、向きはそのままで、柄の握る点（一人称と同じ絵の (0.2, 0.2)）が拳の穴の真ん中に来るよう
+     * 原点をずらす（[net.reiga7953.keshin.anim.ItemAnchors.handleShift]。バニラの腕の先の前の面のままだと、柄が拳の横を通るため）。
      * 望遠鏡をのぞいているあいだは、バニラの PlayerItemInHandLayer と同じく、手ではなく目の前に置く（[submitHeldToEye]）
      */
     private fun submitHeldItems(avatar: LoadedAvatar, state: AvatarRenderState, poseStack: PoseStack, collector: SubmitNodeCollector) {
@@ -248,9 +257,27 @@ object AvatarRenderHook {
             }
             if (!avatar.driver.anchors.hand(avatar.driver.skinned.skinner, right, grip)) continue
             val g = grip
+            val frame = Matrix4f(g[3], g[4], g[5], 0f, g[6], g[7], g[8], 0f, g[9], g[10], g[11], 0f, 0f, 0f, 0f, 1f)
+            var ox = g[0]
+            var oy = g[1]
+            var oz = g[2]
+            val context = if (right) ItemDisplayContext.THIRD_PERSON_RIGHT_HAND else ItemDisplayContext.THIRD_PERSON_LEFT_HAND
+            val handheld = HandheldItem.transform(item, context)
+            if (handheld != null) {
+                // 持ち物の絵の空間 → ずらす前のモデル空間
+                val sprite = spriteScratch.last()
+                sprite.pose().translation(g[0], g[1], g[2]).mul(frame).scale(k)
+                handheld.apply(context.leftHand(), sprite)
+                sprite.pose().get(spriteValues)
+                avatar.driver.anchors.handleShift(avatar.driver.skinned.skinner, right, Mat4(spriteValues), FirstPersonArm.GRIP_UV)?.let {
+                    ox += it.x
+                    oy += it.y
+                    oz += it.z
+                }
+            }
             poseStack.pushPose()
-            poseStack.translate(g[0], g[1], g[2])
-            poseStack.mulPose(Matrix4f(g[3], g[4], g[5], 0f, g[6], g[7], g[8], 0f, g[9], g[10], g[11], 0f, 0f, 0f, 0f, 1f))
+            poseStack.translate(ox, oy, oz)
+            poseStack.mulPose(frame)
             poseStack.scale(k, k, k)
             if (state.attackTime > 0f && state.attackArm == arm && state.swingAnimationType == SwingAnimationType.STAB) {
                 SpearAnimations.thirdPersonAttackItem(state, poseStack)

@@ -24,10 +24,18 @@ import net.reiga7953.keshin.skin.Skinner
  * バニラのモデルの軸（x: 左、y: 下、z: 後ろ）で翼を置く。ここでは、腕の付け根（Upper Arm）の高さの背中の面の真ん中を、
  * 胸の骨（Upper Chest、無ければ Chest、Spine）の回り方で回した軸と一緒に返す。バニラでは腕の付け根は体の上の端の 2 ピクセル下なので、
  * 描く側がその分を戻す。背中の面の奥行きは、今見えているメッシュのうち胴の骨に付いた頂点の、初期姿勢での位置から測る（[back] の説明）
+ *
+ * 柄のある持ち物は、柄が拳の穴を通るように、持ち物の座標の原点をずらす（[handleShift]。拳の穴の真ん中は [fist]）
  */
 class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
-    /** 手の骨のノードと、そのローカルの原点と軸 */
-    private class Hand(val node: Int, val origin: Vec3, val x: Vec3, val y: Vec3, val z: Vec3)
+    /**
+     * 手の骨のノードと、そのローカルの原点と軸。拳の穴の真ん中（[fist]）に使う、前腕・中指の付け根・中の関節・先の関節のノード（無ければ -1）と、
+     * 初期姿勢の前腕の長さ
+     */
+    private class Hand(
+        val node: Int, val origin: Vec3, val x: Vec3, val y: Vec3, val z: Vec3,
+        val elbow: Int, val middle: Int, val intermediate: Int, val distal: Int, val forearm: Float,
+    )
 
     private val right: Hand? = hand(rig, rightHand = true)
     private val left: Hand? = hand(rig, rightHand = false)
@@ -91,6 +99,29 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
 
     private fun put(out: FloatArray, at: Int, v: Vec3) {
         out[at] = v.x; out[at + 1] = v.y; out[at + 2] = v.z
+    }
+
+    /**
+     * [skinner] の今の姿勢（update 済みの globals）での、拳の穴の真ん中（モデル空間。[fistCenter]）。指が曲がっていれば拳の中、伸びていれば指の上になる。
+     * 中指の付け根が無ければ、手首から前腕の向きに前腕の長さの [HAND_LENGTH] 倍の所。手の骨が無ければ null
+     */
+    fun fist(skinner: Skinner, rightHand: Boolean): Vec3? {
+        val h = (if (rightHand) right else left) ?: return null
+        fun at(node: Int) = if (node >= 0) skinner.globals[node].translation() else null
+        val hand = skinner.globals[h.node].translation()
+        val elbow = at(h.elbow)
+        val forearm = if (elbow != null && (hand - elbow).length() > EPS) (hand - elbow).normalized() else skinner.globals[h.node].rotation().rotate(-h.z)
+        return fistCenter(hand, at(h.middle), at(h.intermediate), at(h.distal), forearm, h.forearm)
+    }
+
+    /**
+     * 柄のある持ち物の柄を拳の穴に通すための、持ち物の座標の原点のずらし（モデル空間）。[sprite] は持ち物の絵の空間（item/generated の形。絵が x・y とも 0〜1 の正方形で、
+     * 厚みの真ん中が z = 0.5。柄の端が左下で頭が右上）から、ずらす前のモデル空間への変換。絵の ([grip], [grip]) の厚みの真ん中を拳の穴の真ん中（[fist]）に重ねる。
+     * 持ち物の向きは変えない。手の骨が無ければ null
+     */
+    fun handleShift(skinner: Skinner, rightHand: Boolean, sprite: Mat4, grip: Float): Vec3? {
+        val center = fist(skinner, rightHand) ?: return null
+        return center - sprite.transformPoint(Vec3(grip, grip, 0.5f))
     }
 
     /**
@@ -207,7 +238,15 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
 
         val inverse = rest.inverse()
         val restRot = rest.rotation().conjugate()
-        return Hand(node, inverse.transformPoint(origin), restRot.rotate(d.cross(f)), restRot.rotate(f), restRot.rotate(-d))
+        fun nodeOf(b: HumanBone) = avatar.humanoid[b]
+        return Hand(
+            node, inverse.transformPoint(origin), restRot.rotate(d.cross(f)), restRot.rotate(f), restRot.rotate(-d),
+            nodeOf(if (rightHand) HumanBone.RIGHT_LOWER_ARM else HumanBone.LEFT_LOWER_ARM),
+            nodeOf(if (rightHand) HumanBone.RIGHT_MIDDLE_PROXIMAL else HumanBone.LEFT_MIDDLE_PROXIMAL),
+            nodeOf(if (rightHand) HumanBone.RIGHT_MIDDLE_INTERMEDIATE else HumanBone.LEFT_MIDDLE_INTERMEDIATE),
+            nodeOf(if (rightHand) HumanBone.RIGHT_MIDDLE_DISTAL else HumanBone.LEFT_MIDDLE_DISTAL),
+            forearm,
+        )
     }
 
     /** [v] から [d] の向きの成分を除いて長さ 1 にしたもの。ほぼ平行なら null */
@@ -222,6 +261,17 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
 
         /** 指の骨が無いときの、手の幅（前腕の長さに対する割合） */
         const val HAND_WIDTH = 0.22f
+
+        /**
+         * 拳の穴の真ん中。中指の付け根 [middle]・中の関節 [intermediate]・先の関節 [distal] と、手首 [hand] と中指の付け根の真ん中（手のひら）の平均（中・先の関節が無ければ手前の関節で代える）。
+         * 中指の付け根が無ければ、手首から前腕の向き [forearm]（長さ 1）に前腕の長さ [forearmLength] の [HAND_LENGTH] 倍の所。一人称の腕（[FirstPersonArm]）と三人称の持ち物で使う
+         */
+        fun fistCenter(hand: Vec3, middle: Vec3?, intermediate: Vec3?, distal: Vec3?, forearm: Vec3, forearmLength: Float): Vec3 {
+            if (middle == null) return hand + forearm * (forearmLength * HAND_LENGTH)
+            val mi = intermediate ?: middle
+            val md = distal ?: mi
+            return (middle + mi + md + (hand + middle) * 0.5f) * 0.25f
+        }
 
         private const val EPS = 1e-5f
         private val FORWARD = Vec3(0f, 0f, 1f)

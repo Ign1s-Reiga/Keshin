@@ -3,6 +3,7 @@ package net.reiga7953.keshin.anim
 import net.reiga7953.keshin.format.KeshinLimits
 import net.reiga7953.keshin.format.KeshinReader
 import net.reiga7953.keshin.gimmick.GimmickRuntime
+import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.math.Mat4
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.AlphaMode
@@ -243,6 +244,58 @@ class FirstPersonArmSheetTest {
         return M4().translate(i * 0.56f, -0.52f, -0.72f)
             .translate(i * -0.4f * sin(sq * pi), 0.2f * sin(sq * 2f * pi), -0.2f * sin(attack * pi))
             .rotY(i * (45f + sin(attack * attack * pi) * -20f)).rotZ(i * sin(sq * pi) * -20f).rotX(sin(sq * pi) * -80f).rotY(i * -45f)
+    }
+
+    /**
+     * 三人称で柄のある持ち物を持ったとき、柄の線が拳の穴の真ん中からどれだけ離れているか（`-Dkeshin.check=<.keshin>`）。手は持ち物を持ったときのグーにする。
+     * 持ち物はバニラの ItemInHandLayer の置き方（[ItemAnchors.hand] の座標に、モデルの大きさ 0.9375 をアバターを描く倍率で割った大きさで、item/handheld の thirdperson_righthand・lefthand）。
+     * ずらす前と、[ItemAnchors.handleShift] でずらしたあとの、柄の線と拳の穴の真ん中の距離、柄の線と拳の穴の向き（人差し指の付け根から小指の付け根へ）の角度を書く
+     */
+    @Test
+    fun measuresTheThirdPersonGrip() {
+        val path = System.getProperty("keshin.check")?.takeIf { it.isNotEmpty() } ?: return
+        val limits = KeshinLimits.DEFAULT.copy(
+            maxFileBytes = Int.MAX_VALUE, maxTriangles = Int.MAX_VALUE, maxVertices = Int.MAX_VALUE, maxModelBytes = Int.MAX_VALUE,
+            maxSpringChains = Int.MAX_VALUE, maxColliders = Int.MAX_VALUE, maxTextureMemoryBytes = Long.MAX_VALUE,
+        )
+        val a = KeshinReader.read(File(path).readBytes(), limits)
+        val eye = System.getProperty("keshin.eyeHeight")?.toFloatOrNull() ?: HeightScale.defaultEyeHeight(a.meta.baseHeight)
+        val skinner = Skinner(a)
+        val rig = HumanoidRig(a, skinner)
+        var now = 0L
+        val hands = HandShapes(a, rig, MotionLibrary.builtIn.withAvatar(a.motions, rig)[MotionSlot.IDLE]) { now }
+        hands.set(0, 0)
+        hands.setHolding(leftHolding = true, rightHolding = true)
+        now += 1_000_000_000L
+        skinner.resetToRest()
+        hands.apply(skinner)
+        skinner.update()
+        val anchors = ItemAnchors(a, rig)
+        val k = 0.9375f / HeightScale.avatarRenderScaleForEye(eye)
+        val third = M4().translate(0f, 4f / 16f, 0.5f / 16f).rotY(-90f).rotZ(55f).scale(0.85f).translate(-0.5f, -0.5f, -0.5f).toMat4()
+        fun deg(r: Float) = "%.1f°".format(Math.toDegrees(r.toDouble()))
+        fun cm(v: Float) = "%.2f cm".format(v * 100f)
+        for (right in listOf(true, false)) {
+            val g = FloatArray(12)
+            if (!anchors.hand(skinner, right, g)) continue
+            val frame = Mat4(floatArrayOf(g[3], g[4], g[5], 0f, g[6], g[7], g[8], 0f, g[9], g[10], g[11], 0f, g[0], g[1], g[2], 1f))
+            val sprite = frame * Mat4.fromTRS(Vec3.ZERO, net.reiga7953.keshin.math.Quat.IDENTITY, Vec3(k, k, k)) * third
+            val fist = anchors.fist(skinner, right)!!
+            fun at(b: HumanBone) = a.humanoid[b].takeIf { it >= 0 }?.let { skinner.globals[it].translation() }
+            val index = at(if (right) HumanBone.RIGHT_INDEX_PROXIMAL else HumanBone.LEFT_INDEX_PROXIMAL)
+            val little = at(if (right) HumanBone.RIGHT_LITTLE_PROXIMAL else HumanBone.LEFT_LITTLE_PROXIMAL)
+            val p0 = sprite.transformPoint(Vec3(0f, 0f, 0.5f))
+            val along = sprite.transformPoint(Vec3(1f, 1f, 0.5f)) - p0
+            val dir = along.normalized()
+            val rel = fist - p0
+            val t = rel.dot(dir) / along.length()
+            val off = (rel - dir * rel.dot(dir)).length()
+            val shift = anchors.handleShift(skinner, right, sprite, FirstPersonArm.GRIP_UV)!!
+            val moved = sprite.transformPoint(Vec3(FirstPersonArm.GRIP_UV, FirstPersonArm.GRIP_UV, 0.5f)) + shift
+            val angle = if (index != null && little != null) deg(kotlin.math.acos(kotlin.math.abs((little - index).normalized().dot(dir)).coerceAtMost(1f))) else "（指の骨が無い）"
+            println("三人称 ${if (right) "右手" else "左手"}: ずらす前は柄の線と拳の穴の真ん中が ${cm(off)} 離れている（いちばん近いのは絵の対角線の ${"%.2f".format(t)} の所）。" +
+                "ずらす量 ${cm(shift.length())}、ずらしたあとの握る点と拳の穴の真ん中の差 ${cm((moved - fist).length())}。柄と拳の穴の向きの角度 $angle")
+        }
     }
 
     /** 持ち物の絵の 1 ピクセル分の面（item/generated と同じく、表は z = 8.5/16、裏は 7.5/16、横は隣が透明な辺だけ） */

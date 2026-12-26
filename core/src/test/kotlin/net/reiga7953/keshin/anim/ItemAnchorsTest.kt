@@ -191,4 +191,46 @@ class ItemAnchorsTest {
         assertTrue(anchors.back(skinner, booleanArrayOf(true), out))
         assertNear(Vec3(0f, 1.3f, -0.12f), out, 0)
     }
+
+    private fun assertNear(expected: Vec3, actual: Vec3?) {
+        assertTrue(actual != null && (expected - actual).length() < 1e-4f, "$expected / $actual")
+    }
+
+    /**
+     * 拳の穴の真ん中は、中指の付け根（中・先の関節が無いので 3 つとも付け根）と、手首と中指の付け根の真ん中の平均（中指の付け根から手首へ 1/8 の所）。
+     * 腕を下ろせば一緒に動く。柄のずらしは、持ち物の絵の (0.2, 0.2) の厚みの真ん中をそこへ重ねる
+     */
+    @Test
+    fun theHandleGoesThroughTheFist() {
+        val a = withFingers()
+        val skinner = Skinner(a)
+        val anchors = ItemAnchors(a, HumanoidRig(a, skinner))
+        skinner.update()
+        assertNear(Vec3(-0.735f + 0.085f / 8f, 1.3f, 0f), anchors.fist(skinner, true))
+        assertNear(Vec3(0.735f - 0.085f / 8f, 1.3f, 0f), anchors.fist(skinner, false))
+        val sprite = net.reiga7953.keshin.math.Mat4.fromTRS(Vec3(0.1f, 0.2f, 0.3f), Quat.axisAngle(Vec3(0f, 1f, 0f), 0.7f), Vec3(0.5f, 0.5f, 0.5f))
+        val shift = anchors.handleShift(skinner, true, sprite, 0.2f)!!
+        assertNear(Vec3(-0.735f + 0.085f / 8f, 1.3f, 0f), sprite.transformPoint(Vec3(0.2f, 0.2f, 0.5f)) + shift)
+
+        val down = Quat.axisAngle(Vec3(0f, 0f, 1f), (PI / 2).toFloat())
+        val world = Array(HumanBone.entries.size) { Quat.IDENTITY }
+        for (b in listOf(HumanBone.RIGHT_UPPER_ARM, HumanBone.RIGHT_LOWER_ARM, HumanBone.RIGHT_HAND, HumanBone.RIGHT_INDEX_PROXIMAL, HumanBone.RIGHT_MIDDLE_PROXIMAL, HumanBone.RIGHT_LITTLE_PROXIMAL)) {
+            world[b.ordinal] = down
+        }
+        val lowered = Skinner(a)
+        val rig = HumanoidRig(a, lowered)
+        rig.poseNormalized(world)
+        lowered.update()
+        assertNear(Vec3(-0.18f, 1.3f - 0.555f + 0.085f / 8f, 0f), ItemAnchors(a, rig).fist(lowered, true))
+    }
+
+    /** 指の骨が無ければ、手首から前腕の向きに前腕の長さの HAND_LENGTH 倍の所 */
+    @Test
+    fun withoutFingersTheFistIsAlongTheForearm() {
+        val a = TestAvatars.humanoid()
+        val skinner = Skinner(a)
+        val anchors = ItemAnchors(a, HumanoidRig(a, skinner))
+        skinner.update()
+        assertNear(Vec3(-0.65f - 0.22f * ItemAnchors.HAND_LENGTH, 1.3f, 0f), anchors.fist(skinner, true))
+    }
 }
