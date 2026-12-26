@@ -2,12 +2,16 @@ package net.reiga7953.keshin.anim
 
 import net.reiga7953.keshin.TestAvatars
 import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.math.Mat4
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.Primitive
+import net.reiga7953.keshin.scale.HeightScale
 import net.reiga7953.keshin.skin.Skinner
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -201,5 +205,61 @@ class FirstPersonArmTest {
         assertNear(t.wrist, arm.wrist)
         assertEquals(0.25f, (arm.elbow - arm.shoulder).length(), 1e-4f)
         assertEquals(0.22f, (arm.wrist - arm.elbow).length(), 1e-4f)
+    }
+
+    /**
+     * バニラの一人称の、振る持ち物の絵の空間からカメラの空間（ブロック）への変換。applyItemArmTransform・swingArm（持ち替えなし）のあとに
+     * item/handheld の一人称の置き方を ItemTransform.apply で置いたもの（左手は translation の x と rotation の y・z が反転し、左手の欄が [0, 90, -25] なので回し方は右手と同じ）
+     */
+    private fun vanillaTool(attack: Float, right: Boolean): Mat4 {
+        val i = if (right) 1f else -1f
+        val sq = sqrt(attack)
+        val pi = PI.toFloat()
+        fun t(x: Float, y: Float, z: Float) = Mat4.fromTRS(Vec3(x, y, z), Quat.IDENTITY, Vec3(1f, 1f, 1f))
+        fun r(axis: Vec3, deg: Float) = Mat4.fromTRS(Vec3.ZERO, Quat.axisAngle(axis, Math.toRadians(deg.toDouble()).toFloat()), Vec3(1f, 1f, 1f))
+        val x = Vec3(1f, 0f, 0f)
+        val y = Vec3(0f, 1f, 0f)
+        val z = Vec3(0f, 0f, 1f)
+        return t(i * 0.56f, -0.52f, -0.72f) * t(i * -0.4f * sin(sq * pi), 0.2f * sin(sq * 2f * pi), -0.2f * sin(attack * pi)) *
+            r(y, i * (45f + sin(attack * attack * pi) * -20f)) * r(z, i * sin(sq * pi) * -20f) * r(x, sin(sq * pi) * -80f) * r(y, i * -45f) *
+            t(i * 1.13f / 16f, 3.2f / 16f, 1.13f / 16f) * r(y, -90f) * r(z, 25f) * Mat4.fromTRS(Vec3.ZERO, Quat.IDENTITY, Vec3(0.68f, 0.68f, 0.68f)) * t(-0.5f, -0.5f, -0.5f)
+    }
+
+    /**
+     * 持ち物を振るあいだずっと、拳の穴の真ん中が柄の握る点（絵の (0.2, 0.2) の厚みの真ん中を、アバターを描く倍率で割った所）に来て、骨の長さは変わらない（腕ごと大きさを変えた分だけ伸び縮みする）。
+     * ふだんは手首がほぼまっすぐ（20° 未満）で、振るあいだも手首を親指・小指の側へ 45° 以上は曲げず、前腕のひねりは 90° 未満
+     */
+    @Test
+    fun gripsTheHandleThroughTheFistWithoutStrainingTheWrist() {
+        val arm = bare(true)
+        val s = HeightScale.avatarRenderScaleForEye(eye)
+        for (k in 0..20) {
+            val sprite = vanillaTool(k / 20f, true)
+            arm.holdItem(eye, sprite, s, null)
+            assertNear(sprite.transformPoint(Vec3(0.2f, 0.2f, 0.5f)) * (1f / s), arm.heldFist, 1e-3f)
+            assertEquals(0.25f * arm.heldScale, (arm.elbow - arm.shoulder).length(), 1e-3f)
+            assertEquals(0.22f * arm.heldScale, (arm.wrist - arm.elbow).length(), 1e-3f)
+            val deg = 180f / PI.toFloat()
+            assertTrue(abs(arm.heldDeviation) * deg < 45f, "attackAnim ${k / 20f}: 親指・小指の側 ${arm.heldDeviation * deg}°")
+            assertTrue(abs(arm.heldTwist) * deg < 90f, "attackAnim ${k / 20f}: ひねり ${arm.heldTwist * deg}°")
+            if (k == 0) assertTrue(arm.heldWristBend * deg < 20f, "ふだんの手首 ${arm.heldWristBend * deg}°")
+        }
+    }
+
+    /** 左手の持ち物（バニラでは右手のものを左右反転して表と裏を入れ替えた形）は、右手を左右反転した形で握る */
+    @Test
+    fun mirrorsTheGripOnTheLeftHand() {
+        val right = bare(true)
+        val left = bare(false)
+        val s = HeightScale.avatarRenderScaleForEye(eye)
+        fun mirror(v: Vec3) = Vec3(-v.x, v.y, v.z)
+        for (attack in listOf(0f, 0.1f, 0.5f)) {
+            right.holdItem(eye, vanillaTool(attack, true), s, null)
+            left.holdItem(eye, vanillaTool(attack, false), s, null)
+            assertNear(mirror(right.elbow), left.elbow, 1e-3f)
+            assertNear(mirror(right.wrist), left.wrist, 1e-3f)
+            assertNear(mirror(right.heldFist), left.heldFist, 1e-3f)
+            for (v in 0 until 3) assertNear(mirror(vertex(right, v)), vertex(left, v), 1e-3f)
+        }
     }
 }

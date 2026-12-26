@@ -55,6 +55,7 @@ import org.joml.Vector3f
  * エリトラの翼も、バニラの重ね描き（WingsLayer）をアバターの背中に合わせて出す（[submitWings]）。
  * 体の置き方（泳ぐ・エリトラ・激流・倒れるなど）と、物を使うあいだ・泳ぐ・エリトラの手足の角度は、バニラが決めたものを写す（[VanillaBody]）。
  * 一人称の素手の腕は、バニラの腕の代わりにアバターの腕を出す（[onRenderHand]）。
+ * 一人称で柄のある持ち物を持つ手は、バニラが描く持ち物の柄をアバターの拳で握る腕を出す（[FirstPersonTool]）。
  * 変換シェーダー（[ConvertedAvatar]）で描かないマテリアルは自前のシェーダー（[AvatarRenderTypes]）で描き、頂点の色にはマテリアルの番号を入れる。
  * シェーダーがその番号でマテリアルの値（[AvatarTextures.materials]）を読み、lilToon の影・バニラの光・光らない、のどれかで画素ごとに色を付ける
  *
@@ -106,12 +107,13 @@ object AvatarRenderHook {
     }
 
     /**
-     * 一人称の素手の主の手。アバターを着ていればバニラの手を止め、アバターの腕（[net.reiga7953.keshin.anim.FirstPersonArm]）を描く。
+     * 一人称の手。素手の主の手は、アバターを着ていればバニラの手を止め、アバターの腕（[net.reiga7953.keshin.anim.FirstPersonArm]）を描く。
      * PoseStack はカメラの空間（目が原点、+X が右、+Y が上、−Z が前。1 単位が 1 ブロック）で、画面の揺れと視点の遅れはもう入っている。
      * 腕はアバターの本当の肩の位置から曲げて置き、三人称と同じ倍率（目の高さを合わせる倍率）で描く。殴る動き（拳でペチペチ叩く）は swingProgress（attackAnim）から腕を曲げて作る。
      * 指は手の形（ジェスチャー 0 はグー）で、叩くあいだはグーへ寄せる。
      * 持ち替えで腕が下がる分（equipProgress。1 で下がりきる）は、目のまわりに下へ回して出す。
-     * バニラが素手の腕を描かないとき（遠眼鏡をのぞいている・透明）は、何もしない
+     * 持ち物を持つ手（主の手・もう片方の手）は止めずにバニラに持ち物を描かせ、柄のある持ち物ならその腕を [FirstPersonTool] が描けるよう、この PoseStack を渡しておく。
+     * バニラが素手の腕を描かないとき（遠眼鏡をのぞいている・透明）は、どちらの手も何もしない
      */
     private fun onRenderHand(e: RenderHandEvent) {
         // VRChat 風カメラを開いている間は、一人称の手も持ち物も出さない
@@ -119,22 +121,33 @@ object AvatarRenderHook {
             e.isCanceled = true
             return
         }
-        if (e.hand != InteractionHand.MAIN_HAND || !e.itemStack.isEmpty) return
+        FirstPersonTool.forget()
+        val main = e.hand == InteractionHand.MAIN_HAND
+        if (!main && e.itemStack.isEmpty) return
         val player = Minecraft.getInstance().player ?: return
         if (player.isScoping || player.isInvisible) return
         val avatar = ClientAvatarManager.loaded[player.uuid] ?: return
-        val right = player.mainArm == HumanoidArm.RIGHT
+        val right = (player.mainArm == HumanoidArm.RIGHT) == main
         val arm = avatar.firstPersonArm(right) ?: return
-        e.isCanceled = true
-        // 三人称で描かないあいだも、持ち物を持つ手のグーを今の持ち物に合わせる（描く主の手は素手）
+        // 三人称で描かないあいだも、持ち物を持つ手のグーを今の持ち物に合わせる
         avatar.driver.hands.setHolding(!player.getItemHeldByArm(HumanoidArm.LEFT).isEmpty, !player.getItemHeldByArm(HumanoidArm.RIGHT).isEmpty)
+        if (!e.itemStack.isEmpty) {
+            FirstPersonTool.expect(right, avatar, arm, e.poseStack.last())
+            return
+        }
+        e.isCanceled = true
         arm.pose(avatar.eyeHeight, e.swingProgress, avatar.driver.hands.firstPersonFingers(right), avatar.driver.hands.firstPersonFist(right))
         val poseStack = e.poseStack
         poseStack.pushPose()
         poseStack.mulPose(Axis.XP.rotationDegrees(-EQUIP_DROP_DEG * e.equipProgress))
         val s = HeightScale.avatarRenderScaleForEye(avatar.eyeHeight)
         poseStack.scale(s, s, s)
-        val light = e.packedLight
+        submitFirstPersonArm(avatar, arm, poseStack, e.submitNodeCollector, e.packedLight)
+        poseStack.popPose()
+    }
+
+    /** 一人称の腕 [arm]（もう曲げたもの）の三角形を、マテリアルごとに出す。[poseStack] は、カメラの空間をアバターを描く倍率で大きくしたもの */
+    internal fun submitFirstPersonArm(avatar: LoadedAvatar, arm: net.reiga7953.keshin.anim.FirstPersonArm, poseStack: PoseStack, collector: SubmitNodeCollector, light: Int) {
         val materials = AvatarTextures.materials(avatar)
         for (part in arm.parts) {
             if (!avatar.driver.skinned.meshVisible[part.mesh]) continue
@@ -145,11 +158,10 @@ object AvatarRenderHook {
                 else -> AvatarTextures.texture(avatar, material.image, material.sampler) ?: continue
             }
             val row = if (material == null) AvatarTextures.noMaterialRow(avatar) else index
-            e.submitNodeCollector.submitCustomGeometry(poseStack, renderType(material, texture, materials)) { pose, buffer ->
+            collector.submitCustomGeometry(poseStack, renderType(material, texture, materials)) { pose, buffer ->
                 arm.emit(part, VertexConsumerSink(pose, buffer, light, OverlayTexture.NO_OVERLAY, row))
             }
         }
-        poseStack.popPose()
     }
 
     /** 素手のほかでバニラが腕を描くとき（地図を持っているとき）は、アバターを着ていればバニラの腕（スキン）を出さない */

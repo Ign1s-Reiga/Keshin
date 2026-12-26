@@ -10,6 +10,9 @@ import net.reiga7953.keshin.skin.VertexSink
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -21,6 +24,7 @@ import kotlin.math.sqrt
  * 肩は、目（カメラ）から見たアバターの本当の肩の位置に置く。ふだんは肘を外へ張って前腕を画面の右下から斜めに出し、手首をまっすぐにして構える。
  * 殴るときは、手を少し持ち上げてから照準の少し右下へ弧を描いて下ろし、当たるところで手首を手のひらの側へ曲げて叩く（VR のマインクラフトのようにペチペチ叩く）。
  * 肘は 2 本の骨の IK で曲げる。指は手の形（[HandShapes]。一人称ではジェスチャー 0 もグー）、無ければ待機のモーションの最初の姿勢にし、叩くあいだはグーへ寄せる。
+ * 柄のある持ち物を持つときは、バニラが描く持ち物の柄を拳の穴に通して握り、手首・前腕・肘ができるだけ楽な形になるように腕を置く（[holdItem]）。
  * 出す座標はカメラの空間（目が原点、+X が右、+Y が上、−Z が前。1 単位がアバターの 1 m）。大きさは描く側で決める。
  * 形はシェイプキーの初期値で作る（ギミックで変わるシェイプキーは反映しない）。
  */
@@ -63,6 +67,7 @@ class FirstPersonArm private constructor(
      * 手首は、目から [restDirection] へ伸ばした線の上で肩から [restReach] のところに構え、殴るときは目から [tapDirection] へ伸ばした線の上で肩から [tapReach] のところを叩く。
      * そのあいだは 2 次のベジエで、間の点は 2 つの真ん中から [lift]（腕の長さに対する割合）だけ動かしたところ。
      * [restElbowHint]・[tapElbowHint] は肘を出す向き、[restTwist]・[tapTwist] は前腕のひねり（ラジアン。前腕の軸のまわり）、[tapWristBend] は叩いたときに手首を手のひらの側へ曲げる角度（ラジアン）
+     * [holdElbowHint] は、持ち物を握るとき（[holdItem]）に肘を出したい向き
      *
      * 初期値では、ふだんの手首は画面の (0.55, −0.72)（縦の視野 70°・16:9 で −1〜1）に来て、前腕は右下から照準のほうへ斜めに伸びる。
      * 叩くところは画面の (0.12, −0.22)、間の点は腕の長さの 0.18 倍上・0.05 倍手前。2026-12-26 にユーザーが絵で選んだ形（設計書「一人称の腕」）
@@ -78,6 +83,7 @@ class FirstPersonArm private constructor(
         val tapElbowHint: Vec3 = Vec3(0.9f, -0.3f, 0f).normalized(),
         val tapTwist: Float = Math.toRadians(40.0).toFloat(),
         val tapWristBend: Float = Math.toRadians(40.0).toFloat(),
+        val holdElbowHint: Vec3 = Vec3(1f, -0.6f, 0f).normalized(),
     )
 
     var tuning = Tuning()
@@ -136,6 +142,204 @@ class FirstPersonArm private constructor(
      * 指は [fingers]（[pose] と同じ）にする
      */
     internal fun solve(eyeHeight: Float, target: Vec3, elbowHint: Vec3, twist: Float, hand: Quat, fingers: Array<Quat?>?) {
+        val (upper, lower) = bend(eyeHeight, target, elbowHint, twist)
+        place(eyeHeight, upper, lower, hand, fingers, 1f)
+    }
+
+    /**
+     * 柄のある持ち物を握らせる。[sprite] は持ち物の絵の空間（item/generated の形。絵が x・y とも 0〜1 の正方形で、厚みの真ん中が z = 0.5。柄の端が左下で頭が右上）から
+     * カメラの空間（1 単位が 1 ブロック）への変換、[scale] はアバターを描く倍率（アバターの 1 m が何ブロックか）、[fingers] は握る手の指（グー）。
+     * 握る点は絵の ([GRIP_UV], [GRIP_UV]) の厚みの真ん中、柄の向きは絵の右上から左下へ、面の向きは絵の +Z として [holdHandle] で握らせ、肘は [Tuning.holdElbowHint] の側へ出したい側にする
+     */
+    fun holdItem(eyeHeight: Float, sprite: Mat4, scale: Float, fingers: Array<Quat?>?) {
+        val grip = sprite.transformPoint(Vec3(GRIP_UV, GRIP_UV, 0.5f)) * (1f / scale)
+        val handle = sprite.transformDir(Vec3(-1f, -1f, 0f)).normalized()
+        val face = sprite.transformDir(Vec3(0f, 0f, 1f)).normalized()
+        holdHandle(eyeHeight, grip, handle, face, tuning.holdElbowHint, fingers)
+    }
+
+    /**
+     * 持ち物の柄を握らせる。[grip] は握る点、[handle] は柄の向き（持ち物の頭から柄の端へ）、[face] は持ち物の絵の面の向き（絵の +Z）で、どれもカメラの空間（実際に描かれる位置と向きのまま）。
+     * 指を [fingers]（グー）にしたときの拳の穴（[fistHole]）の真ん中を握る点に、穴の向き（人差し指の付け根から小指の付け根へ）を柄の向きに合わせ、柄のまわりは絵の面から [HOLD_ROLL] 回す
+     * （持ち物に対して手は動かない）。バニラの左手の持ち物は、右手の持ち物を左右反転して表と裏を入れ替えた形（item/handheld の左手の置き方を ItemTransform.apply が左右反転して使うため）なので、
+     * 左手は π − [HOLD_ROLL] 回す（右手を左右反転した握り方になる）。肘を出す側と、肩から手首までの距離（目を中心に腕ごと大きさを変えて変える。画面の上の見え方は変わらない）は、
+     * 肘を出す側 [SIDE_STEPS] 通り × 距離 [REACH_STEPS] + 1 通り（腕の長さの [MIN_REACH]〜[MAX_REACH] 倍）を試してから、いちばん良いもののまわりを刻みを半分にしながら [REFINE_ROUNDS] 回詰めて、
+     * [HoldTry.cost] がいちばん小さいものにする。[elbowHint] は肘を出したい側（右腕のカメラの空間。左腕は左右反転する）。腕は [hold] で曲げる
+     */
+    internal fun holdHandle(eyeHeight: Float, grip: Vec3, handle: Vec3, face: Vec3, elbowHint: Vec3, fingers: Array<Quat?>?) {
+        val hole = fistHole(fingers)
+        val roll = if (right) HOLD_ROLL else PI.toFloat() - HOLD_ROLL
+        fun attempt(side: Float, ratio: Float) = tryHold(eyeHeight, grip, handle, face, roll, elbowHint, hole, side, ratio)
+        var best = attempt(0f, HOLD_REACH)
+        for (i in 0 until SIDE_STEPS) for (j in 0..REACH_STEPS) {
+            val t = attempt(-PI.toFloat() + i * 2f * PI.toFloat() / SIDE_STEPS, MIN_REACH + (MAX_REACH - MIN_REACH) * j / REACH_STEPS)
+            if (t.cost < best.cost) best = t
+        }
+        var ds = PI.toFloat() / SIDE_STEPS
+        var dr = (MAX_REACH - MIN_REACH) / REACH_STEPS * 0.5f
+        repeat(REFINE_ROUNDS) {
+            val center = best
+            for (i in -1..1) for (j in -1..1) {
+                if (i == 0 && j == 0) continue
+                val t = attempt(center.side + i * ds, (center.reachRatio + j * dr).coerceIn(MIN_REACH, MAX_REACH))
+                if (t.cost < best.cost) best = t
+            }
+            ds *= 0.5f
+            dr *= 0.5f
+        }
+        hold(eyeHeight, best.handWorld, best.handAt, grip, best.hint, fingers, best.reachRatio)
+        heldFist = wrist + toModel(best.handWorld.rotate(hole.offset)) * heldScale
+    }
+
+    /**
+     * 握り方を 1 つ試した結果。[side] は肘を出す側（肩と手首を結ぶ線のまわりの、出したい側からの角度）、[reachRatio] は肩から手首までの距離（腕の長さに対する割合）、
+     * [handWorld]・[handAt]・[hint] は [hold] に渡す手の骨の回転・手の骨の付け根・肘を出す向き（カメラの空間）、[elbow]・[wrist] は肘と手首（カメラの空間。大きさを変える前）。
+     * [flex] は手首を手のひらの側へ曲げる角度（負なら甲の側）、[deviation] は親指の側へ曲げる角度（負なら小指の側）、[twist] は前腕のひねり（親指が肘の曲がる側を向く中間位から）で、角度はどれもラジアン。
+     * [cost] は楽な姿勢からの外れ具合（[tryHold]）
+     */
+    internal class HoldTry(
+        val side: Float, val reachRatio: Float, val handWorld: Quat, val handAt: Vec3, val hint: Vec3, val elbow: Vec3, val wrist: Vec3,
+        val flex: Float, val deviation: Float, val twist: Float, val cost: Float,
+    )
+
+    /**
+     * 柄のまわりに手を絵の面から [roll] 回して握り、肘を [side]（肩と手首を結ぶ線のまわりの、出したい側 [elbowHint] からの角度）の側へ出し、
+     * 肩から手首までを腕の長さの [reachRatio] 倍にしたときの腕を求める（頂点は変形しない）。ほかの引数は [holdHandle] と同じで、[hole] は [fistHole]。
+     * コストは、次のそれぞれを楽な幅で割って 2 乗した和: 手首の曲がり（手のひらの側 [FLEX_EASE]・甲の側 [EXTEND_EASE]・親指の側 [RADIAL_EASE]・小指の側 [ULNAR_EASE]）、
+     * 前腕のひねりの [FREE_TWIST] を超えた分（[TWIST_EASE]）、肘を出したい側からのずれ（[SIDE_EASE]）、肩から手首までの距離の [HOLD_REACH] との差（[REACH_EASE]）、
+     * 肘が、肩より上腕の長さの [ELBOW_DROP] 倍下がった所より上へ出た分（上腕の長さの [RAISE_EASE] 倍）
+     */
+    internal fun tryHold(eyeHeight: Float, grip: Vec3, handle: Vec3, face: Vec3, roll: Float, elbowHint: Vec3, hole: FistHole, side: Float, reachRatio: Float): HoldTry {
+        val s = toView(shoulderAt, eyeHeight)
+        val a = hole.axis
+        val b = perpendicular(hole.toWrist, a)
+        val ta = toModel(handle).normalized()
+        val e1 = perpendicular(toModel(face), ta)
+        val tb = e1 * cos(roll) + ta.cross(e1) * sin(roll)
+        val handWorld = (basis(ta, tb, ta.cross(tb)) * basis(a, b, a.cross(b)).conjugate()).normalized()
+        val handAt = grip - toModel(handWorld.rotate(hole.offset))
+        val target = holdTarget(handAt, grip, holdScale(s, handAt, grip, reachRatio))
+        val u = (target - s).normalized()
+        val preferred = perpendicular(mirror(elbowHint), u)
+        val turn = wrapAngle(side)
+        val hint = preferred * cos(turn) + u.cross(preferred) * sin(turn)
+        val (upper, bent) = bend(eyeHeight, target, hint, 0f)
+        val q = ((upper * bent).conjugate() * handWorld).normalized()
+        val elbow = s + toModel(upper.rotate(if (right) -X_AXIS else X_AXIS)) * upperLength
+        val flex = flexOf(q)
+        val deviation = deviationOf(q)
+        val twist = twistOf(q)
+        val raise = max(0f, elbow.y - (s.y - ELBOW_DROP * upperLength)) / (RAISE_EASE * upperLength)
+        fun sq(v: Float) = v * v
+        val cost = sq(flex / (if (flex > 0f) FLEX_EASE else EXTEND_EASE)) + sq(deviation / (if (deviation > 0f) RADIAL_EASE else ULNAR_EASE)) +
+            sq(max(0f, abs(twist) - FREE_TWIST) / TWIST_EASE) + sq(turn / SIDE_EASE) + sq((reachRatio - HOLD_REACH) / REACH_EASE) + sq(raise)
+        return HoldTry(turn, reachRatio, handWorld, handAt, hint, elbow, target, flex, deviation, twist, cost)
+    }
+
+    /** 拳の穴。T ポーズで指だけを曲げたときの、手の骨の付け根から穴の真ん中への [offset]、穴の向き [axis]、穴の真ん中から手首への向き [toWrist]（どれもモデル空間） */
+    internal class FistHole(val offset: Vec3, val axis: Vec3, val toWrist: Vec3)
+
+    /**
+     * 指を [fingers] にしたときの拳の穴（T ポーズの腕で、モデル空間）。真ん中は、中指の付け根・中の関節・先の関節と、手の骨の付け根と中指の付け根の真ん中（手のひら）の平均。
+     * 向きは人差し指の付け根から小指の付け根へ。指の骨が無ければ、手首から前腕の向きに前腕の長さの 0.4 倍の所を真ん中に、モデルの後ろ（−Z。右手も左手も T ポーズの親指は前）を向きにする
+     */
+    internal fun fistHole(fingers: Array<Quat?>?): FistHole {
+        for (bone in HumanBone.entries) {
+            val local = when (bone) {
+                upperBone, lowerBone, handBone -> Quat.IDENTITY
+                else -> fingers?.get(bone.ordinal) ?: handLocal[bone.ordinal] ?: Quat.IDENTITY
+            }
+            val parent = HumanBone.PARENT[bone]
+            world[bone.ordinal] = (if (parent == null) local else world[parent.ordinal] * local).normalized()
+        }
+        skinner.resetToRest()
+        rig.poseNormalized(world)
+        skinner.update()
+        fun at(b: HumanBone) = avatar.humanoid[b].takeIf { it >= 0 }?.let { skinner.globals[it].translation() }
+        val hand = at(handBone)!!
+        val r = right
+        val middle = at(if (r) HumanBone.RIGHT_MIDDLE_PROXIMAL else HumanBone.LEFT_MIDDLE_PROXIMAL)
+        val center = if (middle == null) {
+            hand + (hand - at(lowerBone)!!).normalized() * (lowerLength * 0.4f)
+        } else {
+            val mi = at(if (r) HumanBone.RIGHT_MIDDLE_INTERMEDIATE else HumanBone.LEFT_MIDDLE_INTERMEDIATE) ?: middle
+            val md = at(if (r) HumanBone.RIGHT_MIDDLE_DISTAL else HumanBone.LEFT_MIDDLE_DISTAL) ?: mi
+            (middle + mi + md + (hand + middle) * 0.5f) * 0.25f
+        }
+        val index = at(if (r) HumanBone.RIGHT_INDEX_PROXIMAL else HumanBone.LEFT_INDEX_PROXIMAL)
+        val little = at(if (r) HumanBone.RIGHT_LITTLE_PROXIMAL else HumanBone.LEFT_LITTLE_PROXIMAL)
+        val axis = if (index != null && little != null && (little - index).length() > 1e-4f) (little - index).normalized() else Vec3(0f, 0f, -1f)
+        return FistHole(center - hand, axis, (hand - center).normalized())
+    }
+
+    /**
+     * 手の骨を [handWorld]（T ポーズが基準のモデル空間の回転）、手の骨の付け根を [handAt]（カメラの空間）にして、本当の肩から腕を曲げて握らせる。指は [fingers]（[pose] と同じ）。
+     * [handAt] が腕の届かない所なら、目を中心に腕ごと f 倍に大きくして届かせる（目を中心に大きくしても画面の上の見え方は変わらない）。
+     * 大きくすると手も大きくなるので、握る点 [grip]（カメラの空間。同じ大きさの手なら [handAt] から手と一緒に動く点）が動かないよう、手首は grip − f·(grip − handAt) に置く。
+     * f は、そのときの手首を f で割った点（実際に腕を曲げて届かせる点）が肩から腕の長さの [reachRatio] 倍になる値（[holdScale]）。
+     * 肘は [elbowHint]（この腕のカメラの空間）の側へ出し、手首の回転のうち前腕の軸のまわりの分は前腕のひねりに回す
+     */
+    internal fun hold(eyeHeight: Float, handWorld: Quat, handAt: Vec3, grip: Vec3, elbowHint: Vec3, fingers: Array<Quat?>?, reachRatio: Float) {
+        val s = toView(shoulderAt, eyeHeight)
+        val scale = holdScale(s, handAt, grip, reachRatio)
+        heldScale = scale
+        val target = holdTarget(handAt, grip, scale)
+        val (upper, bent) = bend(eyeHeight, target, elbowHint, 0f)
+        val q = ((upper * bent).conjugate() * handWorld).normalized()
+        // 手首の回転 q を、前腕の軸（T ポーズの X）のまわりのひねりと、それ以外（手首の曲がり）に分ける
+        val twist = Quat(q.x, 0f, 0f, q.w).normalized()
+        heldWristBend = wristBendOf(q)
+        heldFlex = flexOf(q)
+        heldDeviation = deviationOf(q)
+        heldTwist = twistOf(q)
+        place(eyeHeight, upper, (bent * twist).normalized(), (twist.conjugate() * q).normalized(), fingers, scale)
+    }
+
+    /** 最後に [hold] で握らせたときの手首の曲がり（向きを問わない角度と、[HoldTry] と同じ手のひらの側・親指の側の分）と前腕のひねり（ラジアン） */
+    internal var heldWristBend = 0f
+        private set
+    internal var heldFlex = 0f
+        private set
+    internal var heldDeviation = 0f
+        private set
+    internal var heldTwist = 0f
+        private set
+
+    /** 最後に [hold] で握らせたときの、腕を大きくした倍率と、[holdHandle] で握らせたときの拳の穴の真ん中（カメラの空間。握る点に来る） */
+    internal var heldScale = 1f
+        private set
+    internal var heldFist = Vec3.ZERO
+        private set
+
+    /** 手首の回転 [q]（前腕に対する、T ポーズが基準の回転）から前腕の軸のまわりのひねりを除いた曲がりのうち、手のひらの側へ曲げる角度（負なら甲の側） */
+    private fun flexOf(q: Quat): Float {
+        val r = (Quat(q.x, 0f, 0f, q.w).normalized().conjugate() * q).normalized()
+        return (if (right) 1f else -1f) * 2f * atan2(r.z, r.w)
+    }
+
+    /** [flexOf] と同じ曲がりのうち、親指の側へ曲げる角度（負なら小指の側） */
+    private fun deviationOf(q: Quat): Float {
+        val r = (Quat(q.x, 0f, 0f, q.w).normalized().conjugate() * q).normalized()
+        return (if (right) 1f else -1f) * 2f * atan2(r.y, r.w)
+    }
+
+    /** [hold] で腕を大きくする倍率（肩が [s] のとき）。手首が肩から腕の長さの [ratio] 倍になる値を、[MIN_HOLD_SCALE]〜[MAX_HOLD_SCALE] で二分法で求める（倍率が大きいほど手首は肩に近づく） */
+    private fun holdScale(s: Vec3, handAt: Vec3, grip: Vec3, ratio: Float): Float {
+        val want = ratio * reach
+        fun far(f: Float) = (holdTarget(handAt, grip, f) - s).length() > want
+        if (!far(MIN_HOLD_SCALE)) return MIN_HOLD_SCALE
+        if (far(MAX_HOLD_SCALE)) return MAX_HOLD_SCALE
+        var lo = MIN_HOLD_SCALE
+        var hi = MAX_HOLD_SCALE
+        repeat(24) {
+            val mid = sqrt(lo * hi)
+            if (far(mid)) lo = mid else hi = mid
+        }
+        return hi
+    }
+
+    /** 手首を [target]（カメラの空間）に置く上腕と前腕のローカルの回転（T ポーズが基準）。肘は肩と手首を結ぶ線から [elbowHint] の側へ出し、前腕は [twist] ひねる */
+    private fun bend(eyeHeight: Float, target: Vec3, elbowHint: Vec3, twist: Float): Pair<Quat, Quat> {
         val s = toView(shoulderAt, eyeHeight)
         // 2 本の骨の IK。肘は肩と手首を結ぶ線から elbowHint の側へ出す
         val u = (target - s).normalized()
@@ -156,6 +360,11 @@ class FirstPersonArm private constructor(
         val b = toModel(bend)
         val upper = if (right) basis(-a, a.cross(b), b) else basis(a, b.cross(a), b)
         val lower = (Quat.axisAngle(Y_AXIS, if (right) theta else -theta) * Quat.axisAngle(X_AXIS, twist)).normalized()
+        return upper to lower
+    }
+
+    /** 上腕・前腕・手首の骨のローカルの回転（T ポーズが基準）で腕を曲げ、頂点を変形する。カメラの空間の頂点は、目を中心に [scale] 倍する */
+    private fun place(eyeHeight: Float, upper: Quat, lower: Quat, hand: Quat, fingers: Array<Quat?>?, scale: Float) {
         for (bone in HumanBone.entries) {
             val local = when (bone) {
                 upperBone -> upper
@@ -169,10 +378,10 @@ class FirstPersonArm private constructor(
         skinner.resetToRest()
         rig.poseNormalized(world)
         skinner.update()
-        shoulder = toView(skinner.globals[avatar.humanoid[upperBone]].translation(), eyeHeight)
-        elbow = toView(skinner.globals[avatar.humanoid[lowerBone]].translation(), eyeHeight)
-        wrist = toView(skinner.globals[avatar.humanoid[handBone]].translation(), eyeHeight)
-        for (part in parts) skin(part, eyeHeight)
+        shoulder = toView(skinner.globals[avatar.humanoid[upperBone]].translation(), eyeHeight) * scale
+        elbow = toView(skinner.globals[avatar.humanoid[lowerBone]].translation(), eyeHeight) * scale
+        wrist = toView(skinner.globals[avatar.humanoid[handBone]].translation(), eyeHeight) * scale
+        for (part in parts) skin(part, eyeHeight, scale)
     }
 
     fun emit(part: Part, sink: VertexSink) {
@@ -182,8 +391,8 @@ class FirstPersonArm private constructor(
         for (v in part.indices) sink.vertex(p[v * 3], p[v * 3 + 1], p[v * 3 + 2], t[v * 2], t[v * 2 + 1], n[v * 3], n[v * 3 + 1], n[v * 3 + 2])
     }
 
-    /** 頂点を骨で変形し、カメラの空間へ直す（Skinner.skin と同じ計算を、腕の頂点だけに行う） */
-    private fun skin(part: Part, eyeHeight: Float) {
+    /** 頂点を骨で変形し、カメラの空間へ直して目を中心に [scale] 倍する（Skinner.skin と同じ計算を、腕の頂点だけに行う） */
+    private fun skin(part: Part, eyeHeight: Float, scale: Float) {
         val m = blended
         val matrices = if (part.skin >= 0) skinner.jointMatrices[part.skin] else null
         val joints = part.joints
@@ -205,9 +414,9 @@ class FirstPersonArm private constructor(
             }
             val x = p[o]; val y = p[o + 1]; val z = p[o + 2]
             val nx = n[o]; val ny = n[o + 1]; val nz = n[o + 2]
-            part.positions[o] = -(m[0] * x + m[4] * y + m[8] * z + m[12])
-            part.positions[o + 1] = m[1] * x + m[5] * y + m[9] * z + m[13] - eyeHeight
-            part.positions[o + 2] = -(m[2] * x + m[6] * y + m[10] * z + m[14])
+            part.positions[o] = -(m[0] * x + m[4] * y + m[8] * z + m[12]) * scale
+            part.positions[o + 1] = (m[1] * x + m[5] * y + m[9] * z + m[13] - eyeHeight) * scale
+            part.positions[o + 2] = -(m[2] * x + m[6] * y + m[10] * z + m[14]) * scale
             var rx = m[0] * nx + m[4] * ny + m[8] * nz
             var ry = m[1] * nx + m[5] * ny + m[9] * nz
             var rz = m[2] * nx + m[6] * ny + m[10] * nz
@@ -227,9 +436,73 @@ class FirstPersonArm private constructor(
         /** 叩くとき、指をグーへ寄せる速さ（手首の進み具合の何倍か。1.5 なら 3 分の 2 で握りきる） */
         const val FIST_SPEED = 1.5f
 
+        /** 持ち物を握るとき、肩から手首までのいちばん楽な距離（腕の長さに対する割合） */
+        const val HOLD_REACH = 0.8f
+
+        /** 持ち物を握る点（絵の左下の柄の端から、対角線の何割の所か）。2026-12-26 にユーザーが選んだ「柄の端を握る」 */
+        const val GRIP_UV = 0.2f
+
+        /** 持ち物を握るとき、肩から手首までの距離として試す範囲（腕の長さに対する割合） */
+        const val MIN_REACH = 0.55f
+        const val MAX_REACH = 0.95f
+
+        /** 持ち物を握るとき、腕を大きくする倍率の上限 */
+        const val MAX_HOLD_SCALE = 8f
+
+        /** 持ち物を握るとき、腕を大きくする倍率の下限（1 より小さければ小さくする） */
+        const val MIN_HOLD_SCALE = 0.25f
+
+        /**
+         * 柄を握る手の、柄のまわりの回し方（持ち物の絵の面から。ラジアン）。2026-12-26 に、ダイヤのつるはしを振る 1 回の各コマで肘の側と肩からの距離を選んだときの
+         * コストの合計が最も小さかった値（10° おきに試した。設計書「一人称の腕」）
+         */
+        val HOLD_ROLL = Math.toRadians(270.0).toFloat()
+
+        /** 柄を握るとき、肘を出す側を粗く何通り試すか（1 周を等分）、肩からの距離を何等分して試すか、そのあと何回細かく詰めるか */
+        const val SIDE_STEPS = 24
+        const val REACH_STEPS = 8
+        const val REFINE_ROUNDS = 4
+
+        /** 手首の曲がりの楽な幅（ラジアン。手のひらの側・甲の側・親指の側・小指の側。人が曲げられるのはおよそ 80°・70°・20°・30°） */
+        val FLEX_EASE = Math.toRadians(50.0).toFloat()
+        val EXTEND_EASE = Math.toRadians(45.0).toFloat()
+        val RADIAL_EASE = Math.toRadians(15.0).toFloat()
+        val ULNAR_EASE = Math.toRadians(25.0).toFloat()
+
+        /** 前腕のひねりを、中間位からここまでは気にしない（ラジアン。人が回せるのは片側 80〜90° ほど）。超えた分の楽な幅は [TWIST_EASE] */
+        val FREE_TWIST = Math.toRadians(60.0).toFloat()
+        val TWIST_EASE = Math.toRadians(20.0).toFloat()
+
+        /** 肘を出したい側からのずれの楽な幅（ラジアン） */
+        val SIDE_EASE = Math.toRadians(90.0).toFloat()
+
+        /** 肩から手首までの距離の、[HOLD_REACH] からの楽な幅（腕の長さに対する割合） */
+        const val REACH_EASE = 0.22f
+
+        /** 肘は肩より上腕の長さのこの倍だけ下げておき、それより上へ出た分の楽な幅は上腕の長さの [RAISE_EASE] 倍 */
+        const val ELBOW_DROP = 0.15f
+        const val RAISE_EASE = 0.1f
+
         private val X_AXIS = Vec3(1f, 0f, 0f)
         private val Y_AXIS = Vec3(0f, 1f, 0f)
         private val Z_AXIS = Vec3(0f, 0f, 1f)
+
+        /** [hold] で腕を [f] 倍に大きくするとき、実際に腕を曲げて届かせる手首の位置 */
+        private fun holdTarget(handAt: Vec3, grip: Vec3, f: Float) = (grip + (handAt - grip) * f) * (1f / f)
+
+        /** 手首の回転 [q]（前腕に対する、T ポーズが基準の回転）の、前腕の軸（X）のまわりのひねりを除いた曲がりの角度 */
+        private fun wristBendOf(q: Quat) = acos(q.rotate(X_AXIS).x.coerceIn(-1f, 1f))
+
+        /** 手首の回転 [q] のうち、前腕の軸（X）のまわりのひねりの角度（−π〜π） */
+        private fun twistOf(q: Quat) = wrapAngle(2f * atan2(q.x, q.w))
+
+        /** 角度を −π〜π に直す */
+        private fun wrapAngle(a: Float): Float {
+            var t = a
+            while (t > PI) t -= 2f * PI.toFloat()
+            while (t < -PI) t += 2f * PI.toFloat()
+            return t
+        }
 
         /** 指を、アバター自身の待機のモーション（無ければ同梱のもの）の最初の姿勢にして作る。上腕・前腕・手の骨のどれかが無ければ null */
         fun build(avatar: Avatar, right: Boolean): FirstPersonArm? {

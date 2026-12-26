@@ -3,6 +3,7 @@ package net.reiga7953.keshin.anim
 import net.reiga7953.keshin.format.KeshinLimits
 import net.reiga7953.keshin.format.KeshinReader
 import net.reiga7953.keshin.gimmick.GimmickRuntime
+import net.reiga7953.keshin.math.Mat4
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.AlphaMode
 import net.reiga7953.keshin.model.Avatar
@@ -16,6 +17,7 @@ import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.zip.ZipFile
 import javax.imageio.ImageIO
 import kotlin.math.PI
 import kotlin.math.abs
@@ -119,6 +121,169 @@ class FirstPersonArmSheetTest {
         println("  出した: ${out.absolutePath}")
     }
 
+    /**
+     * 道具を持っているときの一人称を描く（`-Dkeshin.toolOut=<フォルダー> -Dkeshin.mcJar=<Minecraft の jar>`、道具は `-Dkeshin.toolItem=<名前>`。初期値は diamond_pickaxe）。
+     * 道具はバニラと同じ置き方（ItemInHandRenderer の applyItemArmTransform と swingArm、item/handheld の firstperson_righthand・firstperson_lefthand を ItemTransform.apply で置いたもの）で、
+     * 絵から作った厚みのある形（item/generated と同じ）で描く。手は [FirstPersonArm.holdItem] で柄を握らせる。
+     * `tool-right/`・`tool-left/` に、殴る 1 回の 30 コマ（`slow-*.png`）と押しっぱなしの 40 コマ（`mine-*.png`）を出し、手首の曲がりと前腕のひねり、
+     * 細かい刻みで振ったときの、1 刻みで肘が画面の上で動く角度のいちばん大きいところを書く
+     */
+    @Test
+    fun drawsTheTool() {
+        val path = System.getProperty("keshin.check")?.takeIf { it.isNotEmpty() } ?: return
+        val root = System.getProperty("keshin.toolOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        val jar = System.getProperty("keshin.mcJar")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        val itemName = System.getProperty("keshin.toolItem") ?: "diamond_pickaxe"
+        val limits = KeshinLimits.DEFAULT.copy(
+            maxFileBytes = Int.MAX_VALUE, maxTriangles = Int.MAX_VALUE, maxVertices = Int.MAX_VALUE, maxModelBytes = Int.MAX_VALUE,
+            maxSpringChains = Int.MAX_VALUE, maxColliders = Int.MAX_VALUE, maxTextureMemoryBytes = Long.MAX_VALUE,
+        )
+        val a = KeshinReader.read(File(path).readBytes(), limits)
+        val eye = System.getProperty("keshin.eyeHeight")?.toFloatOrNull() ?: HeightScale.defaultEyeHeight(a.meta.baseHeight)
+        val arms = mapOf(true to (FirstPersonArm.build(a, right = true) ?: error("右腕の骨が無い")), false to (FirstPersonArm.build(a, right = false) ?: error("左腕の骨が無い")))
+        val rig = HumanoidRig(a, Skinner(a))
+        var now = 0L
+        val hands = HandShapes(a, rig, MotionLibrary.builtIn.withAvatar(a.motions, rig)[MotionSlot.IDLE]) { now }
+        hands.set(0, 0)
+        hands.setHolding(leftHolding = true, rightHolding = true)
+        now += 1_000_000_000L
+        val textures = Textures(a)
+        val gimmick = GimmickRuntime(a).also { rt -> repeat(60) { rt.update(1f / 60f) } }
+        val sprite = ZipFile(jar).use { z -> ImageIO.read(z.getInputStream(z.getEntry("assets/minecraft/textures/item/$itemName.png"))) }
+        val quads = itemQuads(sprite)
+
+        val s = HeightScale.avatarRenderScaleForEye(eye)
+        println("道具 $itemName: s ${"%.3f".format(s)}")
+
+        // item/handheld の一人称の置き方。左手は ItemTransform.apply が translation の x と rotation の y・z を反転して使う（左手の欄は [0, 90, -25] なので、回し方は右手と同じになる）
+        fun model(right: Boolean) = M4().translate((if (right) 1.13f else -1.13f) / 16f, 3.2f / 16f, 1.13f / 16f).rotY(-90f).rotZ(25f).scale(0.68f).translate(-0.5f, -0.5f, -0.5f)
+        fun itemAt(swing: Float, right: Boolean) = vanillaToolFrame(swing, right).mul(model(right).m)
+        fun holdWith(item: M4, right: Boolean) = arms.getValue(right).holdItem(eye, item.toMat4(), s, hands.firstPersonFingers(right))
+
+        fun draw(swing: Float, right: Boolean): BufferedImage {
+            val item = itemAt(swing, right)
+            val arm = arms.getValue(right)
+            val frame = Frame(W, H)
+            holdWith(item, right)
+            for (part in arm.parts) if (gimmick.meshVisible(part.mesh)) frame.part(a, part, gimmick.primitiveMaterial(part.primitive), textures)
+            val rot = rot3(item)
+            for (q in quads) {
+                val c = q.corners.map { item.apply(it.x, it.y, it.z) * (1f / s) }
+                val n = apply3(rot, q.normal).normalized()
+                frame.flat(c[0], c[1], c[2], n, q.argb)
+                frame.flat(c[0], c[2], c[3], n, q.argb)
+            }
+            val image = frame.image()
+            val gr = image.createGraphics()
+            gr.color = Color.WHITE
+            gr.drawLine(W / 2 - 6, H / 2, W / 2 + 6, H / 2)
+            gr.drawLine(W / 2, H / 2 - 6, W / 2, H / 2 + 6)
+            gr.font = Font(Font.SANS_SERIF, Font.BOLD, 16)
+            gr.drawString("${if (right) "right" else "left"} attackAnim %.3f".format(swing), 8, 20)
+            gr.dispose()
+            return image
+        }
+
+        fun deg(r: Float) = "%4.0f°".format(Math.toDegrees(r.toDouble()))
+        fun mineSwing(k2: Int): Float {
+            val c = (k2 * 20f / 50f) % 4f
+            return if (c < 3f) c / 6f else 0.5f + (c - 3f) * 0.5f
+        }
+
+        for (right in listOf(true, false)) {
+            val name = if (right) "right" else "left"
+            val arm = arms.getValue(right)
+            val out = File(root, "tool-$name").also { it.mkdirs() }
+            for (k2 in 0 until 30) ImageIO.write(draw(k2 / 30f, right), "png", File(out, "slow-%03d.png".format(k2)))
+            for (k2 in 0 until 40) ImageIO.write(draw(mineSwing(k2), right), "png", File(out, "mine-%03d.png".format(k2)))
+            println("  $name（手首の曲がり〔手のひらの側・親指の側〕・前腕のひねり）:")
+            for (k2 in 0 until 30 step 2) {
+                holdWith(itemAt(k2 / 30f, right), right)
+                println("    ${"%.3f".format(k2 / 30f)}: ${deg(arm.heldWristBend)}〔${deg(arm.heldFlex)} ${deg(arm.heldDeviation)}〕 ${deg(arm.heldTwist)}  肘 ${point(arm.elbow)}、手首 ${point(arm.wrist)}（画面 ${screen(arm.wrist)}）")
+            }
+            var maxBend = 0f
+            var maxDeviation = 0f
+            var maxTwist = 0f
+            for (k2 in 0 until 40) {
+                holdWith(itemAt(mineSwing(k2), right), right)
+                maxBend = max(maxBend, arm.heldWristBend)
+                maxDeviation = max(maxDeviation, abs(arm.heldDeviation))
+                maxTwist = max(maxTwist, abs(arm.heldTwist))
+            }
+            println("    掘りつづけるあいだの最大: 曲がり ${deg(maxBend)}（親指・小指の側 ${deg(maxDeviation)}）、ひねり ${deg(maxTwist)}")
+            // 細かい刻みで振り、1 刻みで肘と拳が目から見て動く角度を比べる（目を中心に大きさを変えても、目から見た向きは変わらない）
+            var lastElbow: Vec3? = null
+            var lastFist: Vec3? = null
+            var jump = 0f
+            var jumpAt = 0f
+            var fistThen = 0f
+            for (k2 in 0..1000) {
+                holdWith(itemAt(k2 / 1000f, right), right)
+                val e = arm.elbow.normalized()
+                val f = arm.heldFist.normalized()
+                val pe = lastElbow
+                val pf = lastFist
+                if (pe != null && pf != null) {
+                    val d = kotlin.math.acos(e.dot(pe).coerceIn(-1f, 1f))
+                    if (d > jump) { jump = d; jumpAt = k2 / 1000f; fistThen = kotlin.math.acos(f.dot(pf).coerceIn(-1f, 1f)) }
+                }
+                lastElbow = e
+                lastFist = f
+            }
+            println("    1/1000 刻みで肘がいちばん動いたところ: attackAnim ${"%.3f".format(jumpAt)} で ${"%.2f".format(Math.toDegrees(jump.toDouble()))}°（そのとき拳は ${"%.2f".format(Math.toDegrees(fistThen.toDouble()))}°）")
+        }
+        println("  出した: ${root.absolutePath}")
+    }
+
+    /** バニラの一人称の、振る持ち物（WHACK）を置く変換（applyItemArmTransform と swingArm。持ち替えなし）。[right] が false なら左手（invert = −1） */
+    private fun vanillaToolFrame(attack: Float, right: Boolean = true): M4 {
+        val i = if (right) 1f else -1f
+        val sq = sqrt(attack)
+        val pi = PI.toFloat()
+        return M4().translate(i * 0.56f, -0.52f, -0.72f)
+            .translate(i * -0.4f * sin(sq * pi), 0.2f * sin(sq * 2f * pi), -0.2f * sin(attack * pi))
+            .rotY(i * (45f + sin(attack * attack * pi) * -20f)).rotZ(i * sin(sq * pi) * -20f).rotX(sin(sq * pi) * -80f).rotY(i * -45f)
+    }
+
+    /** 持ち物の絵の 1 ピクセル分の面（item/generated と同じく、表は z = 8.5/16、裏は 7.5/16、横は隣が透明な辺だけ） */
+    private class Quad(val corners: List<Vec3>, val normal: Vec3, val argb: Int)
+
+    private fun itemQuads(img: BufferedImage): List<Quad> {
+        val w = img.width
+        val h = img.height
+        fun opaque(x: Int, y: Int) = x in 0 until w && y in 0 until h && (img.getRGB(x, y) ushr 24) > 0
+        val z0 = 7.5f / 16f
+        val z1 = 8.5f / 16f
+        val out = ArrayList<Quad>()
+        for (y in 0 until h) for (x in 0 until w) {
+            if (!opaque(x, y)) continue
+            val c = img.getRGB(x, y)
+            val x0 = x.toFloat() / w
+            val x1 = (x + 1f) / w
+            val top = 1f - y.toFloat() / h
+            val bottom = 1f - (y + 1f) / h
+            out += Quad(listOf(Vec3(x0, bottom, z1), Vec3(x1, bottom, z1), Vec3(x1, top, z1), Vec3(x0, top, z1)), Vec3(0f, 0f, 1f), c)
+            out += Quad(listOf(Vec3(x1, bottom, z0), Vec3(x0, bottom, z0), Vec3(x0, top, z0), Vec3(x1, top, z0)), Vec3(0f, 0f, -1f), c)
+            if (!opaque(x - 1, y)) out += Quad(listOf(Vec3(x0, bottom, z0), Vec3(x0, bottom, z1), Vec3(x0, top, z1), Vec3(x0, top, z0)), Vec3(-1f, 0f, 0f), c)
+            if (!opaque(x + 1, y)) out += Quad(listOf(Vec3(x1, bottom, z1), Vec3(x1, bottom, z0), Vec3(x1, top, z0), Vec3(x1, top, z1)), Vec3(1f, 0f, 0f), c)
+            if (!opaque(x, y - 1)) out += Quad(listOf(Vec3(x0, top, z1), Vec3(x1, top, z1), Vec3(x1, top, z0), Vec3(x0, top, z0)), Vec3(0f, 1f, 0f), c)
+            if (!opaque(x, y + 1)) out += Quad(listOf(Vec3(x0, bottom, z0), Vec3(x1, bottom, z0), Vec3(x1, bottom, z1), Vec3(x0, bottom, z1)), Vec3(0f, -1f, 0f), c)
+        }
+        return out
+    }
+
+    /** 行列の回転の部分（行優先の 3×3。大きさは同じ倍率として列ごとに長さ 1 にする） */
+    private fun rot3(m: M4): FloatArray {
+        val r = FloatArray(9)
+        for (c in 0 until 3) {
+            val len = sqrt(m.m[c] * m.m[c] + m.m[4 + c] * m.m[4 + c] + m.m[8 + c] * m.m[8 + c])
+            for (row in 0 until 3) r[row * 3 + c] = m.m[row * 4 + c] / len
+        }
+        return r
+    }
+
+    private fun apply3(r: FloatArray, v: Vec3) = Vec3(r[0] * v.x + r[1] * v.y + r[2] * v.z, r[3] * v.x + r[4] * v.y + r[5] * v.z, r[6] * v.x + r[7] * v.y + r[8] * v.z)
+
     /** バニラの素手の右腕（ItemInHandRenderer.renderPlayerArm と AvatarRenderer.renderHand）の、腕のモデルのピクセルからカメラの空間（ブロック）への変換 */
     private fun vanillaArm(swing: Float): M4 {
         val sq = sqrt(swing)
@@ -153,6 +318,11 @@ class FirstPersonArmSheetTest {
         }
 
         fun translate(x: Float, y: Float, z: Float) = mul(floatArrayOf(1f, 0f, 0f, x, 0f, 1f, 0f, y, 0f, 0f, 1f, z, 0f, 0f, 0f, 1f))
+
+        /** core の [Mat4]（列優先）にする */
+        fun toMat4() = Mat4(FloatArray(16) { k -> m[(k % 4) * 4 + k / 4] })
+
+        fun scale(s: Float) = mul(floatArrayOf(s, 0f, 0f, 0f, 0f, s, 0f, 0f, 0f, 0f, s, 0f, 0f, 0f, 0f, 1f))
 
         fun rotX(deg: Float): M4 {
             val c = cos(Math.toRadians(deg.toDouble())).toFloat()
@@ -279,6 +449,34 @@ class FirstPersonArmSheetTest {
         }
 
         fun image(): BufferedImage = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB).also { it.setRGB(0, 0, w, h, color, 0, w) }
+
+        /** 1 色の三角形を、両面とも奥行きを比べて塗る（持ち物の絵の 1 ピクセル分の面） */
+        fun flat(p0: Vec3, p1: Vec3, p2: Vec3, n: Vec3, argb: Int) {
+            val s0 = project(p0) ?: return
+            val s1 = project(p1) ?: return
+            val s2 = project(p2) ?: return
+            val area = (s1[0] - s0[0]) * (s2[1] - s0[1]) - (s2[0] - s0[0]) * (s1[1] - s0[1])
+            if (abs(area) < 1e-6f) return
+            val light = 0.5f + 0.5f * abs(n.x * LX + n.y * LY + n.z * LZ)
+            val rgb = (((argb shr 16 and 0xFF) * light).toInt() shl 16) or (((argb shr 8 and 0xFF) * light).toInt() shl 8) or ((argb and 0xFF) * light).toInt()
+            val x0 = max(0, floor(min(s0[0], min(s1[0], s2[0]))).toInt())
+            val x1 = min(w - 1, max(s0[0], max(s1[0], s2[0])).toInt())
+            val y0 = max(0, floor(min(s0[1], min(s1[1], s2[1]))).toInt())
+            val y1 = min(h - 1, max(s0[1], max(s1[1], s2[1])).toInt())
+            for (py in y0..y1) for (px in x0..x1) {
+                val cx = px + 0.5f
+                val cy = py + 0.5f
+                val w0 = ((s1[0] - cx) * (s2[1] - cy) - (s2[0] - cx) * (s1[1] - cy)) / area
+                val w1 = ((s2[0] - cx) * (s0[1] - cy) - (s0[0] - cx) * (s2[1] - cy)) / area
+                val w2 = 1f - w0 - w1
+                if (w0 < 0f || w1 < 0f || w2 < 0f) continue
+                val iw = w0 * s0[2] + w1 * s1[2] + w2 * s2[2]
+                val i = py * w + px
+                if (iw <= depth[i]) continue
+                depth[i] = iw
+                color[i] = rgb
+            }
+        }
 
         companion object {
             const val NEAR = 0.01f
