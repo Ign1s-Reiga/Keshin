@@ -449,4 +449,26 @@ class MotionPlayerTest {
         // 両足首の間は、脚の長さ（0.87）より広く開く
         assertTrue(spread > 1.0f, "$spread")
     }
+
+    /** はしご・つたでは、上下に動いた距離で登るモーションを進める（1.2 ブロックで 1 周。止まると止まり、下りると逆に回る）。左右の手は交互に上へ伸びる */
+    @Test
+    fun climbingMovesTheHandsAndFeetByTheDistanceClimbed() {
+        val r = Rigged(TestAvatars.humanoid())
+        val up = MotionInput(onGround = false, supported = true, climbing = true, verticalSpeed = 2.4f)
+        repeat(20) { r.step(up, dt = 1f / 20f) }
+        assertEquals(1f, r.player.weight(MotionSlot.CLIMB), 1e-3f)
+        assertFalse(r.player.airborne)
+        fun handGap() = r.pos(HumanBone.LEFT_HAND).y - r.pos(HumanBone.RIGHT_HAND).y
+        val start = r.player.phase
+        val gap = handGap()
+        // 0.6 ブロック上ると半周して、上の手が入れ替わる
+        repeat(5) { r.step(up, dt = 1f / 20f) }
+        assertEquals(0.5f, (r.player.phase - start + 1f) % 1f, 1e-3f)
+        assertTrue(handGap() * gap < 0f, "${handGap()} / $gap")
+        val held = r.player.phase
+        repeat(10) { r.step(up.copy(verticalSpeed = 0f), dt = 1f / 20f) }
+        assertEquals(held, r.player.phase, 1e-6f)
+        repeat(5) { r.step(up.copy(verticalSpeed = -2.4f), dt = 1f / 20f) }
+        assertEquals(start, r.player.phase, 1e-3f)
+    }
 }

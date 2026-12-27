@@ -834,6 +834,38 @@ def tread(t):
     return b, [0.0, 0.0, 0.0]
 
 
+# ---- 登る（はしご・つた） -------------------------------------------------------------------------
+
+# はしごやつたに掴まって上り下りする。左手と右足、右手と左足を交互に上の段へ伸ばす（1 周で両手を 1 回ずつ）。
+# 上の手は頭の前上の段を肘をほぼ伸ばして掴み、下の手は胸の前の段を肘を曲げて掴む。上の足は膝を曲げて上の段に、下の足はほぼ伸ばして下の段に置く（足の裏は水平）。
+# バニラは上り下りで脚の振りが進まないので、Keshin は上下に動いた距離で進める（MotionPlayer の CLIMB_CYCLE ブロックで 1 周。下りるときは逆に回り、止まると止まる）。
+# cadence は使わない（1 とする）。値は左で書く
+CLIMB = {
+    "lean": 6.0, "arm_lower": 85.0,
+    "high_swing": -135.0, "high_elbow": 15.0, "low_swing": -40.0, "low_elbow": 110.0,
+    "high_thigh": 60.0, "high_knee": 95.0, "low_thigh": 8.0, "low_knee": 12.0,
+}
+
+
+def climb(p):
+    c = CLIMB
+    b = empty()
+    # 1 で左手と右足が上、0 で右手と左足が上
+    up = (1 + math.cos(2 * math.pi * p)) / 2
+    b["spine"] = [c["lean"] / 2, 0.0, 0.0]
+    b["chest"] = [c["lean"] / 2, 0.0, 0.0]
+    head_level(b)
+    for side, k in (("left", up), ("right", 1 - up)):
+        swing = c["low_swing"] + (c["high_swing"] - c["low_swing"]) * k
+        elbow = c["low_elbow"] + (c["high_elbow"] - c["low_elbow"]) * k
+        set_arm(b, side, swing, c["arm_lower"], elbow)
+    for side, k in (("left", 1 - up), ("right", up)):
+        thigh = c["low_thigh"] + (c["high_thigh"] - c["low_thigh"]) * k
+        knee = c["low_knee"] + (c["high_knee"] - c["low_knee"]) * k
+        set_leg(b, side, thigh, knee, knee - thigh)
+    return b, [0.0, 0.0, 0.0]
+
+
 # ---- 書き出し ------------------------------------------------------------------------------------
 
 def feet_under(bones):
@@ -955,6 +987,7 @@ def main():
         build("sleep", sleep, [k * 0.5 for k in range(8)], "free", length=4.0, loop=True),
         build_cycle("swim", swim, SWIM_CADENCE),
         build("tread", tread, [k * 0.05 for k in range(36)], "free", length=TREAD_LENGTH, loop=True),
+        build_cycle("climb", climb, 1.0),
     ]
     for d in docs:
         write(d)

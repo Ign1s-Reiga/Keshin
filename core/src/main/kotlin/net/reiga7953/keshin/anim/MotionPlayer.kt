@@ -40,6 +40,8 @@ data class MotionInput(
     val swimming: Float = 0f,
     /** 水の中にいる（足元が水に入っている）。地面を離れて少し（[MotionPlayer] の TREAD_DELAY 秒）たつと立ち泳ぎにする（[MotionSlot.TREAD]） */
     val inWater: Boolean = false,
+    /** はしご・つたに掴まって地面を離れている。登るモーションにし、上下の速さ（[verticalSpeed]）で手足を進める（[MotionSlot.CLIMB]） */
+    val climbing: Boolean = false,
     val sprinting: Boolean = false,
     val onGround: Boolean = true,
     /** 地面に立っていなくても体が支えられている（水の中・はしご・エリトラ）。跳ぶ・落ちる・飛ぶのモーションにしない */
@@ -137,7 +139,7 @@ class MotionPlayer(
      * 自分が飛んでいるとき、または離れてから [FALL_DELAY] 秒たっても跳ぶ・落ちるとみなしていないときは、宙に浮いているとする。
      */
     private fun updateAir(input: MotionInput, dt: Float) {
-        if (input.onGround || input.supported || input.sitting || input.riding || input.sleeping) {
+        if (input.onGround || input.supported || input.sitting || input.riding || input.sleeping || input.climbing) {
             airborne = false
             floating = false
             airTime = 0f
@@ -176,6 +178,7 @@ class MotionPlayer(
                 targets[MotionSlot.RIDE_WIDE.ordinal] = wide
             }
             input.sitting -> targets[MotionSlot.SIT.ordinal] = 1f
+            input.climbing -> targets[MotionSlot.CLIMB.ordinal] = 1f
             // 浅い水で跳んだだけでは変えない
             waterTime >= TREAD_DELAY -> targets[MotionSlot.TREAD.ordinal] = 1f
             airborne -> {
@@ -221,12 +224,14 @@ class MotionPlayer(
     }
 
     private fun advance(input: MotionInput, dt: Float) {
-        // 足の運び: バニラの脚の振りが進んだ分だけ、混ぜている cycle のモーションの cadence で位相を進める
+        // 足の運び: バニラの脚の振りが進んだ分だけ、混ぜている cycle のモーションの cadence で位相を進める。
+        // 登るモーションだけは脚の振りが進まないので、その重みの分は上下に動いた距離で進める（下りるときは逆に回る）
         val swing = if (lastLimbSwing.isNaN()) 0f else (input.limbSwing - lastLimbSwing).coerceIn(0f, MAX_SWING_STEP)
         lastLimbSwing = input.limbSwing
         var w = 0f
         var c = 0f
         for (s in slots) {
+            if (s == MotionSlot.CLIMB) continue
             val m = library[s] ?: continue
             if (!m.cycle) continue
             w += weights[s.ordinal]
@@ -234,7 +239,8 @@ class MotionPlayer(
         }
         val cadence = if (w > MIN_WEIGHT) c / w else 1f
         val direction = if (input.forwardSpeed < -BACKWARD_SPEED) -1f else 1f
-        val p = phase + swing * SWING_TO_CYCLE * cadence * direction
+        val climb = weights[MotionSlot.CLIMB.ordinal]
+        val p = phase + swing * SWING_TO_CYCLE * cadence * direction * (1f - climb) + climb * input.verticalSpeed * dt.coerceAtLeast(0f) / CLIMB_CYCLE
         phase = p - floor(p)
 
         for (s in slots) {
@@ -376,6 +382,9 @@ class MotionPlayer(
 
         /** 水の中で地面を離れてから立ち泳ぎにするまでの時間（秒） */
         const val TREAD_DELAY = 0.3f
+
+        /** はしご・つたを上下にこれだけ動くと、登るモーションが 1 周する（ブロック。両手を 1 回ずつ上の段へ伸ばす） */
+        const val CLIMB_CYCLE = 1.2f
 
         /** Humanoid の骨の親の番号（アバターが持っていない骨も含めた、決まった親子関係）。無ければ -1 */
         val PARENT: IntArray = IntArray(HumanBone.entries.size) { i -> HumanBone.PARENT[HumanBone.entries[i]]?.ordinal ?: -1 }

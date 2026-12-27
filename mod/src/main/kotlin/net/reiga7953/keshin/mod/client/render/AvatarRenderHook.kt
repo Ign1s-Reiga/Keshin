@@ -443,6 +443,7 @@ object AvatarRenderHook {
             // ダッシュ泳ぎは水の中だけ泳ぐモーションにする（水の外で這うときは、手足をバニラの角度に寄せる。[VanillaBody]）
             swimming = if (player.isInWater) player.getSwimAmount(partialTick) else 0f,
             inWater = player.isInWater,
+            climbing = player.onClimbable() && !player.onGround() && !player.isPassenger,
             sprinting = player.isSprinting,
             onGround = player.onGround(),
             supported = player.isInWater || player.onClimbable() || player.isFallFlying,
