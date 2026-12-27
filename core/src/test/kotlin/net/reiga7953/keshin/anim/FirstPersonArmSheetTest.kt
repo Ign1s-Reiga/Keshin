@@ -500,6 +500,40 @@ class FirstPersonArmSheetTest {
     }
 
     /**
+     * 1 ブロックの隙間を這う（ほふく前進）アバターを、1 周（0.9 ブロック、脚の振り 3.6）を 0.05 秒ずつ 14 コマ描く（`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`）。
+     * 置き方は mod の VanillaBody と同じく、前（南、+Z）を見て水の外で泳ぐ姿勢のバニラの式: Rx(90°) で伏せてから (0, −1, −0.3) ずらし、
+     * 体のいちばん低いところ（AvatarDriver.lowestBody）を床（高さ 0）に合わせる。頭はバニラと同じく 45° 上を向く。高さ 1 に天井を置く。
+     * `crawl-side-00.png`〜（左から）・`crawl-front-00.png`〜（左前の低いところから）・`crawl-top-00.png`〜（真上から）を出す
+     */
+    @Test
+    fun drawsCrawling() {
+        val out = System.getProperty("keshin.poseOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        val stage = Stage.load(out) ?: return
+        val yAxis = Vec3(0f, 1f, 0f)
+        val rotation = Quat.axisAngle(Vec3(1f, 0f, 0f), (PI / 2).toFloat())
+        val at = stage.place(rotation.rotate(Vec3(0f, -1f, -0.3f)), rotation)
+        val ceiling = listOf(Stage.Solid.box(Vec3(-1.5f, 1f, -3f), Vec3(1.5f, 1.25f, 2f), 0x8A8A8A, 0x6F6F6F))
+        val driver = stage.driver()
+        var swing = 0f
+        fun step() {
+            swing += 0.26f
+            driver.update(MotionInput(onGround = true, crawling = 1f, limbSwing = swing, limbSwingAmount = 0.26f, headPitchDeg = -45f), BuiltinInput(isLocal = true, grounded = true), 1f / 20f, at)
+        }
+        repeat(20) { step() }
+        for (f in 0 until 14) {
+            val meshes = stage.meshes(driver, at)
+            val low = stage.lowest(at, driver::lowestBody)
+            for (m in meshes) m.lift(-low)
+            if (f == 0) println("這う: 体のいちばん低いところを床に合わせるため ${"%.1f".format(-low * 100f)} cm 上げる")
+            stage.draw(meshes, ceiling, 0f, Vec3(1.8f, 0.45f, -0.25f), Vec3(0f, 0.25f, -0.25f), yAxis, "crawl-side-%02d.png".format(f))
+            stage.draw(meshes, emptyList(), 0f, Vec3(0.7f, 0.6f, 1.5f), Vec3(0f, 0.15f, -0.2f), yAxis, "crawl-front-%02d.png".format(f))
+            stage.draw(meshes, emptyList(), 0f, Vec3(0.01f, 2.1f, -0.25f), Vec3(0f, 0f, -0.25f), Vec3(0f, 0f, 1f), "crawl-top-%02d.png".format(f))
+            step()
+        }
+        println("這う絵: ${out.absolutePath}")
+    }
+
+    /**
      * 三人称で盾を構える・弓を引く・食べるアバターと、同じ姿勢のバニラのプレイヤー（箱）を描く（レビュー用。
      * `-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー> -Dkeshin.mcJar=<Minecraft の jar>`）。
      * アバターの腕は Mod と同じく、バニラの HumanoidModel.setupAnim が決める角度（[vanillaUseArms]）を LimbAngles で渡す（VanillaBody と同じく、
