@@ -26,7 +26,7 @@ class BodyPartsTest {
      * 5 Ribbon は Head の子で揺れものでない。8 Body はメッシュを持つ根、9 Prop は Humanoid の下に無い根。
      * 頂点 0〜8 はそれぞれノード 0〜7・9 にだけ付く。頂点 9 は Head 0.3・Hair 0.7、頂点 10 は Hand.R 0.6・Spine 0.4
      */
-    private fun avatar(): Avatar {
+    private fun avatar(withSprings: Boolean = true): Avatar {
         val specs = listOf(
             TestAvatars.NodeSpec("Hips", -1, Transform(Vec3(0f, 0.9f, 0f))),
             TestAvatars.NodeSpec("Spine", 0, Transform(Vec3(0f, 0.2f, 0f))),
@@ -65,7 +65,7 @@ class BodyPartsTest {
         )
         return Avatar(
             built.meta, built.nodes, built.nodeOrder, built.skins, built.meshes, built.materials, built.images, built.icons,
-            built.humanoid, built.gimmick, Springs(listOf(hair), emptyList()),
+            built.humanoid, built.gimmick, Springs(if (withSprings) listOf(hair) else emptyList(), emptyList()),
         )
     }
 
@@ -83,6 +83,20 @@ class BodyPartsTest {
         assertContentEquals(intArrayOf(0), parts.seat.single())
         // 這う体を測るのは部位を持つすべての頂点（手も入る。揺れもの・Humanoid の下に無いものは除く）
         assertContentEquals(intArrayOf(0, 1, 2, 5, 6, 7, 10), parts.body.single())
+    }
+
+    /**
+     * 揺れものでなくても（VRM のスプリングボーンを読まなかった髪など）、Head から下がった Hair・HairTip は 2 本つながった枝なので部位を持たない。
+     * Head の下に 1 本だけ付いた Ribbon は Head のまま
+     */
+    @Test
+    fun hangingChainsWithoutSpringsAreNotBody() {
+        val parts = BodyParts(avatar(withSprings = false))
+        val h = { b: HumanBone -> b.ordinal }
+        assertContentEquals(
+            intArrayOf(h(HumanBone.HIPS), h(HumanBone.SPINE), h(HumanBone.HEAD), -1, -1, h(HumanBone.HEAD), h(HumanBone.RIGHT_UPPER_ARM), h(HumanBone.RIGHT_HAND), -1, -1, h(HumanBone.RIGHT_HAND)),
+            parts.bones.single(),
+        )
     }
 
     @Test
