@@ -985,15 +985,31 @@ CRAWL_ARMS = [
     (0.65, {"upper_front": 15.0, "upper_lower": -5.0, "fore_front": 190.0, "fore_lower": -45.0, "palm_front": 90.0, "palm_lower": 0.0}),
     (0.85, {"upper_front": 35.0, "upper_lower": -40.0, "fore_front": 190.0, "fore_lower": -50.0, "palm_front": 90.0, "palm_lower": 0.0}),
 ]
-# 左脚（位相 0 で膝をいちばん引き寄せる）。太ももとすねの向きは腰の空間のベクトル（+X が外、−Y が足の側、+Z が床の側）、足首の背屈（度）
+# 左脚（位相 0 で膝をいちばん引き寄せる）。太ももを外へ開く角度と前（床の側）へ出す角度（bend_leg と同じ測り方）、膝の曲げ、太ももの外旋（膝の曲がる向きを、
+# 太ももの後ろから内へ回す角度。0 なら足は背中の側へ上がり、90 なら床に沿って内へ曲がる）、足首の背屈（度）。外旋は膝を引き寄せるあいだだけ大きくし、
+# 脚を伸ばして押すところでは膝を床へ向けて戻す（ずっと 90° ほどひねっていると、伸ばした脚でも膝が横を向き、付け根の肌が絞られて細く折れて見える）
 CRAWL_LEGS = [
-    (0.00, {"tx": 0.93, "ty": -0.30, "tz": 0.12, "sx": -0.40, "sy": -0.91, "sz": 0.10, "dorsi": -20.0}),
-    (0.20, {"tx": 0.62, "ty": -0.78, "tz": 0.08, "sx": -0.05, "sy": -0.995, "sz": 0.08, "dorsi": -35.0}),
-    (0.45, {"tx": 0.17, "ty": -0.985, "tz": 0.05, "sx": -0.05, "sy": -0.99, "sz": 0.04, "dorsi": -50.0}),
-    (0.75, {"tx": 0.62, "ty": -0.78, "tz": 0.02, "sx": -0.20, "sy": -0.98, "sz": 0.02, "dorsi": -35.0}),
+    (0.00, {"abduct": 50.0, "forward": 20.0, "knee": 100.0, "twist": 70.0, "dorsi": -20.0}),
+    (0.20, {"abduct": 30.0, "forward": 10.0, "knee": 55.0, "twist": 55.0, "dorsi": -35.0}),
+    (0.45, {"abduct": 8.0, "forward": 3.0, "knee": 10.0, "twist": 10.0, "dorsi": -50.0}),
+    (0.75, {"abduct": 30.0, "forward": 5.0, "knee": 65.0, "twist": 60.0, "dorsi": -35.0}),
 ]
 # 胴: 腰を長い軸のまわりに回して引き寄せた膝の側を浮かせる量（度。背骨で半分戻す）と、背骨と胸を引き寄せた膝の側へ縮める量（度）
 CRAWL = {"roll": 8.0, "bend": 6.0}
+
+
+def leg_vectors(abduct, forward, knee, twist):
+    """太ももを外へ abduct 度・前へ forward 度向け（bend_leg と同じ測り方）、膝を knee 度曲げ、太ももを twist 度外旋したときの、太ももとすねの向き（bend_leg に渡す形）"""
+    a = math.radians(abduct)
+    f = math.radians(forward)
+    t = [math.sin(a), -math.cos(a) * math.cos(f), math.cos(a) * math.sin(f)]
+    t0 = mul(mat_x(-forward), mat_z(abduct))
+    side = apply(t0, [1.0, 0.0, 0.0])
+    front = apply(t0, [0.0, 0.0, 1.0])
+    w = math.radians(twist)
+    behind = [-math.cos(w) * front[i] - math.sin(w) * side[i] for i in range(3)]
+    k = math.radians(knee)
+    return t, [math.cos(k) * t[i] + math.sin(k) * behind[i] for i in range(3)]
 
 
 def crawl(p):
@@ -1011,7 +1027,8 @@ def crawl(p):
         point_arm(b, side, (a["upper_front"], a["upper_lower"]), a["roll"], a["elbow"], a["twist"], a["wrist"])
     for side, q in (("left", p + 0.5), ("right", p)):
         g = flowing(q, CRAWL_LEGS)
-        bend_leg(b, side, [g["tx"], g["ty"], g["tz"]], [g["sx"], g["sy"], g["sz"]], g["dorsi"])
+        thigh, shin = leg_vectors(g["abduct"], g["forward"], g["knee"], g["twist"])
+        bend_leg(b, side, thigh, shin, g["dorsi"])
     return b, [0.0, 0.0, 0.0]
 
 
