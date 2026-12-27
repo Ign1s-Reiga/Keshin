@@ -582,6 +582,50 @@ class FirstPersonArmSheetTest {
     }
 
     /**
+     * 激流で回るアバターを、上を 30° 見て飛ぶ向き（足元を中心にバニラと同じく Rx(90° + 視線の上下) で倒す）で、体の長い軸のまわりに 15° ずつ 1 周回して 24 コマ描く
+     * （`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`。ゲームでは 1 tick に 75° 回る）。右手のトライデントは Mod と同じく、手の座標 · アバターの大きさに直す倍率 ·
+     * 持ち直し（ItemAnchors.thrust。柄の端から 2 ピクセルの所を握り、真ん中の穂先を腕の先へ）· trident_in_hand の thirdperson_righthand · scale(1, −1, −1) で TridentModel の箱を置く。
+     * `riptide-side-00.png`〜（横から）・`riptide-front-00.png`〜（進む先の斜め前から）・`riptide-back-00.png`〜（後ろの斜め上から）を出す
+     */
+    @Test
+    fun drawsRiptide() {
+        val out = System.getProperty("keshin.poseOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        val stage = Stage.load(out) ?: return
+        val yAxis = Vec3(0f, 1f, 0f)
+        val driver = stage.driver()
+        val pitch = -30f
+        val grip = FloatArray(12)
+        val item = itemTransform("trident", left = false)
+        val k = VANILLA_MODEL_SCALE / stage.s
+        fun place(spin: Float) = stage.place(Vec3.ZERO, Quat.axisAngle(Vec3(1f, 0f, 0f), (90f + pitch) * PI.toFloat() / 180f) * Quat.axisAngle(yAxis, spin * PI.toFloat() / 180f))
+        fun rows(t: Mat4) = FloatArray(16) { i -> t[i / 4, i % 4] }
+        val input = MotionInput(onGround = false, supported = true, riptide = 1f, riptideRight = true, holdingRight = true)
+        repeat(20) { driver.update(input, BuiltinInput(isLocal = true), 1f / 20f, place(0f)) }
+        for (f in 0 until 24) {
+            val at = place(f * -15f)
+            driver.update(input, BuiltinInput(isLocal = true), 1f / 20f, at)
+            val meshes = stage.meshes(driver, at)
+            val held = ArrayList<Stage.Solid>()
+            if (driver.anchors.hand(driver.skinned.skinner, true, grip)) {
+                val thrust = driver.anchors.thrust(driver.skinned.skinner, true, k, item.apply(0f, 25f / 16f, 0f), item.apply(0f, -4f / 16f, 0f))!!
+                val frame = M4(floatArrayOf(grip[3], grip[6], grip[9], grip[0], grip[4], grip[7], grip[10], grip[1], grip[5], grip[8], grip[11], grip[2], 0f, 0f, 0f, 1f))
+                val m = M4(rows(Mat4.fromTRS(Vec3.ZERO, at.rotation, Vec3(stage.s, stage.s, stage.s)))).mul(frame.m).scale(k).mul(rows(thrust)).mul(item.m)
+                heldItem("trident", m, emptyMap(), held, ArrayList())
+                if (f == 0) {
+                    val g = driver.skinned.skinner.globals
+                    fun bone(b: HumanBone) = driver.avatar.humanoid[b].takeIf { it >= 0 }?.let { fmt(at.rotation.rotate(g[it].translation() * stage.s)) } ?: "-"
+                    println("激流: 頭 ${bone(HumanBone.HEAD)} 右手首 ${bone(HumanBone.RIGHT_HAND)} 握る所 ${fmt(m.apply(0f, 25f / 16f, 0f))} 穂先 ${fmt(m.apply(0f, -4f / 16f, 0f))}")
+                }
+            }
+            val center = at.rotation.rotate(Vec3(0f, 1.6f, 0f))
+            stage.draw(meshes, held, -8f, center + Vec3(3.6f, 0.2f, 0f), center, yAxis, "riptide-side-%02d.png".format(f))
+            stage.draw(meshes, held, -8f, center + Vec3(1.2f, 1.4f, 3.2f), center, yAxis, "riptide-front-%02d.png".format(f))
+            stage.draw(meshes, held, -8f, center + Vec3(1.0f, 0.8f, -3.4f), center, yAxis, "riptide-back-%02d.png".format(f))
+        }
+        println("激流の絵: ${out.absolutePath}")
+    }
+
+    /**
      * 三人称で盾を構える・弓を引く・食べるアバターと、同じ姿勢のバニラのプレイヤー（箱）を描く（レビュー用。
      * `-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー> -Dkeshin.mcJar=<Minecraft の jar>`）。
      * アバターの腕は Mod と同じく、バニラの HumanoidModel.setupAnim が決める角度（[vanillaUseArms]）を LimbAngles で渡す（VanillaBody と同じく、
@@ -706,8 +750,8 @@ class FirstPersonArmSheetTest {
 
     /**
      * 持ち物の、腕の先の座標（ItemInHandLayer の translate のあと。ブロック）から持ち物のモデルの空間への変換。表示の変換は ItemTransform.apply
-     * （左手は translation の x と rotation の y・z を反転し、最後に (−0.5, −0.5, −0.5) ずらす）で、盾はそのあと ShieldSpecialRenderer の scale(1, −1, −1)。
-     * 値は shield_blocking・bow・item/generated の thirdperson_righthand・thirdperson_lefthand（generated は左手の欄が無いので右手の欄）
+     * （左手は translation の x と rotation の y・z を反転し、最後に (−0.5, −0.5, −0.5) ずらす）で、盾とトライデントはそのあと items の定義の scale(1, −1, −1)。
+     * 値は shield_blocking・bow・item/generated・trident_in_hand の thirdperson_righthand・thirdperson_lefthand（generated は左手の欄が無いので右手の欄）
      */
     private fun itemTransform(use: String, left: Boolean): M4 {
         fun display(tx: Float, ty: Float, tz: Float, rx: Float, ry: Float, rz: Float, s: Float) =
@@ -715,19 +759,30 @@ class FirstPersonArmSheetTest {
         return when (use) {
             "shield" -> (if (left) display(11.51f, 7f, 2.5f, 45f, 155f, 0f, 1f) else display(-3.49f, 11f, -2f, 45f, 155f, 0f, 1f))
                 .mul(floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 1f))
+            "trident" -> (if (left) display(3f, 17f, 12f, 0f, 60f, 0f, 1f) else display(11f, 17f, -2f, 0f, 60f, 0f, 1f))
+                .mul(floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 1f))
             "bow" -> if (left) display(-1f, -2f, 2.5f, -80f, -280f, 40f, 0.9f) else display(-1f, -2f, 2.5f, -80f, 260f, -40f, 0.9f)
             else -> display(0f, 3f, 1f, 0f, 0f, 0f, 0.55f)
         }
     }
 
-    /** 持ち物を、持ち物のモデルの空間から世界への変換 [m] で置いて [solids]（盾の板と取っ手）か [quads]（弓・食べ物の絵）に足す */
+    /** 持ち物を、持ち物のモデルの空間から世界への変換 [m] で置いて [solids]（盾の板と取っ手・トライデントの柄と穂先）か [quads]（弓・食べ物の絵）に足す */
     private fun heldItem(use: String, m: M4, sprites: Map<String, List<Quad>>, solids: MutableList<Stage.Solid>, quads: MutableList<Quad>) {
+        fun box(x: Float, y: Float, z: Float, dx: Float, dy: Float, dz: Float, top: Int, side: Int) =
+            Stage.Solid(List(8) { i -> m.apply((if (i and 1 != 0) x + dx else x) / 16f, (if (i and 2 != 0) y + dy else y) / 16f, (if (i and 4 != 0) z + dz else z) / 16f) }, top, side)
         if (use == "shield") {
             // ShieldModel の板 (−6, −11, −2) 大きさ (12, 22, 1) と取っ手 (−1, −3, −1) 大きさ (2, 6, 6)（ピクセル）
-            fun box(x: Float, y: Float, z: Float, dx: Float, dy: Float, dz: Float, top: Int, side: Int) =
-                Stage.Solid(List(8) { i -> m.apply((if (i and 1 != 0) x + dx else x) / 16f, (if (i and 2 != 0) y + dy else y) / 16f, (if (i and 4 != 0) z + dz else z) / 16f) }, top, side)
             solids += box(-6f, -11f, -2f, 12f, 22f, 1f, 0x9A7B4F, 0x7E6440)
             solids += box(-1f, -3f, -1f, 2f, 6f, 6f, 0x5E4A30, 0x4E3D28)
+            return
+        }
+        if (use == "trident") {
+            // TridentModel の柄 (−0.5, 2, −0.5) 大きさ (1, 25, 1)・根元 (−1.5, 0, −0.5) (3, 2, 1)・左の穂先 (−2.5, −3, −0.5)・真ん中 (−0.5, −4, −0.5)・右 (1.5, −3, −0.5)（ピクセル）
+            solids += box(-0.5f, 2f, -0.5f, 1f, 25f, 1f, 0x7FC4BA, 0x5A9990)
+            solids += box(-1.5f, 0f, -0.5f, 3f, 2f, 1f, 0x7FC4BA, 0x5A9990)
+            solids += box(-2.5f, -3f, -0.5f, 1f, 4f, 1f, 0xB8E6DF, 0x8CC4BC)
+            solids += box(-0.5f, -4f, -0.5f, 1f, 4f, 1f, 0xB8E6DF, 0x8CC4BC)
+            solids += box(1.5f, -3f, -0.5f, 1f, 4f, 1f, 0xB8E6DF, 0x8CC4BC)
             return
         }
         val r = rot3(m)
