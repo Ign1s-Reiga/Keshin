@@ -440,7 +440,8 @@ class FirstPersonArmSheetTest {
     }
 
     /**
-     * 水の中で立ち泳ぎ（水をかいて進むように動く）をしているアバターを、1 回のかき（1.8 秒）を 18 コマに分けて描く（`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`）。
+     * 水の中で立ち泳ぎ（水をかいて進むように動く）をしているアバターを、1 回のかき（1.8 秒）を 36 コマ（0.05 秒ごと。動きのなめらかさが見えるよう）に分けて描く
+     * （`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`）。
      * 南（+Z）を向けて立てて置き、水の中で地面を離れて立ち泳ぎに変わるまで進めてから描く。`tread-side-00.png`〜（右から）と `tread-front-00.png`〜（右前から）、
      * `tread-top-00.png`〜（手のひらの向きが見えるよう、正面の上から近くで）を出す
      */
@@ -453,12 +454,12 @@ class FirstPersonArmSheetTest {
         val driver = stage.driver()
         val input = MotionInput(onGround = false, supported = true, inWater = true)
         stage.run(driver, input, at, 10, 1f / 20f)
-        for (f in 0 until 18) {
+        for (f in 0 until 36) {
             val meshes = stage.meshes(driver, at)
             stage.draw(meshes, emptyList(), -1.2f, Vec3(2.8f, 1.1f, 0.3f), Vec3(0f, 0.8f, 0.1f), yAxis, "tread-side-%02d.png".format(f))
             stage.draw(meshes, emptyList(), -1.2f, Vec3(1.4f, 1.3f, 2.4f), Vec3(0f, 0.8f, 0f), yAxis, "tread-front-%02d.png".format(f))
             stage.draw(meshes, emptyList(), -1.2f, Vec3(0f, 1.8f, 1.5f), Vec3(0f, 0.85f, 0f), yAxis, "tread-top-%02d.png".format(f))
-            stage.run(driver, input, at, 2, 1f / 20f)
+            stage.run(driver, input, at, 1, 1f / 20f)
         }
         println("立ち泳ぎの絵: ${out.absolutePath}")
     }
