@@ -503,7 +503,8 @@ class FirstPersonArmSheetTest {
      * 1 ブロックの隙間を這う（ほふく前進）アバターを、1 周（0.9 ブロック、脚の振り 3.6）を 0.05 秒ずつ 14 コマ描く（`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`）。
      * 置き方は mod の VanillaBody と同じく、前（南、+Z）を見て水の外で泳ぐ姿勢のバニラの式: Rx(90°) で伏せてから (0, −1, −0.3) ずらし、
      * 体のいちばん低いところ（AvatarDriver.lowestBody）を床（高さ 0）に合わせる。頭はバニラと同じく 45° 上を向く。高さ 1 に天井を置く。
-     * `crawl-side-00.png`〜（左から）・`crawl-front-00.png`〜（左前の低いところから）・`crawl-top-00.png`〜（真上から）を出す
+     * `crawl-side-00.png`〜（左から）・`crawl-front-00.png`〜（左前の低いところから）・`crawl-top-00.png`〜（真上から）と、腰に寄った
+     * `crawl-hips-top-00.png`〜（真上から）・`crawl-hips-back-00.png`〜（足の側の斜め上から）・`crawl-hips-under-00.png`〜（床を描かずに下から）を出す
      */
     @Test
     fun drawsCrawling() {
@@ -528,6 +529,12 @@ class FirstPersonArmSheetTest {
             stage.draw(meshes, ceiling, 0f, Vec3(1.8f, 0.45f, -0.25f), Vec3(0f, 0.25f, -0.25f), yAxis, "crawl-side-%02d.png".format(f))
             stage.draw(meshes, emptyList(), 0f, Vec3(0.7f, 0.6f, 1.5f), Vec3(0f, 0.15f, -0.2f), yAxis, "crawl-front-%02d.png".format(f))
             stage.draw(meshes, emptyList(), 0f, Vec3(0.01f, 2.1f, -0.25f), Vec3(0f, 0f, -0.25f), Vec3(0f, 0f, 1f), "crawl-top-%02d.png".format(f))
+            stage.boneAt(driver, at, HumanBone.HIPS)?.let { h ->
+                val hips = h + Vec3(0f, -low, 0f)
+                stage.draw(meshes, emptyList(), -10f, hips + Vec3(0.01f, 0.9f, 0f), hips, Vec3(0f, 0f, 1f), "crawl-hips-top-%02d.png".format(f))
+                stage.draw(meshes, emptyList(), -10f, hips + Vec3(0.35f, 0.45f, -0.9f), hips, yAxis, "crawl-hips-back-%02d.png".format(f))
+                stage.draw(meshes, emptyList(), -10f, hips + Vec3(0.3f, -0.8f, 0.2f), hips, yAxis, "crawl-hips-under-%02d.png".format(f))
+            }
             step()
         }
         println("這う絵: ${out.absolutePath}")
@@ -585,7 +592,9 @@ class FirstPersonArmSheetTest {
      * 激流で回るアバターを、上を 30° 見て飛ぶ向き（足元を中心にバニラと同じく Rx(90° + 視線の上下) で倒す）で、体の長い軸のまわりに 15° ずつ 1 周回して 24 コマ描く
      * （`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`。ゲームでは 1 tick に 75° 回る）。右手のトライデントは Mod と同じく、手の座標 · アバターの大きさに直す倍率 ·
      * 持ち直し（ItemAnchors.thrust。柄の端から 2 ピクセルの所を握り、真ん中の穂先を腕の先へ）· trident_in_hand の thirdperson_righthand · scale(1, −1, −1) で TridentModel の箱を置く。
-     * `riptide-side-00.png`〜（横から）・`riptide-front-00.png`〜（進む先の斜め前から）・`riptide-back-00.png`〜（後ろの斜め上から）を出す
+     * `riptide-side-00.png`〜（横から）・`riptide-front-00.png`〜（進む先の斜め前から）・`riptide-back-00.png`〜（後ろの斜め上から）と、体に寄った
+     * `riptide-near-side-00.png`〜・`riptide-near-back-00.png`〜（トライデントは画面の外へはみ出す）を出す。回す軸を縦に立てた向きで、形を見るための
+     * `riptide-pose-front.png`・`riptide-pose-side.png`・`riptide-pose-quarter.png`・`riptide-pose-back.png` も出す
      */
     @Test
     fun drawsRiptide() {
@@ -600,27 +609,51 @@ class FirstPersonArmSheetTest {
         fun place(spin: Float) = stage.place(Vec3.ZERO, Quat.axisAngle(Vec3(1f, 0f, 0f), (90f + pitch) * PI.toFloat() / 180f) * Quat.axisAngle(yAxis, spin * PI.toFloat() / 180f))
         fun rows(t: Mat4) = FloatArray(16) { i -> t[i / 4, i % 4] }
         val input = MotionInput(onGround = false, supported = true, riptide = 1f, riptideRight = true, holdingRight = true)
+        fun held(at: Placement): List<Stage.Solid> {
+            val solids = ArrayList<Stage.Solid>()
+            if (!driver.anchors.hand(driver.skinned.skinner, true, grip)) return solids
+            val thrust = driver.anchors.thrust(driver.skinned.skinner, true, k, item.apply(0f, 25f / 16f, 0f), item.apply(0f, -4f / 16f, 0f))!!
+            val frame = M4(floatArrayOf(grip[3], grip[6], grip[9], grip[0], grip[4], grip[7], grip[10], grip[1], grip[5], grip[8], grip[11], grip[2], 0f, 0f, 0f, 1f))
+            val m = M4(rows(Mat4.fromTRS(Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat()), at.rotation, Vec3(stage.s, stage.s, stage.s)))).mul(frame.m).scale(k).mul(rows(thrust)).mul(item.m)
+            heldItem("trident", m, emptyMap(), solids, ArrayList())
+            return solids
+        }
         repeat(20) { driver.update(input, BuiltinInput(isLocal = true), 1f / 20f, place(0f)) }
         for (f in 0 until 24) {
             val at = place(f * -15f)
             driver.update(input, BuiltinInput(isLocal = true), 1f / 20f, at)
             val meshes = stage.meshes(driver, at)
-            val held = ArrayList<Stage.Solid>()
-            if (driver.anchors.hand(driver.skinned.skinner, true, grip)) {
-                val thrust = driver.anchors.thrust(driver.skinned.skinner, true, k, item.apply(0f, 25f / 16f, 0f), item.apply(0f, -4f / 16f, 0f))!!
-                val frame = M4(floatArrayOf(grip[3], grip[6], grip[9], grip[0], grip[4], grip[7], grip[10], grip[1], grip[5], grip[8], grip[11], grip[2], 0f, 0f, 0f, 1f))
-                val m = M4(rows(Mat4.fromTRS(Vec3.ZERO, at.rotation, Vec3(stage.s, stage.s, stage.s)))).mul(frame.m).scale(k).mul(rows(thrust)).mul(item.m)
-                heldItem("trident", m, emptyMap(), held, ArrayList())
-                if (f == 0) {
-                    val g = driver.skinned.skinner.globals
-                    fun bone(b: HumanBone) = driver.avatar.humanoid[b].takeIf { it >= 0 }?.let { fmt(at.rotation.rotate(g[it].translation() * stage.s)) } ?: "-"
-                    println("激流: 頭 ${bone(HumanBone.HEAD)} 右手首 ${bone(HumanBone.RIGHT_HAND)} 握る所 ${fmt(m.apply(0f, 25f / 16f, 0f))} 穂先 ${fmt(m.apply(0f, -4f / 16f, 0f))}")
-                }
+            val held = held(at)
+            if (f == 0) {
+                fun bone(b: HumanBone) = stage.boneAt(driver, at, b)?.let { fmt(it) } ?: "-"
+                println("激流: 頭 ${bone(HumanBone.HEAD)} 右手首 ${bone(HumanBone.RIGHT_HAND)}")
             }
             val center = at.rotation.rotate(Vec3(0f, 1.6f, 0f))
             stage.draw(meshes, held, -8f, center + Vec3(3.6f, 0.2f, 0f), center, yAxis, "riptide-side-%02d.png".format(f))
             stage.draw(meshes, held, -8f, center + Vec3(1.2f, 1.4f, 3.2f), center, yAxis, "riptide-front-%02d.png".format(f))
             stage.draw(meshes, held, -8f, center + Vec3(1.0f, 0.8f, -3.4f), center, yAxis, "riptide-back-%02d.png".format(f))
+            // 体に寄る: 腰と頭の真ん中を、足元から頭までの長さの 0.8 倍の所から見る
+            val hips = stage.boneAt(driver, at, HumanBone.HIPS)
+            val head = stage.boneAt(driver, at, HumanBone.HEAD)
+            if (hips != null && head != null) {
+                val mid = (hips + head) * 0.5f
+                val d = (head - Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat())).length() * 0.8f
+                stage.draw(meshes, held, -8f, mid + Vec3(d, 0.1f * d, 0f), mid, yAxis, "riptide-near-side-%02d.png".format(f))
+                stage.draw(meshes, held, -8f, mid + Vec3(0.3f * d, 0.5f * d, -0.85f * d), mid, yAxis, "riptide-near-back-%02d.png".format(f))
+            }
+        }
+        // 回す軸を縦に立てた向き（立った体のまま）で、腕と脚の形を見る
+        val upright = stage.place(Vec3.ZERO, Quat.IDENTITY)
+        repeat(20) { driver.update(input, BuiltinInput(isLocal = true), 1f / 20f, upright) }
+        val meshes = stage.meshes(driver, upright)
+        val held = held(upright)
+        val hips = stage.boneAt(driver, upright, HumanBone.HIPS)!!
+        val head = stage.boneAt(driver, upright, HumanBone.HEAD)!!
+        val mid = Vec3(0f, (hips.y + head.y) * 0.5f + 0.15f * head.y, 0f)
+        val d = head.y * 0.95f
+        val floor = -0.02f
+        for ((name, eye) in listOf("front" to Vec3(0f, 0f, d), "side" to Vec3(d, 0f, 0f), "quarter" to Vec3(0.7f * d, 0.15f * d, 0.7f * d), "back" to Vec3(-0.35f * d, 0.1f * d, -0.94f * d))) {
+            stage.draw(meshes, held, floor, mid + eye, mid, yAxis, "riptide-pose-$name.png")
         }
         println("激流の絵: ${out.absolutePath}")
     }
@@ -887,6 +920,11 @@ class FirstPersonArmSheetTest {
         fun driver() = AvatarDriver(a)
 
         fun place(at: Vec3, rotation: Quat) = Placement(at.x.toDouble(), at.y.toDouble(), at.z.toDouble(), rotation, s)
+
+        /** 骨 [bone] の付け根の、置き方 [at] での世界の位置。骨が無ければ null */
+        fun boneAt(driver: AvatarDriver, at: Placement, bone: HumanBone): Vec3? = a.humanoid[bone].takeIf { it >= 0 }?.let {
+            Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat()) + at.rotation.rotate(driver.skinned.skinner.globals[it].translation() * at.scale)
+        }
 
         /** [frames] フレーム（[dt] 秒ずつ）進める */
         fun run(driver: AvatarDriver, input: MotionInput, at: Placement, frames: Int, dt: Float = 1f / 20f) {
