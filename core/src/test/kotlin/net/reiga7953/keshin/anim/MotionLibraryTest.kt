@@ -31,8 +31,8 @@ class MotionLibraryTest {
             for (b in main) assertTrue(m.bones[b.ordinal] != null, "$slot: $b")
             assertTrue(m.hips != null, "$slot: hips")
         }
-        for (slot in listOf(MotionSlot.WALK, MotionSlot.RUN, MotionSlot.CROUCH_WALK)) assertTrue(motion(slot).cycle, "$slot")
-        for (slot in listOf(MotionSlot.IDLE, MotionSlot.CROUCH_IDLE, MotionSlot.SIT, MotionSlot.SLEEP, MotionSlot.RIDE)) assertTrue(!motion(slot).cycle && motion(slot).loop, "$slot")
+        for (slot in listOf(MotionSlot.WALK, MotionSlot.RUN, MotionSlot.CROUCH_WALK, MotionSlot.SWIM)) assertTrue(motion(slot).cycle, "$slot")
+        for (slot in listOf(MotionSlot.IDLE, MotionSlot.CROUCH_IDLE, MotionSlot.SIT, MotionSlot.SLEEP, MotionSlot.RIDE, MotionSlot.RIDE_WIDE, MotionSlot.TREAD)) assertTrue(!motion(slot).cycle && motion(slot).loop, "$slot")
         assertFalse(motion(MotionSlot.JUMP).loop)
     }
 

@@ -33,6 +33,13 @@ data class MotionInput(
     val rideWidth: Float = 0f,
     /** ベッドで寝ている（体はバニラと同じく横にして置く）。寝るモーションにし、頭の向き（[headYawDeg]・[headPitchDeg]）は使わない */
     val sleeping: Boolean = false,
+    /**
+     * 0..1。水の中でダッシュ泳ぎをしている度合い（バニラの swimAmount。水の外で這うときは 0）。この重みで泳ぐモーション（平泳ぎ）にする。
+     * 体を水平にするのは Mod（バニラと同じ置き方）
+     */
+    val swimming: Float = 0f,
+    /** 水の中にいる（足元が水に入っている）。地面を離れて少し（[MotionPlayer] の TREAD_DELAY 秒）たつと立ち泳ぎにする（[MotionSlot.TREAD]） */
+    val inWater: Boolean = false,
     val sprinting: Boolean = false,
     val onGround: Boolean = true,
     /** 地面に立っていなくても体が支えられている（水の中・はしご・エリトラ）。跳ぶ・落ちる・飛ぶのモーションにしない */
@@ -106,6 +113,9 @@ class MotionPlayer(
     private var airTime = 0f
     private var hoverTime = 0f
 
+    /** 水の中で地面を離れている時間（秒） */
+    private var waterTime = 0f
+
     private val local = Array(HumanBone.entries.size) { Quat.IDENTITY }
     private val world = Array(HumanBone.entries.size) { Quat.IDENTITY }
     private val sample = FloatArray(3)
@@ -114,6 +124,7 @@ class MotionPlayer(
 
     fun update(input: MotionInput, dt: Float) {
         updateAir(input, dt)
+        waterTime = if (input.inWater && !input.onGround) waterTime + dt.coerceAtLeast(0f) else 0f
         chooseTargets(input)
         blendWeights(dt)
         advance(input, dt)
@@ -165,6 +176,8 @@ class MotionPlayer(
                 targets[MotionSlot.RIDE_WIDE.ordinal] = wide
             }
             input.sitting -> targets[MotionSlot.SIT.ordinal] = 1f
+            // 浅い水で跳んだだけでは変えない
+            waterTime >= TREAD_DELAY -> targets[MotionSlot.TREAD.ordinal] = 1f
             airborne -> {
                 val up = (input.verticalSpeed / JUMP_FALL_SPAN + 0.5f).coerceIn(0f, 1f)
                 targets[MotionSlot.JUMP.ordinal] = up
@@ -181,6 +194,12 @@ class MotionPlayer(
                 targets[(if (input.sprinting) MotionSlot.RUN else MotionSlot.WALK).ordinal] = walk
                 targets[MotionSlot.IDLE.ordinal] = 1f - walk
             }
+        }
+        // ダッシュ泳ぎは、体が水平になっていく度合いで、ほかの状態から泳ぐモーションへ寄せる
+        val swim = input.swimming.coerceIn(0f, 1f)
+        if (swim > 0f) {
+            for (i in targets.indices) targets[i] *= 1f - swim
+            targets[MotionSlot.SWIM.ordinal] += swim
         }
         // 止まる姿勢（繰り返さないもの）は、使い始めるときに頭から流す
         for (s in slots) {
@@ -354,6 +373,9 @@ class MotionPlayer(
          */
         const val RIDE_WIDTH_NARROW = 0.36f
         const val RIDE_WIDTH_WIDE = 0.52f
+
+        /** 水の中で地面を離れてから立ち泳ぎにするまでの時間（秒） */
+        const val TREAD_DELAY = 0.3f
 
         /** Humanoid の骨の親の番号（アバターが持っていない骨も含めた、決まった親子関係）。無ければ -1 */
         val PARENT: IntArray = IntArray(HumanBone.entries.size) { i -> HumanBone.PARENT[HumanBone.entries[i]]?.ordinal ?: -1 }

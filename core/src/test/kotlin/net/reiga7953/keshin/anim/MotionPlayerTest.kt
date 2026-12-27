@@ -376,4 +376,77 @@ class MotionPlayerTest {
         repeat(30) { seated.step(MotionInput(onGround = false, sitting = true)) }
         assertEquals(1f, seated.player.weight(MotionSlot.SIT), 1e-3f)
     }
+
+    /** 水の中のダッシュ泳ぎは、泳ぐ度合いの重みで平泳ぎにし、バニラの泳ぐ腕と同じく脚の振り 26 で 1 かき進める */
+    @Test
+    fun dashSwimmingDoesTheBreaststrokeAtTheVanillaPace() {
+        val r = Rigged(TestAvatars.humanoid())
+        val swim = MotionInput(onGround = false, supported = true, inWater = true, swimming = 1f, sprinting = true)
+        repeat(30) { r.step(swim, swingPerTick = 1f, dt = 1f / 20f) }
+        assertEquals(1f, r.player.weight(MotionSlot.SWIM), 1e-3f)
+        val start = r.player.phase
+        repeat(13) { r.step(swim, swingPerTick = 1f, dt = 1f / 20f) }
+        assertEquals(0.5f, (r.player.phase - start + 1f) % 1f, 0.02f)
+
+        val half = Rigged(TestAvatars.humanoid())
+        repeat(30) { half.step(swim.copy(swimming = 0.5f), swingPerTick = 1f, dt = 1f / 20f) }
+        assertEquals(0.5f, half.player.weight(MotionSlot.SWIM), 1e-3f)
+    }
+
+    /** 水の中で地面を離れて 0.3 秒たつと立ち泳ぎにする。浅い水で跳んだだけや、水底に立っているときは変えない */
+    @Test
+    fun treadingWaterStartsAfterLeavingTheBottom() {
+        val r = Rigged(TestAvatars.humanoid())
+        val floating = MotionInput(onGround = false, supported = true, inWater = true)
+        repeat(5) { r.step(floating, dt = 1f / 20f) }
+        assertEquals(0f, r.player.weight(MotionSlot.TREAD), 1e-3f)
+        repeat(20) { r.step(floating, dt = 1f / 20f) }
+        assertEquals(1f, r.player.weight(MotionSlot.TREAD), 1e-3f)
+        assertFalse(r.player.airborne)
+        repeat(20) { r.step(floating.copy(onGround = true), dt = 1f / 20f) }
+        assertEquals(0f, r.player.weight(MotionSlot.TREAD), 1e-3f)
+        assertEquals(1f, r.player.weight(MotionSlot.IDLE), 1e-3f)
+    }
+
+    /**
+     * 立ち泳ぎでは、手のひらを外へ向けて水を外へ押し出すようにかき、脚は左右に大きく開いてから足の裏で水を後ろへ押し出すように蹴る
+     * （このアバターの骨は T ポーズで軸がモデル空間にそろっていて、手のひらと足の裏は −Y を向く）
+     */
+    @Test
+    fun treadingPushesTheWaterOutWithThePalmsAndBackWithTheLegsApart() {
+        val r = Rigged(TestAvatars.humanoid())
+        val floating = MotionInput(onGround = false, supported = true, inWater = true)
+        repeat(20) { r.step(floating, dt = 1f / 20f) }
+        assertEquals(1f, r.player.weight(MotionSlot.TREAD), 1e-3f)
+        fun down(b: HumanBone) = r.skinner.globals[r.avatar.humanoid[b]].transformDir(Vec3(0f, -1f, 0f)).normalized()
+        var hand = r.pos(HumanBone.LEFT_HAND)
+        var foot = r.pos(HumanBone.LEFT_FOOT)
+        var pushes = 0
+        var kicks = 0
+        var spread = 0f
+        // 1 回のかき（1.8 秒）を 0.05 秒ずつ見る
+        repeat(36) {
+            r.step(floating, dt = 0.05f)
+            val h = r.pos(HumanBone.LEFT_HAND)
+            val f = r.pos(HumanBone.LEFT_FOOT)
+            // 手が外へ動いている間は、手のひらが外と、手の動く向きを向く
+            if (h.x - hand.x > 0.01f) {
+                pushes++
+                val palm = down(HumanBone.LEFT_HAND)
+                assertTrue(palm.x > 0.4f && palm.dot((h - hand).normalized()) > 0.6f, "palm $palm while the hand moves ${h - hand}")
+            }
+            // 足が後ろへ動いている間は、足の裏が後ろを向く
+            if (foot.z - f.z > 0.01f) {
+                kicks++
+                val sole = down(HumanBone.LEFT_FOOT)
+                assertTrue(sole.z < -0.3f, "sole $sole while the foot moves ${f - foot}")
+            }
+            spread = maxOf(spread, f.x - r.pos(HumanBone.RIGHT_FOOT).x)
+            hand = h
+            foot = f
+        }
+        assertTrue(pushes >= 4 && kicks >= 4, "$pushes / $kicks")
+        // 両足首の間は、脚の長さ（0.87）より広く開く
+        assertTrue(spread > 1.0f, "$spread")
+    }
 }

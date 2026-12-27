@@ -38,7 +38,8 @@ import kotlin.math.sqrt
  * （物を使うあいだの腕の形は、Mod が足したものも含めてそこで決まる）。
  *
  * - 物を使うあいだの腕: 腕の形が「素手」「持っているだけ」でない腕と、両手で使う形（弓・クロスボウ）のときの反対の腕は、バニラの角度にする
- * - 泳ぐ・這う: 手足を、泳ぐ度合い（swimAmount）の重みでバニラの角度に寄せる。頭の上下もバニラ
+ * - 泳ぐ（水の中のダッシュ泳ぎ）: 手足は core の泳ぐモーション（平泳ぎ）のまま。頭の上下はバニラ（前を見る）
+ * - 這う（水の外）: 手足を、泳ぐ度合い（swimAmount）の重みでバニラの角度に寄せる。頭の上下もバニラ
  * - エリトラ: 手足を、飛び始めの体の起こし方（fallFlyingScale）の重みでバニラの角度に寄せる。頭の上下もバニラ（前を見る）
  * - 激流の回転: 手足をバニラの角度にする
  */
@@ -108,9 +109,10 @@ class VanillaBody {
         val limbs = when {
             state.isAutoSpinAttack -> 1f
             state.isFallFlying -> state.fallFlyingScale()
+            state.isInWater -> 0f
             else -> state.swimAmount
         }
-        if (!right && !left && limbs <= 0f) return
+        if (!right && !left && limbs <= 0f && state.swimAmount <= 0f) return
         val m = model
         m.setupAnim(state)
         rightArm = if (right) angles(m.rightArm, 1f) else angles(m.rightArm, limbs)

@@ -110,6 +110,58 @@ def set_arm(b, side, swing_back, lower, elbow, shoulder_back=0.0):
         b[side + k] = v if side == "left" else mirror(v)
 
 
+# 手首の反りの範囲（度）。背屈（手の甲の側へ反らせる）が正
+WRIST_LIMIT = (-30.0, 60.0)
+
+
+def toward(front, lower):
+    """体の横（左の腕では +X）から前（+Z）へ front 度回し、水平から下へ lower 度下げた向き。左の値で書く"""
+    c = math.cos(math.radians(lower))
+    return [c * math.cos(math.radians(front)), -math.sin(math.radians(lower)), c * math.sin(math.radians(front))]
+
+
+def upper_arm(upper, roll):
+    """上腕の向き（toward の (前への角度, 下への角度)）と、自分の軸のまわりのひねり（度）の回転行列"""
+    return mul(mul(mat_y(-upper[0]), mat_z(-upper[1])), mat_x(roll))
+
+
+def point_arm(b, side, upper, roll, elbow, twist, wrist):
+    """
+    腕を、上腕の向き（toward の (前への角度, 下への角度)）・上腕のひねり・肘の曲げ・前腕のひねり・手首の反り（度）で置く。左の値で書く。
+    上腕のひねりは肩の内旋が正で、0 のとき肘は上腕の前（T ポーズで +Z の側。横へ伸ばした腕なら前）へ曲がり、正にすると下へ、負にすると上へ曲がる。
+    前腕のひねりは回内（T ポーズで下を向いた手のひらを後ろへ回す向き）が正、手首の反りは背屈（手の甲の側へ反らせる）が正。
+    前腕のひねりは手の骨で回す（肘の骨で回すと、肘を 90° より曲げたところで角度の表し方が入れ替わり、キーの間を混ぜられないので）
+    """
+    vals = {"Shoulder": [0.0, 0.0, 0.0], "UpperArm": to_euler(upper_arm(upper, roll)), "LowerArm": [0.0, -elbow, 0.0], "Hand": [twist, 0.0, wrist]}
+    for k, v in vals.items():
+        b[side + k] = v if side == "left" else mirror(v)
+
+
+def palm_twist(upper, roll, elbow, palm):
+    """point_arm の腕で、手のひらを palm の向き（toward）へ向ける前腕のひねりと手首の反り（度）。前腕と直交しない分を手首の反りで（WRIST_LIMIT の範囲で）寄せる"""
+    # 手のひらの向きを、肘で曲げたあとの前腕の軸で見る（x が手の先の向き、−y が T ポーズの手のひら）
+    t = apply(transpose(mul(upper_arm(upper, roll), mat_y(-elbow))), toward(*palm))
+    wrist = max(WRIST_LIMIT[0], min(WRIST_LIMIT[1], math.degrees(math.asin(min(max(t[0], -1.0), 1.0)))))
+    return math.degrees(math.atan2(-t[2], -t[1])), wrist
+
+
+def arm_keys(keys):
+    """
+    (位相, 上腕の向き・上腕のひねり・肘・手のひらの向き) のキーを、手のひらの向きを前腕のひねりと手首の反りに直したキーにする。
+    キーの間は手のひらの向きではなくひねりと反りで混ぜる（向きで混ぜると、途中で手のひらが前腕の先や元を向いて手首が大きく反る）。ひねりは前のキーから近い回り方でつなぐ
+    """
+    out = []
+    for p, c in keys:
+        twist, wrist = palm_twist((c["upper_front"], c["upper_lower"]), c["roll"], c["elbow"], (c["palm_front"], c["palm_lower"]))
+        if out:
+            prev = out[-1][1]["twist"]
+            twist += 360.0 * round((prev - twist) / 360.0)
+        out.append((p, {"upper_front": c["upper_front"], "upper_lower": c["upper_lower"], "roll": c["roll"], "elbow": c["elbow"], "twist": twist, "wrist": wrist}))
+    if abs(out[-1][1]["twist"] - out[0][1]["twist"]) > 180.0:
+        raise SystemExit("腕のキー: 最後のキーから最初のキーへの前腕のひねりが半周を超えます")
+    return out
+
+
 # ---- 足の運び ------------------------------------------------------------------------------------
 # 歩く・走る・しゃがみ歩きは、足首の通り道を決めてから脚の角度を逆に解く。
 # 足が地面に着いている間は、足は地面の同じ所にあり（かかと → 足の裏 → 母指球の順に転がる）、腰から見ると後ろへ動く。
@@ -677,6 +729,111 @@ def sleep(t):
     return b, [SLEEP_SHIFT, 0.0, 0.0]
 
 
+# ---- 泳ぐ（平泳ぎ） ------------------------------------------------------------------------------
+
+# ダッシュ泳ぎ。体を水平にする置き方（見ている向きへ伏せる）は mod がバニラと同じ式で決めるので、モーションは立った体の向きのまま、手足だけを動かす
+# （+Y が進む向き、+Z が水底の側になる）。1 周で 1 かき。バニラの腕と同じく、脚の振り（limbSwing）26 で 1 周する（cadence はその速さ）。
+# 0 で腕を頭の上へ伸ばし脚もそろえた伸びから、腕を外へ開き → 肘を立てて水を胸の下へかき込み → 手を顎の下で合わせながら膝を引き寄せ →
+# 腕を前へ突き出しながら足の裏で水を外へ蹴ってそろえ → 伸びに戻る。値は左で書く（腕: 前への振り・T ポーズからの下げ（負で上げる）・肘、脚: 太ももの前への角度・膝・足首の背屈・外への開き）
+SWIM_CADENCE = (1.0 / 26.0) / (0.6662 / (2 * math.pi))
+SWIM_ARMS = [
+    (0.00, {"swing": 8.0, "lower": -85.0, "elbow": 0.0}),
+    (0.18, {"swing": 20.0, "lower": -40.0, "elbow": 15.0}),
+    (0.32, {"swing": 70.0, "lower": 0.0, "elbow": 95.0}),
+    (0.44, {"swing": 80.0, "lower": 55.0, "elbow": 140.0}),
+    (0.58, {"swing": 8.0, "lower": -85.0, "elbow": 0.0}),
+]
+SWIM_LEGS = [
+    (0.00, {"thigh": 0.0, "knee": 0.0, "dorsi": -40.0, "abduct": 0.0}),
+    (0.30, {"thigh": 0.0, "knee": 0.0, "dorsi": -40.0, "abduct": 0.0}),
+    (0.46, {"thigh": 45.0, "knee": 115.0, "dorsi": 15.0, "abduct": 18.0}),
+    (0.56, {"thigh": 25.0, "knee": 70.0, "dorsi": 15.0, "abduct": 35.0}),
+    (0.68, {"thigh": 0.0, "knee": 0.0, "dorsi": -40.0, "abduct": 0.0}),
+]
+# かき込みで胸を起こして息をする
+SWIM_BODY = [
+    (0.00, {"chest": 0.0}),
+    (0.20, {"chest": 0.0}),
+    (0.38, {"chest": -10.0}),
+    (0.55, {"chest": 0.0}),
+]
+
+
+def keyed(p, keys):
+    """p（0..1 で繰り返す）での値。keys は (位相, 値の辞書) を位相の小さい順に並べたもので、隣り合う 2 つの間を smoothstep で混ぜる（最後から最初へも戻る）"""
+    p = p % 1.0
+    for i in range(len(keys)):
+        p0, v0 = keys[i]
+        p1, v1 = keys[(i + 1) % len(keys)]
+        span = (p1 - p0) % 1.0 or 1.0
+        d = (p - p0) % 1.0
+        if d < span:
+            s = smoothstep(d / span)
+            return {k: v0[k] + (v1[k] - v0[k]) * s for k in v0}
+    return dict(keys[0][1])
+
+
+def swim(p):
+    b = empty()
+    arm = keyed(p, SWIM_ARMS)
+    leg = keyed(p, SWIM_LEGS)
+    body = keyed(p, SWIM_BODY)
+    b["chest"] = [body["chest"], 0.0, 0.0]
+    for side in ("left", "right"):
+        set_arm(b, side, arm["swing"], arm["lower"], arm["elbow"])
+        set_leg(b, side, leg["thigh"], leg["knee"], leg["dorsi"], abduct=leg["abduct"])
+    return b, [0.0, 0.0, 0.0]
+
+
+def build_cycle(name, fn, cadence, keys=32):
+    """脚の振りで進める、足を地面に着けないモーション（cycle）を作る"""
+    times = [k / keys for k in range(keys)]
+    poses = [fn(t) for t in times]
+    doc = {"format": "keshin-motion", "version": 1, "name": name, "cycle": True, "cadence": round(cadence, 4)}
+    return finish(doc, times, [b for b, _ in poses], [off for _, off in poses])
+
+
+# ---- 水の中で立ち泳ぎ ------------------------------------------------------------------------------
+
+# 水の中で、ダッシュ泳ぎでも水底に立ってもいないとき。体を少し前へ倒して立ったまま、水をかいて進むように動く（ユーザーの指定）。
+# 腕は前へ伸ばしたところから、手のひらを外へ向けて水を外へ、少し後ろへ押し出すように肩の高さで大きくかき、手のひらを返して胸の前へかき込み、前へ伸ばす。
+# 脚は、腕でかいている間に膝を左右へ大きく開いて引き寄せ、腕を戻している間に左右へ広げたまま水を後ろへ押し出すように蹴り、後ろでそろえる。
+# 上下に動いても脚の振りは進まないので、時間で TREAD_LENGTH 秒に 1 回かく（繰り返す）。値は左で書く
+TREAD_LENGTH = 1.8
+# 腕は arm_keys の上腕の向き（体の横から前への角度, 水平から下への角度）・上腕のひねり・肘・手のひらの向き（同じ書き方）。
+# 0 で前へ伸ばした腕の手のひらを外へ向け終わり → 0.30 まで手のひらを外と後ろへ向けて押し出し、横へ広げる（手首は反らす）→ 0.50 で手のひらを内へ返し、
+# 肘を曲げて手を胸の前へかき込む → 0.72 で前へ伸ばし（手のひらは下）→ 0 まで伸ばしたまま手のひらを外へ向ける
+TREAD_ARMS = [
+    (0.00, {"upper_front": 80.0, "upper_lower": 5.0, "roll": 30.0, "elbow": 12.0, "palm_front": 0.0, "palm_lower": 35.0}),
+    (0.30, {"upper_front": -10.0, "upper_lower": 20.0, "roll": 65.0, "elbow": 15.0, "palm_front": -60.0, "palm_lower": 15.0}),
+    (0.50, {"upper_front": 35.0, "upper_lower": 40.0, "roll": -10.0, "elbow": 100.0, "palm_front": 180.0, "palm_lower": 40.0}),
+    (0.72, {"upper_front": 80.0, "upper_lower": 5.0, "roll": -10.0, "elbow": 12.0, "palm_front": 180.0, "palm_lower": 80.0}),
+]
+# 脚: 太ももの前への角度・膝・足首の背屈・外への開き（set_leg）。0 で後ろからそろえた脚を戻し → 0.35 で膝を左右へ大きく開いて前へ引き寄せ（足首は返す）
+# → 0.55 で左右へ広げたまま足の裏で水を後ろへ押し出して伸ばし（つま先を伸ばす）→ 0.75 で体の少し後ろでそろえる
+TREAD_LEGS = [
+    (0.00, {"thigh": 5.0, "knee": 8.0, "dorsi": -35.0, "abduct": 4.0}),
+    (0.35, {"thigh": 70.0, "knee": 95.0, "dorsi": 10.0, "abduct": 40.0}),
+    (0.55, {"thigh": 15.0, "knee": 25.0, "dorsi": -40.0, "abduct": 45.0}),
+    (0.75, {"thigh": -10.0, "knee": 5.0, "dorsi": -45.0, "abduct": 4.0}),
+]
+TREAD_LEAN = 10.0
+
+
+def tread(t):
+    p = t / TREAD_LENGTH
+    b = empty()
+    arm = keyed(p, arm_keys(TREAD_ARMS))
+    leg = keyed(p, TREAD_LEGS)
+    b["spine"] = [TREAD_LEAN / 2, 0.0, 0.0]
+    b["chest"] = [TREAD_LEAN / 2, 0.0, 0.0]
+    head_level(b)
+    for side in ("left", "right"):
+        point_arm(b, side, (arm["upper_front"], arm["upper_lower"]), arm["roll"], arm["elbow"], arm["twist"], arm["wrist"])
+        set_leg(b, side, leg["thigh"], leg["knee"], leg["dorsi"], abduct=leg["abduct"])
+    return b, [0.0, 0.0, 0.0]
+
+
 # ---- 書き出し ------------------------------------------------------------------------------------
 
 def feet_under(bones):
@@ -690,7 +847,7 @@ def build(name, fn, times, mode, length=None, loop=False):
     [fn] を [times] で切ってキーにする。[mode] は腰の高さの決め方:
     "ground" は低いほうの足を地面に着け、足首が腰の真下（立っているときと同じ所）に来るよう腰を前後にずらす、
     "above" は足が地面より下に出ないところまで上げる（宙にいる姿勢。跳んだ直後や着く直前に地面へめり込まないように）、
-    "keep" は fn のずれのまま、"lying" は fn のずれのままで、足と地面を比べない（横になった姿勢）
+    "keep" は fn のずれのまま、"free" は fn のずれのままで、足と地面を比べない（横になる・水の中など、地面に立たない姿勢）
     """
     poses = [fn(t) for t in times]
     hips = []
@@ -701,7 +858,7 @@ def build(name, fn, times, mode, length=None, loop=False):
             hips.append([off[0], max(off[1], ground(b)), off[2]])
         else:
             hips.append(list(off))
-    if mode != "lying":
+    if mode != "free":
         check(name, poses, hips, mode)
     doc = {"format": "keshin-motion", "version": 1, "name": name, "length": length}
     if loop:
@@ -719,10 +876,36 @@ def build_gait(name, gait, upper, cadence, keys=32):
 
 
 def finish(doc, times, bones, hips):
+    continuous(doc["name"], bones, doc.get("loop", False) or doc.get("cycle", False))
     doc["keys"] = [round(t, 5) for t in times]
     doc["bones"] = {bone: [[round(v, 2) + 0.0 for v in b[bone]] for b in bones] for bone in BONES}
     doc["hips"] = [[round(v, 4) + 0.0 for v in h] for h in hips]
     return doc
+
+
+def nearest_euler(prev, e):
+    """e と同じ回転を表す角度のうち、prev にいちばん近いもの（成分ごとに 360 の倍数を足したものと、もう一つの表し方 (x + 180, 180 − y, z + 180) から選ぶ）"""
+    best = None
+    for base in (e, [e[0] + 180.0, 180.0 - e[1], e[2] + 180.0]):
+        c = [v + 360.0 * round((p - v) / 360.0) for v, p in zip(base, prev)]
+        d = max(abs(c[i] - prev[i]) for i in range(3))
+        if best is None or d < best[0]:
+            best = (d, c)
+    return best[1]
+
+
+def continuous(name, bones, wraps):
+    """
+    キーの間は角度を成分ごとにまっすぐ混ぜるので、骨ごとに前のキーにいちばん近い表し方へそろえ、±180° をまたぐ跳びや表し方の入れ替わりで回りすぎないようにする。
+    繰り返すモーションは最後のキーから最初のキーへも混ぜるので、そこがそろわなければ止める
+    """
+    for bone in BONES:
+        for i in range(1, len(bones)):
+            bones[i][bone] = nearest_euler(bones[i - 1][bone], bones[i][bone])
+        if wraps and len(bones) > 1:
+            back = nearest_euler(bones[-1][bone], bones[0][bone])
+            if max(abs(back[k] - bones[0][bone][k]) for k in range(3)) > 1e-6:
+                raise SystemExit(f"{name} の {bone}: 最後のキーから最初のキーへの角度がそろいません")
 
 
 def check(name, poses, hips, mode):
@@ -769,7 +952,9 @@ def main():
         build("sit", sit, [k * 0.5 for k in range(8)], "keep", length=4.0, loop=True),
         build("ride", ride, [k * 0.5 for k in range(8)], "keep", length=4.0, loop=True),
         build("ride-wide", ride_wide, [k * 0.5 for k in range(8)], "keep", length=4.0, loop=True),
-        build("sleep", sleep, [k * 0.5 for k in range(8)], "lying", length=4.0, loop=True),
+        build("sleep", sleep, [k * 0.5 for k in range(8)], "free", length=4.0, loop=True),
+        build_cycle("swim", swim, SWIM_CADENCE),
+        build("tread", tread, [k * 0.05 for k in range(36)], "free", length=TREAD_LENGTH, loop=True),
     ]
     for d in docs:
         write(d)
