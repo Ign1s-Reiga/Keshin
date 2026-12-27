@@ -478,7 +478,7 @@ class MotionPlayerTest {
     }
 
     /**
-     * 激流で回るあいだは、エリトラで飛んでいても、トライデントを持つ手を頭の上へまっすぐ伸ばし（手は頭より上で、肩より体の真ん中へ寄る）、
+     * 激流で回るあいだは、エリトラで飛んでいても、トライデントを持つ手を頭の上へまっすぐ伸ばし（手は頭より上で、頭に埋もれないよう肩より外へ少し開く）、
      * もう片方の手を腰より下に沿わせ、足をそろえる。持つ手が変われば左右が入れ替わる
      */
     @Test
@@ -490,7 +490,7 @@ class MotionPlayerTest {
             assertEquals(1f, r.player.weight(if (right) MotionSlot.RIPTIDE_RIGHT else MotionSlot.RIPTIDE_LEFT), 1e-3f)
             val shoulder = r.pos(if (right) HumanBone.RIGHT_UPPER_ARM else HumanBone.LEFT_UPPER_ARM)
             assertTrue(r.pos(hand).y > r.pos(HumanBone.HEAD).y + 0.1f, "${r.pos(hand)} ${r.pos(HumanBone.HEAD)}")
-            assertTrue(abs(r.pos(hand).x) < abs(shoulder.x), "${r.pos(hand)} $shoulder")
+            assertTrue(abs(r.pos(hand).x) > abs(shoulder.x), "${r.pos(hand)} $shoulder")
             assertTrue(r.pos(other).y < r.pos(HumanBone.HIPS).y, "${r.pos(other)} ${r.pos(HumanBone.HIPS)}")
             assertTrue(abs(r.pos(HumanBone.LEFT_FOOT).x - r.pos(HumanBone.RIGHT_FOOT).x) < 0.25f, "${r.pos(HumanBone.LEFT_FOOT)} ${r.pos(HumanBone.RIGHT_FOOT)}")
         }
