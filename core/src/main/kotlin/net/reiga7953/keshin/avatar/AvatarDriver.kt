@@ -185,6 +185,12 @@ class AvatarDriver(val avatar: Avatar) {
      */
     fun lowestSeat(dx: Float, dy: Float, dz: Float): Float = skinned.lowest(bodyParts.seat, dx, dy, dz)
 
+    /**
+     * 変形した頂点のうち、部位を持つすべての頂点（[BodyParts.body]。揺れもので動くところを除く）の、(dx, dy, dz) との内積のいちばん小さい値（モデルの空間）。
+     * 腹ばいで這う体を床に着けるのに使い（床に着くのは胸か、肘と前腕か、膝）、[update] で頂点を変形したあとに呼ぶ。測る頂点が無ければ NaN
+     */
+    fun lowestBody(dx: Float, dy: Float, dz: Float): Float = skinned.lowest(bodyParts.body, dx, dy, dz)
+
     companion object {
         const val IS_LOCAL = "IsLocal"
         const val GROUNDED = "Grounded"

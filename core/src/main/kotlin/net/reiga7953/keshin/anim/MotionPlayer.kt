@@ -38,6 +38,11 @@ data class MotionInput(
      * 体を水平にするのは Mod（バニラと同じ置き方）
      */
     val swimming: Float = 0f,
+    /**
+     * 0..1。水の外で這っている（1 ブロックの隙間などで泳ぐ姿勢）度合い（バニラの swimAmount。水の中では 0）。この重みで這うモーション（ほふく前進）にする。
+     * 体を腹ばいに寝かせて床に着けるのは Mod（バニラと同じ置き方）
+     */
+    val crawling: Float = 0f,
     /** 水の中にいる（足元が水に入っている）。地面を離れて少し（[MotionPlayer] の TREAD_DELAY 秒）たつと立ち泳ぎにする（[MotionSlot.TREAD]） */
     val inWater: Boolean = false,
     /** はしご・つたに掴まって地面を離れている。登るモーションにし、上下の速さ（[verticalSpeed]）で手足を進める（[MotionSlot.CLIMB]） */
@@ -203,6 +208,12 @@ class MotionPlayer(
         if (swim > 0f) {
             for (i in targets.indices) targets[i] *= 1f - swim
             targets[MotionSlot.SWIM.ordinal] += swim
+        }
+        // 這うのも同じく、体が腹ばいになっていく度合いで這うモーションへ寄せる
+        val crawl = input.crawling.coerceIn(0f, 1f)
+        if (crawl > 0f) {
+            for (i in targets.indices) targets[i] *= 1f - crawl
+            targets[MotionSlot.CRAWL.ordinal] += crawl
         }
         // 止まる姿勢（繰り返さないもの）は、使い始めるときに頭から流す
         for (s in slots) {

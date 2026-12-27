@@ -452,6 +452,36 @@ class MotionPlayerTest {
     }
 
     /** はしご・つたでは、上下に動いた距離で登るモーションを進める（1.2 ブロックで 1 周。止まると止まり、下りると逆に回る）。左右の手は交互に上へ伸びる */
+    /**
+     * 水の外で這うと（泳ぐ姿勢）、ほふく前進にする。左右の肘を交互に頭の側（モーションの +Y。腹ばいにすると進む向き）へ出し、肘を出した側と反対の膝を頭の側へ引き寄せる。
+     * 手は肩より床の側（モーションの +Z。腹ばいにすると下）にある。這った距離（脚の振り）で進み、0.9 ブロックで 1 周する
+     */
+    @Test
+    fun crawlingAlternatesTheElbowsWithTheOppositeKnees() {
+        val r = Rigged(TestAvatars.humanoid())
+        val crawl = MotionInput(onGround = true, crawling = 1f)
+        repeat(10) { r.step(crawl, swingPerTick = 0.26f, dt = 1f / 20f) }
+        assertEquals(1f, r.player.weight(MotionSlot.CRAWL), 1e-3f)
+        val elbows = ArrayList<Float>()
+        val knees = ArrayList<Float>()
+        val start = r.player.phase
+        // 0.9 ブロックは脚の振り 3.6、1 tick に 0.26 進むので約 14 tick
+        repeat(14) {
+            r.step(crawl, swingPerTick = 0.26f, dt = 1f / 20f)
+            elbows += r.pos(HumanBone.LEFT_LOWER_ARM).y - r.pos(HumanBone.RIGHT_LOWER_ARM).y
+            knees += r.pos(HumanBone.LEFT_LOWER_LEG).y - r.pos(HumanBone.RIGHT_LOWER_LEG).y
+            for (side in listOf(HumanBone.LEFT_HAND to HumanBone.LEFT_UPPER_ARM, HumanBone.RIGHT_HAND to HumanBone.RIGHT_UPPER_ARM)) {
+                assertTrue(r.pos(side.first).z > r.pos(side.second).z, "${side.first} ${r.pos(side.first)} / ${r.pos(side.second)}")
+            }
+        }
+        assertEquals(0f, ((r.player.phase - start + 1.5f) % 1f) - 0.5f, 0.05f)
+        val ahead = elbows.indices.maxBy { elbows[it] }
+        val behind = elbows.indices.minBy { elbows[it] }
+        assertTrue(elbows[ahead] > 0f && elbows[behind] < 0f, "$elbows")
+        assertTrue(knees[ahead] < 0f && knees[behind] > 0f, "elbows $elbows knees $knees")
+    }
+
+    /** はしご・つたでは、上下に動いた距離で登るモーションを進める（1.2 ブロックで 1 周。止まると止まり、下りると逆に回る）。左右の手は交互に上へ伸びる */
     @Test
     fun climbingMovesTheHandsAndFeetByTheDistanceClimbed() {
         val r = Rigged(TestAvatars.humanoid())

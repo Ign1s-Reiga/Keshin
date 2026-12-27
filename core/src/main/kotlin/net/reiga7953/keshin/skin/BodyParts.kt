@@ -18,6 +18,9 @@ class BodyParts(avatar: Avatar) {
     /** 座ったりまたがったりした体の高さを測る頂点（部位が腰のもの。尻と股）。プリミティブごとの頂点の番号 */
     val seat: Array<IntArray>
 
+    /** 腹ばいで床を這う体の高さを測る頂点（部位を持つすべての頂点。床に着くのは胸・肘と前腕・膝のどれか）。プリミティブごとの頂点の番号 */
+    val body: Array<IntArray>
+
     init {
         val human = HashMap<Int, Int>()
         for (b in HumanBone.entries) avatar.humanoid[b].takeIf { it >= 0 }?.let { human[it] = b.ordinal }
@@ -56,6 +59,7 @@ class BodyParts(avatar: Avatar) {
         this.bones = bones.toTypedArray()
         trunk = select(TRUNK)
         seat = select(setOf(HumanBone.HIPS))
+        body = select(HumanBone.entries.toSet())
     }
 
     /** 部位が [parts] のどれかの頂点。プリミティブごとの頂点の番号 */

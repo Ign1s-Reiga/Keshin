@@ -81,6 +81,8 @@ class BodyPartsTest {
         assertContentEquals(intArrayOf(0, 1, 2, 5, 6), parts.trunk.single())
         // 座った体を測るのは腰だけ
         assertContentEquals(intArrayOf(0), parts.seat.single())
+        // 這う体を測るのは部位を持つすべての頂点（手も入る。揺れもの・Humanoid の下に無いものは除く）
+        assertContentEquals(intArrayOf(0, 1, 2, 5, 6, 7, 10), parts.body.single())
     }
 
     @Test
@@ -88,6 +90,7 @@ class BodyPartsTest {
         val parts = BodyParts(TestAvatars.rigid())
         assertTrue(parts.bones.single().all { it == -1 })
         assertEquals(0, parts.trunk.single().size)
+        assertEquals(0, parts.body.single().size)
     }
 
     @Test

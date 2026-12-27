@@ -33,13 +33,14 @@ import kotlin.math.sqrt
  * - ベッド: 胴と頭・腕と脚の付け根のいちばん低いところを、ベッドの上の面に合わせる
  * - 乗り物・動物: 腰のいちばん低いところ（尻と股）を、プレイヤーの乗る点（足元から 0.6 × 大きさ上。Avatar.DEFAULT_VEHICLE_ATTACHMENT）に合わせる。
  *   乗る点は乗り物の座面（馬なら背中の上の面）で、バニラのプレイヤーも前へ出した脚の裏がそこに着く
+ * - 床（這う）: 体のいちばん低いところ（揺れものを除くすべての部位。胸か、肘と前腕か、膝）を、足元（床）に合わせる
  *
  * 手足の角度は、描画に使うものとは別のプレイヤーのモデルに、同じ描画状態で HumanoidModel.setupAnim を計算させて読む
  * （物を使うあいだの腕の形は、Mod が足したものも含めてそこで決まる）。
  *
  * - 物を使うあいだの腕: 腕の形が「素手」「持っているだけ」でない腕と、両手で使う形（弓・クロスボウ）のときの反対の腕は、バニラの角度にする
  * - 泳ぐ（水の中のダッシュ泳ぎ）: 手足は core の泳ぐモーション（平泳ぎ）のまま。頭の上下はバニラ（前を見る）
- * - 這う（水の外）: 手足を、泳ぐ度合い（swimAmount）の重みでバニラの角度に寄せる。頭の上下もバニラ
+ * - 這う（水の外）: 手足は core の這うモーション（ほふく前進）のまま。頭の上下はバニラ（前を見る）
  * - エリトラ: 手足を、飛び始めの体の起こし方（fallFlyingScale）の重みでバニラの角度に寄せる。頭の上下もバニラ（前を見る）
  * - 激流の回転: 手足をバニラの角度にする
  */
@@ -73,12 +74,15 @@ class VanillaBody {
 
         /** 乗り物か動物に乗っている */
         SEAT,
+
+        /** 水の外で腹ばいになって這っている（泳ぐ姿勢） */
+        FLOOR,
     }
 
     var contact = Contact.NONE
         private set
 
-    /** [contact] の面の高さ（足元からのブロック）。ベッドは [BED_TOP]、乗り物は乗る点 */
+    /** [contact] の面の高さ（足元からのブロック）。ベッドは [BED_TOP]、乗り物は乗る点、床は 0 */
     private var surface = 0f
 
     /**
@@ -92,11 +96,16 @@ class VanillaBody {
         val next = when {
             state.hasPose(Pose.SLEEPING) -> if (state.bedOrientation != null && state.deathTime <= 0f && !state.isAutoSpinAttack) Contact.BED else Contact.NONE
             state.isPassenger -> Contact.SEAT
+            state.isVisuallySwimming && !state.isInWater -> Contact.FLOOR
             else -> Contact.NONE
         }
         if (next != contact) lift = 0f
         contact = next
-        surface = if (next == Contact.BED) BED_TOP else (Avatar.DEFAULT_VEHICLE_ATTACHMENT.y * state.scale).toFloat()
+        surface = when (next) {
+            Contact.BED -> BED_TOP
+            Contact.FLOOR -> 0f
+            else -> (Avatar.DEFAULT_VEHICLE_ATTACHMENT.y * state.scale).toFloat()
+        }
         bodyMatrix(state, body, if (next == Contact.NONE) 0f else lift)
         hasBody = true
         rightArm = null
@@ -109,8 +118,7 @@ class VanillaBody {
         val limbs = when {
             state.isAutoSpinAttack -> 1f
             state.isFallFlying -> state.fallFlyingScale()
-            state.isInWater -> 0f
-            else -> state.swimAmount
+            else -> 0f
         }
         if (!right && !left && limbs <= 0f && state.swimAmount <= 0f) return
         val m = model
@@ -124,7 +132,7 @@ class VanillaBody {
 
     /**
      * 体を面に着けているとき、[driver] が変形した姿勢から [lift] を測り直す。測る頂点はベッドなら胴と頭・腕と脚の付け根（AvatarDriver.lowestTrunk）、
-     * 乗り物なら腰（AvatarDriver.lowestSeat）。[scale] はアバターを描く倍率（[AvatarRenderHook.applyModelTransform] で [body] のあとに掛けるもの）。
+     * 乗り物なら腰（AvatarDriver.lowestSeat）、床なら体のすべての部位（AvatarDriver.lowestBody）。[scale] はアバターを描く倍率（[AvatarRenderHook.applyModelTransform] で [body] のあとに掛けるもの）。
      * 描くときの点の高さは body·(scale·p) の y なので、body の 2 行目 × scale の向きに測る。body には今のずらしが入っているので、それを引いてからベッドの上の面に合わせる
      */
     fun fit(scale: Float, driver: AvatarDriver) {
@@ -135,6 +143,7 @@ class VanillaBody {
             Contact.NONE -> return
             Contact.BED -> driver.lowestTrunk(dx, dy, dz)
             Contact.SEAT -> driver.lowestSeat(dx, dy, dz)
+            Contact.FLOOR -> driver.lowestBody(dx, dy, dz)
         }
         if (!low.isNaN()) lift = surface - (low + body.m31() - lift)
     }

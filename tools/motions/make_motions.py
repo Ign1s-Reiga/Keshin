@@ -120,6 +120,15 @@ def toward(front, lower):
     return [c * math.cos(math.radians(front)), -math.sin(math.radians(lower)), c * math.sin(math.radians(front))]
 
 
+def dot(a, b):
+    return sum(a[i] * b[i] for i in range(3))
+
+
+def unit(v):
+    n = math.sqrt(dot(v, v))
+    return [x / n for x in v]
+
+
 def upper_arm(upper, roll):
     """上腕の向き（toward の (前への角度, 下への角度)）と、自分の軸のまわりのひねり（度）の回転行列"""
     return mul(mul(mat_y(-upper[0]), mat_z(-upper[1])), mat_x(roll))
@@ -145,20 +154,38 @@ def palm_twist(upper, roll, elbow, palm):
     return math.degrees(math.atan2(-t[2], -t[1])), wrist
 
 
+def fore_bend(upper, fore):
+    """上腕の向き upper と前腕の向き fore（どちらも toward の (前への角度, 下への角度)）から、point_arm の上腕のひねりと肘（度）。前腕がその向きになるだけ肘を曲げ、そちらへ曲がるよう上腕をひねる"""
+    u = toward(*upper)
+    f = toward(*fore)
+    along = dot(u, f)
+    elbow = math.degrees(math.acos(min(max(along, -1.0), 1.0)))
+    u0 = upper_arm(upper, 0.0)
+    # 肘を曲げると前腕は上腕の前（ひねる前は u0·(0, 0, 1)）へ向かうので、その前が前腕の向きの上腕に直交する成分へ来るようひねる
+    bend = unit([f[i] - along * u[i] for i in range(3)])
+    roll = math.degrees(math.atan2(-dot(bend, apply(u0, [0.0, 1.0, 0.0])), dot(bend, apply(u0, [0.0, 0.0, 1.0]))))
+    return roll, elbow
+
+
 def arm_keys(keys):
     """
     (位相, 上腕の向き・上腕のひねり・肘・手のひらの向き) のキーを、手のひらの向きを前腕のひねりと手首の反りに直したキーにする。
-    キーの間は手のひらの向きではなくひねりと反りで混ぜる（向きで混ぜると、途中で手のひらが前腕の先や元を向いて手首が大きく反る）。ひねりは前のキーから近い回り方でつなぐ
+    上腕のひねりと肘の代わりに前腕の向き（fore_front・fore_lower）を書いたキーは、fore_bend で上腕のひねりと肘に直す。
+    キーの間は手のひらの向きではなくひねりと反りで混ぜる（向きで混ぜると、途中で手のひらが前腕の先や元を向いて手首が大きく反る）。上腕と前腕のひねりは前のキーから近い回り方でつなぐ
     """
     out = []
     for p, c in keys:
-        twist, wrist = palm_twist((c["upper_front"], c["upper_lower"]), c["roll"], c["elbow"], (c["palm_front"], c["palm_lower"]))
+        upper = (c["upper_front"], c["upper_lower"])
+        roll, elbow = fore_bend(upper, (c["fore_front"], c["fore_lower"])) if "fore_front" in c else (c["roll"], c["elbow"])
+        twist, wrist = palm_twist(upper, roll, elbow, (c["palm_front"], c["palm_lower"]))
         if out:
-            prev = out[-1][1]["twist"]
-            twist += 360.0 * round((prev - twist) / 360.0)
-        out.append((p, {"upper_front": c["upper_front"], "upper_lower": c["upper_lower"], "roll": c["roll"], "elbow": c["elbow"], "twist": twist, "wrist": wrist}))
-    if abs(out[-1][1]["twist"] - out[0][1]["twist"]) > 180.0:
-        raise SystemExit("腕のキー: 最後のキーから最初のキーへの前腕のひねりが半周を超えます")
+            prev = out[-1][1]
+            twist += 360.0 * round((prev["twist"] - twist) / 360.0)
+            roll += 360.0 * round((prev["roll"] - roll) / 360.0)
+        out.append((p, {"upper_front": c["upper_front"], "upper_lower": c["upper_lower"], "roll": roll, "elbow": elbow, "twist": twist, "wrist": wrist}))
+    for name in ("twist", "roll"):
+        if abs(out[-1][1][name] - out[0][1][name]) > 180.0:
+            raise SystemExit(f"腕のキー: 最後のキーから最初のキーへの {name} が半周を超えます")
     return out
 
 
@@ -669,6 +696,27 @@ def straddle_leg(b, side, abduct, forward, back, out, heel, toe_out):
         b[side + k] = v if side == "left" else mirror(v)
 
 
+def bend_leg(b, side, thigh, shin, dorsi=0.0):
+    """
+    脚を、太ももとすねの向き（腰の空間のベクトル。立った体では真下が (0, −1, 0)）と足首の背屈（度。すねに対して）で置く。左の値で書き、右は左右を反転する。
+    膝はすねがその向きになるだけ曲げ、膝の曲がる向きがすねの向きに合うよう太ももを自分の軸のまわりにひねる（straddle_leg と同じ解き方）。膝はいくらか曲げておく（伸ばしきると曲がる向きが決まらない）
+    """
+    t = unit(thigh)
+    s = unit(shin)
+    abduct = math.degrees(math.asin(min(max(t[0], -1.0), 1.0)))
+    forward = math.degrees(math.atan2(t[2], -t[1]))
+    t0 = mul(mat_x(-forward), mat_z(abduct))
+    along = dot(t, s)
+    knee = math.degrees(math.acos(min(max(along, -1.0), 1.0)))
+    behind = unit([s[i] - along * t[i] for i in range(3)])
+    side_axis = apply(t0, [1.0, 0.0, 0.0])
+    front_axis = apply(t0, [0.0, 0.0, 1.0])
+    twist = math.degrees(math.atan2(-dot(behind, side_axis), -dot(behind, front_axis)))
+    vals = {"UpperLeg": to_euler(mul(t0, mat_y(twist))), "LowerLeg": [knee, 0.0, 0.0], "Foot": [-dorsi, 0.0, 0.0], "Toes": [0.0, 0.0, 0.0]}
+    for k, v in vals.items():
+        b[side + k] = v if side == "left" else mirror(v)
+
+
 def ride(t, c=None):
     """動物にまたがる。4 秒で 1 回息をする"""
     c = c or RIDE
@@ -921,6 +969,52 @@ def climb(p):
     return b, [0.0, 0.0, 0.0]
 
 
+# ---- 這う（ほふく前進） ------------------------------------------------------------------------------
+
+# 1 ブロックの隙間などで這うとき（水の外で泳ぐ姿勢。ユーザーの指定でほふく前進）。体を腹ばいに寝かせるのは mod がバニラと同じ置き方で決め、
+# 高さは mod が体のいちばん低いところを床に合わせるので、モーションは立った体の向きのまま手足と胴だけを動かす（+Y が進む向き、+Z が床の側）。
+# 左の肘を前へ出して床に着け、体を引き寄せながら肘を脇へ引き、浮かせて前へ戻す。右の肘は半周ずれ、膝はそれぞれ反対の肘と一緒に、
+# 外へ開いて脇の方へ引き寄せ（膝の内側を床に着ける）、すねの内側で床を後ろへ押して伸ばす。胴は引き寄せた膝の側へ縮めて、その側の腰を少し浮かせる。
+# 脚の振り（這うと 1 ブロックで約 4 進む）で、CRAWL_STRIDE ブロックに 1 周する（cadence はその速さ）。値は左で書く
+CRAWL_STRIDE = 0.9
+CRAWL_CADENCE = (1.0 / (4.0 * CRAWL_STRIDE)) / (0.6662 / (2 * math.pi))
+# 左腕（位相 0 で左の肘を前に着く）。上腕と前腕の向きは toward の (前への角度, 下への角度)。床に着いた前腕は床と平行（前への角度 180°）で、手のひらは床へ向ける
+CRAWL_ARMS = [
+    (0.00, {"upper_front": 38.7, "upper_lower": -36.9, "fore_front": 180.0, "fore_lower": -55.0, "palm_front": 90.0, "palm_lower": 0.0}),
+    (0.50, {"upper_front": 39.8, "upper_lower": 14.5, "fore_front": 180.0, "fore_lower": -80.0, "palm_front": 90.0, "palm_lower": 0.0}),
+    (0.65, {"upper_front": 15.0, "upper_lower": -5.0, "fore_front": 190.0, "fore_lower": -45.0, "palm_front": 90.0, "palm_lower": 0.0}),
+    (0.85, {"upper_front": 35.0, "upper_lower": -40.0, "fore_front": 190.0, "fore_lower": -50.0, "palm_front": 90.0, "palm_lower": 0.0}),
+]
+# 左脚（位相 0 で膝をいちばん引き寄せる）。太ももとすねの向きは腰の空間のベクトル（+X が外、−Y が足の側、+Z が床の側）、足首の背屈（度）
+CRAWL_LEGS = [
+    (0.00, {"tx": 0.93, "ty": -0.30, "tz": 0.12, "sx": -0.40, "sy": -0.91, "sz": 0.10, "dorsi": -20.0}),
+    (0.20, {"tx": 0.62, "ty": -0.78, "tz": 0.08, "sx": -0.05, "sy": -0.995, "sz": 0.08, "dorsi": -35.0}),
+    (0.45, {"tx": 0.17, "ty": -0.985, "tz": 0.05, "sx": -0.05, "sy": -0.99, "sz": 0.04, "dorsi": -50.0}),
+    (0.75, {"tx": 0.62, "ty": -0.78, "tz": 0.02, "sx": -0.20, "sy": -0.98, "sz": 0.02, "dorsi": -35.0}),
+]
+# 胴: 腰を長い軸のまわりに回して引き寄せた膝の側を浮かせる量（度。背骨で半分戻す）と、背骨と胸を引き寄せた膝の側へ縮める量（度）
+CRAWL = {"roll": 8.0, "bend": 6.0}
+
+
+def crawl(p):
+    c = CRAWL
+    b = empty()
+    # 1 で右の膝を引き寄せて左の肘を前に着いたところ、−1 でその逆
+    sway = math.cos(2 * math.pi * p)
+    b["hips"] = [0.0, -c["roll"] * sway, 0.0]
+    b["spine"] = [0.0, c["roll"] * 0.5 * sway, c["bend"] * sway]
+    b["chest"] = [0.0, 0.0, c["bend"] * 0.5 * sway]
+    head_level(b)
+    arms = arm_keys(CRAWL_ARMS)
+    for side, q in (("left", p), ("right", p + 0.5)):
+        a = flowing(q, arms)
+        point_arm(b, side, (a["upper_front"], a["upper_lower"]), a["roll"], a["elbow"], a["twist"], a["wrist"])
+    for side, q in (("left", p + 0.5), ("right", p)):
+        g = flowing(q, CRAWL_LEGS)
+        bend_leg(b, side, [g["tx"], g["ty"], g["tz"]], [g["sx"], g["sy"], g["sz"]], g["dorsi"])
+    return b, [0.0, 0.0, 0.0]
+
+
 # ---- 書き出し ------------------------------------------------------------------------------------
 
 def feet_under(bones):
@@ -1043,6 +1137,7 @@ def main():
         build_cycle("swim", swim, SWIM_CADENCE),
         build("tread", tread, [k * 0.05 for k in range(36)], "free", length=TREAD_LENGTH, loop=True),
         build_cycle("climb", climb, 1.0),
+        build_cycle("crawl", crawl, CRAWL_CADENCE),
     ]
     for d in docs:
         write(d)
