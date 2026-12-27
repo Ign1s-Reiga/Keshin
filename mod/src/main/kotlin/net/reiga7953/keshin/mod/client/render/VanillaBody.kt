@@ -127,7 +127,7 @@ class VanillaBody {
             state.isAutoSpinAttack -> 1f
             else -> 0f
         }
-        if (!right && !left && limbs <= 0f && state.swimAmount <= 0f) return
+        if (!right && !left && limbs <= 0f && !state.isFallFlying && state.swimAmount <= 0f) return
         val m = model
         m.setupAnim(state)
         rightArm = if (right) angles(m.rightArm, 1f) else angles(m.rightArm, limbs)
