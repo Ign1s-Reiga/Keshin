@@ -429,8 +429,9 @@ class MotionPlayerTest {
             r.step(floating, dt = 0.05f)
             val h = r.pos(HumanBone.LEFT_HAND)
             val f = r.pos(HumanBone.LEFT_FOOT)
-            // 手が外へ動いている間は、手のひらが外と、手の動く向きを向く
-            if (h.x - hand.x > 0.01f) {
+            // 手が前へは出ずに外へ動いている間（水を外へ押し出している間）は、手のひらが外と、手の動く向きを向く。
+            // 前へ伸ばしながら肩幅へ開く戻りでは、手のひらを下へ向けて水を切る
+            if (h.x - hand.x > 0.01f && h.z <= hand.z) {
                 pushes++
                 val palm = down(HumanBone.LEFT_HAND)
                 assertTrue(palm.x > 0.4f && palm.dot((h - hand).normalized()) > 0.6f, "palm $palm while the hand moves ${h - hand}")

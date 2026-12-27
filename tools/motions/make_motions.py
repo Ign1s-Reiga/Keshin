@@ -773,6 +773,37 @@ def keyed(p, keys):
     return dict(keys[0][1])
 
 
+def flowing(p, keys):
+    """
+    p（0..1 で繰り返す）での値。keys は keyed と同じ書き方で、キーを通る 3 次の曲線（区分 3 次エルミート）でつなぐ。
+    keyed はキーごとに一度止まるが、こちらは前後のキーへ向かう向きが同じなら止まらずに通り、向きが変わるキー（山と谷）でだけ止まる。
+    傾きは前後の傾きの重み付き調和平均（PCHIP）で、値はキーの範囲を超えない（行き過ぎない）。最後から最初へも続けてつなぐ
+    """
+    p = p % 1.0
+    n = len(keys)
+    times = [k[0] for k in keys]
+    span = [((times[(i + 1) % n] - times[i]) % 1.0) or 1.0 for i in range(n)]
+    i = max(j for j in range(n) if times[j] <= p) if p >= times[0] else n - 1
+    s = ((p - times[i]) % 1.0) / span[i]
+    out = {}
+    for name in keys[0][1]:
+        v = [k[1][name] for k in keys]
+        slope = [(v[(j + 1) % n] - v[j]) / span[j] for j in range(n)]
+
+        def tangent(j):
+            a, b = slope[j - 1], slope[j]
+            if a * b <= 0.0:
+                return 0.0
+            w1, w2 = 2 * span[j] + span[j - 1], span[j] + 2 * span[j - 1]
+            return (w1 + w2) / (w1 / a + w2 / b)
+
+        h = span[i]
+        v0, v1 = v[i], v[(i + 1) % n]
+        m0, m1 = tangent(i), tangent((i + 1) % n)
+        out[name] = (2 * s ** 3 - 3 * s ** 2 + 1) * v0 + (s ** 3 - 2 * s ** 2 + s) * h * m0 + (-2 * s ** 3 + 3 * s ** 2) * v1 + (s ** 3 - s ** 2) * h * m1
+    return out
+
+
 def swim(p):
     b = empty()
     arm = keyed(p, SWIM_ARMS)
@@ -798,40 +829,60 @@ def build_cycle(name, fn, cadence, keys=32):
 # 水の中で、ダッシュ泳ぎでも水底に立ってもいないとき。体を少し前へ倒して立ったまま、水をかいて進むように動く（ユーザーの指定）。
 # 腕は前へ伸ばしたところから、手のひらを外へ向けて水を外へ、少し後ろへ押し出すように肩の高さで大きくかき、手のひらを返して胸の前へかき込み、前へ伸ばす。
 # 脚は、腕でかいている間に膝を左右へ大きく開いて引き寄せ、腕を戻している間に左右へ広げたまま水を後ろへ押し出すように蹴り、後ろでそろえる。
+# 止まらずに流れるよう（ユーザーの指定）、キーの間は flowing でつなぎ、根元より先の関節を少し遅らせ（TREAD_LAG）、体も浮き沈みさせる（TREAD_BODY）。
 # 上下に動いても脚の振りは進まないので、時間で TREAD_LENGTH 秒に 1 回かく（繰り返す）。値は左で書く
 TREAD_LENGTH = 1.8
 # 腕は arm_keys の上腕の向き（体の横から前への角度, 水平から下への角度）・上腕のひねり・肘・手のひらの向き（同じ書き方）。
-# 0 で前へ伸ばした腕の手のひらを外へ向け終わり → 0.30 まで手のひらを外と後ろへ向けて押し出し、横へ広げる（手首は反らす）→ 0.50 で手のひらを内へ返し、
-# 肘を曲げて手を胸の前へかき込む → 0.72 で前へ伸ばし（手のひらは下）→ 0 まで伸ばしたまま手のひらを外へ向ける
+# 0 で前へ伸ばした腕の手のひらを外へ向け終わり → 0.36 まで手のひらを外と後ろへ向けて押し出し、横へ広げる（手首は反らす）→ 0.60 で手のひらを内へ返し、
+# 肘を曲げて手を胸の前へかき込む → 0.82 でいちばん前へ出しながら手のひらを下から外へ回しはじめ → 0.92 までに外へ向け → 0 まで肘を伸ばしきりながら少し外へ開く。
+# 向きの変わるキー（山と谷）は値ごとにずらして、どのキーでもどれかの値が動いているようにする（手が止まらない）
 TREAD_ARMS = [
-    (0.00, {"upper_front": 80.0, "upper_lower": 5.0, "roll": 30.0, "elbow": 12.0, "palm_front": 0.0, "palm_lower": 35.0}),
-    (0.30, {"upper_front": -10.0, "upper_lower": 20.0, "roll": 65.0, "elbow": 15.0, "palm_front": -60.0, "palm_lower": 15.0}),
-    (0.50, {"upper_front": 35.0, "upper_lower": 40.0, "roll": -10.0, "elbow": 100.0, "palm_front": 180.0, "palm_lower": 40.0}),
-    (0.72, {"upper_front": 80.0, "upper_lower": 5.0, "roll": -10.0, "elbow": 12.0, "palm_front": 180.0, "palm_lower": 80.0}),
+    (0.00, {"upper_front": 74.0, "upper_lower": 4.0, "roll": 30.0, "elbow": 10.0, "palm_front": 0.0, "palm_lower": 25.0}),
+    (0.36, {"upper_front": -12.0, "upper_lower": 22.0, "roll": 65.0, "elbow": 35.0, "palm_front": -60.0, "palm_lower": 15.0}),
+    (0.60, {"upper_front": 35.0, "upper_lower": 40.0, "roll": -10.0, "elbow": 100.0, "palm_front": 180.0, "palm_lower": 40.0}),
+    (0.82, {"upper_front": 82.0, "upper_lower": 8.0, "roll": 8.0, "elbow": 20.0, "palm_front": 0.0, "palm_lower": 65.0}),
+    (0.92, {"upper_front": 79.0, "upper_lower": 5.0, "roll": 26.0, "elbow": 14.0, "palm_front": 0.0, "palm_lower": 30.0}),
 ]
-# 脚: 太ももの前への角度・膝・足首の背屈・外への開き（set_leg）。0 で後ろからそろえた脚を戻し → 0.35 で膝を左右へ大きく開いて前へ引き寄せ（足首は返す）
-# → 0.55 で左右へ広げたまま足の裏で水を後ろへ押し出して伸ばし（つま先を伸ばす）→ 0.75 で体の少し後ろでそろえる
+# 脚: 太ももの前への角度・膝・足首の背屈・外への開き（set_leg）。0.80 でそろえた脚を体の後ろへ流して 0 で伸ばしきり
+# → 0.38 まで膝を左右へ大きく開いて前へ引き寄せ → 0.58 で左右へ広げたまま足の裏で水を後ろへ押し出して伸ばし（つま先を伸ばす）→ 0.80 でそろえる。
+# 腕と同じく、向きの変わるキーは値ごとにずらす
 TREAD_LEGS = [
-    (0.00, {"thigh": 5.0, "knee": 8.0, "dorsi": -35.0, "abduct": 4.0}),
-    (0.35, {"thigh": 70.0, "knee": 95.0, "dorsi": 10.0, "abduct": 40.0}),
-    (0.55, {"thigh": 15.0, "knee": 25.0, "dorsi": -40.0, "abduct": 45.0}),
-    (0.75, {"thigh": -10.0, "knee": 5.0, "dorsi": -45.0, "abduct": 4.0}),
+    (0.00, {"thigh": -10.0, "knee": 12.0, "dorsi": -40.0, "abduct": 10.0}),
+    (0.38, {"thigh": 70.0, "knee": 95.0, "dorsi": 0.0, "abduct": 40.0}),
+    (0.58, {"thigh": 15.0, "knee": 25.0, "dorsi": -40.0, "abduct": 45.0}),
+    (0.80, {"thigh": 0.0, "knee": 6.0, "dorsi": -45.0, "abduct": 5.0}),
 ]
-TREAD_LEAN = 10.0
+# 体: 背骨と胸の前への傾きの合計（度）・胸だけの曲げ（正で丸める）・腰の高さ（脚の長さを 1 とする）。
+# 蹴り終わった 0.78 にいちばん浮き、脚を引き寄せる間にゆっくり沈んで 0.38 でいちばん低くなる。蹴る間は前への傾きが少し深くなる。
+# 胸はかき終わり（0.38）で開き、かき込み（0.60）で丸める。頭は head_level で水平に保つ
+TREAD_BODY = [
+    (0.10, {"lean": 9.5, "chest": 0.0, "rise": 0.005}),
+    (0.38, {"lean": 8.0, "chest": -3.0, "rise": -0.02}),
+    (0.60, {"lean": 11.0, "chest": 4.0, "rise": 0.005}),
+    (0.78, {"lean": 12.0, "chest": 1.0, "rise": 0.02}),
+]
+# 根元の関節より先の関節を遅らせる位相（肘・前腕のひねりと手首・膝・足首）。先が少し遅れてついてくるので、向きを変えるところが角張らない
+TREAD_LAG = {"elbow": 0.02, "twist": 0.02, "wrist": 0.02, "knee": 0.03, "dorsi": 0.03}
+
+
+def lagged(p, keys, lag):
+    """flowing の値を、名前ごとに lag の位相だけ遅らせて取る"""
+    return {name: flowing(p - lag.get(name, 0.0), keys)[name] for name in keys[0][1]}
 
 
 def tread(t):
     p = t / TREAD_LENGTH
     b = empty()
-    arm = keyed(p, arm_keys(TREAD_ARMS))
-    leg = keyed(p, TREAD_LEGS)
-    b["spine"] = [TREAD_LEAN / 2, 0.0, 0.0]
-    b["chest"] = [TREAD_LEAN / 2, 0.0, 0.0]
+    arm = lagged(p, arm_keys(TREAD_ARMS), TREAD_LAG)
+    leg = lagged(p, TREAD_LEGS, TREAD_LAG)
+    body = flowing(p, TREAD_BODY)
+    b["spine"] = [body["lean"] / 2, 0.0, 0.0]
+    b["chest"] = [body["lean"] / 2 + body["chest"], 0.0, 0.0]
     head_level(b)
     for side in ("left", "right"):
         point_arm(b, side, (arm["upper_front"], arm["upper_lower"]), arm["roll"], arm["elbow"], arm["twist"], arm["wrist"])
         set_leg(b, side, leg["thigh"], leg["knee"], leg["dorsi"], abduct=leg["abduct"])
-    return b, [0.0, 0.0, 0.0]
+    return b, [0.0, body["rise"], 0.0]
 
 
 # ---- 登る（はしご・つた） -------------------------------------------------------------------------
