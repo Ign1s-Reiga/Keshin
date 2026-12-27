@@ -412,6 +412,93 @@ class FirstPersonArmSheetTest {
     }
 
     /**
+     * 水の中でダッシュ泳ぎ（平泳ぎ）をしているアバターを、1 かき（脚の振り 26）を 13 コマに分けて描く（`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`）。
+     * 置き方は mod の VanillaBody と同じく、前（南、+Z）を見ているときのバニラの式: Rx(90°) で伏せてから (0, −1, −0.3) ずらす。頭はバニラと同じく 45° 上を向く。
+     * `swim-side-00.png`〜（右から）と `swim-top-00.png`〜（右前の上から）を出す
+     */
+    @Test
+    fun drawsSwimming() {
+        val out = System.getProperty("keshin.poseOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        val stage = Stage.load(out) ?: return
+        val yAxis = Vec3(0f, 1f, 0f)
+        val rotation = Quat.axisAngle(Vec3(1f, 0f, 0f), (PI / 2).toFloat())
+        val at = stage.place(rotation.rotate(Vec3(0f, -1f, -0.3f)), rotation)
+        val driver = stage.driver()
+        var swing = 0f
+        fun step(dt: Float, ticks: Float) {
+            swing += ticks
+            driver.update(MotionInput(onGround = false, supported = true, swimming = 1f, sprinting = true, limbSwing = swing, limbSwingAmount = 1f, headPitchDeg = -45f), BuiltinInput(isLocal = true), dt, at)
+        }
+        repeat(52) { step(1f / 20f, 1f) }
+        for (f in 0 until 13) {
+            val meshes = stage.meshes(driver, at)
+            stage.draw(meshes, emptyList(), -0.7f, Vec3(2.6f, 0.7f, 0f), Vec3(0f, 0.3f, -0.1f), yAxis, "swim-side-%02d.png".format(f))
+            stage.draw(meshes, emptyList(), -0.7f, Vec3(1.5f, 2.2f, 1.6f), Vec3(0f, 0.2f, -0.1f), yAxis, "swim-top-%02d.png".format(f))
+            repeat(2) { step(1f / 20f, 1f) }
+        }
+        println("泳ぐ絵: ${out.absolutePath}")
+    }
+
+    /**
+     * 水の中で立ち泳ぎ（水をかいて進むように動く）をしているアバターを、1 回のかき（1.8 秒）を 18 コマに分けて描く（`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`）。
+     * 南（+Z）を向けて立てて置き、水の中で地面を離れて立ち泳ぎに変わるまで進めてから描く。`tread-side-00.png`〜（右から）と `tread-front-00.png`〜（右前から）、
+     * `tread-top-00.png`〜（手のひらの向きが見えるよう、正面の上から近くで）を出す
+     */
+    @Test
+    fun drawsTreading() {
+        val out = System.getProperty("keshin.poseOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        val stage = Stage.load(out) ?: return
+        val yAxis = Vec3(0f, 1f, 0f)
+        val at = stage.place(Vec3.ZERO, Quat.IDENTITY)
+        val driver = stage.driver()
+        val input = MotionInput(onGround = false, supported = true, inWater = true)
+        stage.run(driver, input, at, 10, 1f / 20f)
+        for (f in 0 until 18) {
+            val meshes = stage.meshes(driver, at)
+            stage.draw(meshes, emptyList(), -1.2f, Vec3(2.8f, 1.1f, 0.3f), Vec3(0f, 0.8f, 0.1f), yAxis, "tread-side-%02d.png".format(f))
+            stage.draw(meshes, emptyList(), -1.2f, Vec3(1.4f, 1.3f, 2.4f), Vec3(0f, 0.8f, 0f), yAxis, "tread-front-%02d.png".format(f))
+            stage.draw(meshes, emptyList(), -1.2f, Vec3(0f, 1.8f, 1.5f), Vec3(0f, 0.85f, 0f), yAxis, "tread-top-%02d.png".format(f))
+            stage.run(driver, input, at, 2, 1f / 20f)
+        }
+        println("立ち泳ぎの絵: ${out.absolutePath}")
+    }
+
+    /**
+     * はしごを上る速さ（2.35 ブロック/秒）で上っているアバターを、2 周（2.4 ブロック）を 20 コマに分けて描く（`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`）。
+     * 南（+Z）を向けて立て、はしごは体の真ん中から 0.425 前（壁に付けたはしごの当たり判定 3/16 に体の半分の幅 0.3 が当たる位置から、絵の面 1/16 を引いた距離）に、
+     * 段を 1/4 ブロックごとに置く。カメラはアバターと一緒に上がる。`climb-side-00.png`〜（右から）と `climb-back-00.png`〜（左後ろの上から）を出す
+     */
+    @Test
+    fun drawsClimbing() {
+        val out = System.getProperty("keshin.poseOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        val stage = Stage.load(out) ?: return
+        val yAxis = Vec3(0f, 1f, 0f)
+        val ladderZ = 0.425f
+        val wood = 0x9C7A44
+        val woodSide = 0x7A5E32
+        val ladder = ArrayList<Stage.Solid>()
+        ladder += Stage.Solid.box(Vec3(-1.5f, -2f, ladderZ + 0.0625f), Vec3(1.5f, 7f, ladderZ + 0.2f), 0x8A8A8A, 0x777777)
+        for (x in listOf(-0.3125f, 0.1875f)) ladder += Stage.Solid.box(Vec3(x, -2f, ladderZ - 0.02f), Vec3(x + 0.125f, 7f, ladderZ + 0.0625f), wood, woodSide)
+        for (k in -8 until 28) ladder += Stage.Solid.box(Vec3(-0.25f, k * 0.25f + 0.0625f, ladderZ - 0.02f), Vec3(0.25f, k * 0.25f + 0.1875f, ladderZ + 0.0625f), wood, woodSide)
+        val driver = stage.driver()
+        val speed = 2.35f
+        val dt = 1f / 20f
+        var y = -1f
+        fun step() {
+            driver.update(MotionInput(onGround = false, supported = true, climbing = true, verticalSpeed = speed), BuiltinInput(isLocal = true, grounded = false), dt, stage.place(Vec3(0f, y, 0f), Quat.IDENTITY))
+            y += speed * dt
+        }
+        repeat(20) { step() }
+        for (f in 0 until 20) {
+            val meshes = stage.meshes(driver, stage.place(Vec3(0f, y, 0f), Quat.IDENTITY))
+            stage.draw(meshes, ladder, -2f, Vec3(2.5f, y + 1.1f, -0.2f), Vec3(0f, y + 0.9f, 0.2f), yAxis, "climb-side-%02d.png".format(f))
+            stage.draw(meshes, ladder, -2f, Vec3(-1.4f, y + 1.7f, -2.2f), Vec3(0f, y + 0.9f, 0.2f), yAxis, "climb-back-%02d.png".format(f))
+            step()
+        }
+        println("登る絵: ${out.absolutePath}")
+    }
+
+    /**
      * アバターの全身を描く舞台（[drawsSleeping]・[drawsRiding] など）。姿勢はゲームと同じ [AvatarDriver]（モーション・手の形・ギミック・揺れもの・コンストレイント）で作り、
      * 置き方（[Placement]。モデル空間からプレイヤーの位置が原点のブロック単位へ。揺れものの重力の向きもこれで決まる）で世界へ置く。絵は 960×540
      */
