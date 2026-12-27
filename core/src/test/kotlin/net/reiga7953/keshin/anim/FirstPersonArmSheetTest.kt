@@ -534,6 +534,54 @@ class FirstPersonArmSheetTest {
     }
 
     /**
+     * エリトラで滑空するアバターを、水平 → 急降下（下を 55° 見る）→ 引き起こし（上を 40° 見る）→ 左へ曲がる → 右へ曲がる の順に 0.05 秒ずつ 60 コマ描く
+     * （`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`）。置き方は mod の VanillaBody と同じくバニラの式（足元を中心に Rx(90° + 視線の上下) で倒し、
+     * 曲がるときは体の長い軸のまわりに Ry(flyingYRot) で傾ける。左へ曲がると負で、体の左が下がる）で、腕の広げ方は mod と同じく視線の上下と体の傾きから決める。
+     * 頭はバニラと同じく 45° 上を向く。
+     * `glide-side-00.png`〜（左から）・`glide-back-00.png`〜（後ろの上から）・`glide-front-00.png`〜（前の下から）を出す
+     */
+    @Test
+    fun drawsGliding() {
+        val out = System.getProperty("keshin.poseOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        val stage = Stage.load(out) ?: return
+        val yAxis = Vec3(0f, 1f, 0f)
+        val driver = stage.driver()
+        // (コマ, 視線の上下, 体の傾き)。間は smoothstep で変える
+        val keys = listOf(
+            floatArrayOf(0f, 0f, 0f), floatArrayOf(9f, 0f, 0f), floatArrayOf(19f, 55f, 0f), floatArrayOf(27f, 55f, 0f), floatArrayOf(37f, -40f, 0f),
+            floatArrayOf(43f, -40f, 0f), floatArrayOf(47f, 0f, -35f), floatArrayOf(51f, 0f, -35f), floatArrayOf(55f, 0f, 35f), floatArrayOf(59f, 0f, 35f),
+        )
+        fun at(f: Float): FloatArray {
+            val i = keys.indexOfLast { it[0] <= f }.coerceAtMost(keys.size - 2)
+            val a = keys[i]
+            val b = keys[i + 1]
+            val s = ((f - a[0]) / (b[0] - a[0])).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+            return FloatArray(2) { k -> a[k + 1] + (b[k + 1] - a[k + 1]) * s }
+        }
+        fun spread(pitch: Float) = (-pitch / 40f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+        fun place(v: FloatArray): Placement {
+            val rotation = Quat.axisAngle(Vec3(1f, 0f, 0f), (90f + v[0]) * PI.toFloat() / 180f) * Quat.axisAngle(Vec3(0f, 1f, 0f), v[1] * PI.toFloat() / 180f)
+            return stage.place(Vec3.ZERO, rotation)
+        }
+        fun step(f: Float) {
+            val v = at(f)
+            val turn = (-v[1] / 30f).coerceIn(-1f, 1f)
+            driver.update(MotionInput(onGround = false, supported = true, gliding = 1f, glideSpread = spread(v[0]), glideTurn = turn, headPitchDeg = -45f), BuiltinInput(isLocal = true), 1f / 20f, place(v))
+        }
+        repeat(20) { step(0f) }
+        for (f in 0 until 60) {
+            step(f.toFloat())
+            val placement = place(at(f.toFloat()))
+            val meshes = stage.meshes(driver, placement)
+            val center = placement.rotation.rotate(Vec3(0f, 0.9f, 0f))
+            stage.draw(meshes, emptyList(), -8f, center + Vec3(2.1f, 0.2f, 0f), center, yAxis, "glide-side-%02d.png".format(f))
+            stage.draw(meshes, emptyList(), -8f, center + Vec3(0.6f, 1.2f, -1.8f), center, yAxis, "glide-back-%02d.png".format(f))
+            stage.draw(meshes, emptyList(), -8f, center + Vec3(0.7f, -0.9f, 1.8f), center, yAxis, "glide-front-%02d.png".format(f))
+        }
+        println("滑空の絵: ${out.absolutePath}")
+    }
+
+    /**
      * 三人称で盾を構える・弓を引く・食べるアバターと、同じ姿勢のバニラのプレイヤー（箱）を描く（レビュー用。
      * `-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー> -Dkeshin.mcJar=<Minecraft の jar>`）。
      * アバターの腕は Mod と同じく、バニラの HumanoidModel.setupAnim が決める角度（[vanillaUseArms]）を LimbAngles で渡す（VanillaBody と同じく、
