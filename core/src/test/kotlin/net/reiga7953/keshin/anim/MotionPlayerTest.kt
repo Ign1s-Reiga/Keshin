@@ -477,7 +477,6 @@ class MotionPlayerTest {
         assertTrue(handOut(HumanBone.RIGHT_HAND) > handOut(HumanBone.LEFT_HAND) + 0.15f, "${r.pos(HumanBone.LEFT_HAND)} ${r.pos(HumanBone.RIGHT_HAND)}")
     }
 
-    /** はしご・つたでは、上下に動いた距離で登るモーションを進める（1.2 ブロックで 1 周。止まると止まり、下りると逆に回る）。左右の手は交互に上へ伸びる */
     /**
      * 水の外で這うと（泳ぐ姿勢）、ほふく前進にする。左右の肘を交互に頭の側（モーションの +Y。腹ばいにすると進む向き）へ出し、肘を出した側と反対の膝を頭の側へ引き寄せる。
      * 手は肩より床の側（モーションの +Z。腹ばいにすると下）にある。這った距離（脚の振り）で進み、0.9 ブロックで 1 周する
