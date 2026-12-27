@@ -198,6 +198,18 @@ object AvatarRenderHook {
     /** バニラのエリトラのモデルが、しゃがんだとき翼を下げる高さ（ElytraModel） */
     private const val VANILLA_ELYTRA_CROUCH_DROP = 3f / 16f
 
+    /** エリトラで滑空するとき、腕を目いっぱい片寄せる体の傾き（度） */
+    private const val GLIDE_FULL_BANK = 30f
+
+    /**
+     * エリトラで滑空するとき、両腕を翼のように広げる度合い（0..1）。視線の上下 [pitch]（度。正で下）が水平より下なら体に沿わせたまま、
+     * 上を向くほど広げて 40° 上で広げきる（その間は smoothstep）
+     */
+    private fun glideSpread(pitch: Float): Float {
+        val s = (-pitch / 40f).coerceIn(0f, 1f)
+        return s * s * (3f - 2f * s)
+    }
+
     /** 持ち物の座標（[net.reiga7953.keshin.anim.ItemAnchors.hand] の結果）を受け取る作業用の配列。描画スレッドだけで使う */
     private val grip = FloatArray(12)
 
@@ -440,9 +452,14 @@ object AvatarRenderHook {
             riding = mountWidth != null,
             rideWidth = (mountWidth ?: 0f) / avatarScale,
             sleeping = player.hasPose(Pose.SLEEPING),
-            // ダッシュ泳ぎは水の中だけ泳ぐモーションにする（水の外で這うときは、手足をバニラの角度に寄せる。[VanillaBody]）
+            // ダッシュ泳ぎは水の中だけ泳ぐモーションにし、水の外で泳ぐ姿勢（1 ブロックの隙間を這う）は這うモーションにする
             swimming = if (player.isInWater) player.getSwimAmount(partialTick) else 0f,
             crawling = if (player.isInWater) 0f else player.getSwimAmount(partialTick),
+            // エリトラは、飛び始めの体の起こし方（バニラの fallFlyingScale と同じ式）の重みで滑空するモーションにする。腕は、視線の上下（[glideSpread]）と、
+            // バニラが曲がるときに体を傾ける角度（[VanillaBody.flyingRollRad]。負で左へ傾く。30° で目いっぱい）で広げる。core の曲がる向きは左が正
+            gliding = if (player.isFallFlying) (player.fallFlyingTicks + partialTick).let { it * it / 100f }.coerceIn(0f, 1f) else 0f,
+            glideSpread = glideSpread(player.getViewXRot(partialTick)),
+            glideTurn = (-avatar.vanilla.flyingRollRad * Mth.RAD_TO_DEG / GLIDE_FULL_BANK).coerceIn(-1f, 1f),
             inWater = player.isInWater,
             climbing = player.onClimbable() && !player.onGround() && !player.isPassenger,
             sprinting = player.isSprinting,

@@ -451,6 +451,32 @@ class MotionPlayerTest {
         assertTrue(spread > 1.0f, "$spread")
     }
 
+    /**
+     * エリトラで飛ぶと滑空する形にする。ふだんは両腕を体の横に沿わせ（手は肩より下で体の近く）、上を向くほど両腕を横へ広げ、
+     * 曲がるときは外側の腕を広げて内側の腕を締める（曲がる向きは少しなめらかにして変える）
+     */
+    @Test
+    fun glidingTucksTheArmsAndSpreadsThemToSlowAndTurn() {
+        val r = Rigged(TestAvatars.humanoid())
+        fun handOut(side: HumanBone) = abs(r.pos(side).x)
+        val dive = MotionInput(onGround = false, supported = true, gliding = 1f)
+        repeat(10) { r.step(dive, dt = 1f / 20f) }
+        assertEquals(1f, r.player.weight(MotionSlot.GLIDE), 1e-3f)
+        assertTrue(r.pos(HumanBone.LEFT_HAND).y < r.pos(HumanBone.LEFT_UPPER_ARM).y - 0.35f, "${r.pos(HumanBone.LEFT_HAND)}")
+        val tucked = handOut(HumanBone.LEFT_HAND)
+        assertTrue(tucked < 0.3f, "$tucked")
+        repeat(10) { r.step(dive.copy(glideSpread = 1f), dt = 1f / 20f) }
+        assertEquals(1f, r.player.weight(MotionSlot.GLIDE_WIDE), 1e-3f)
+        assertTrue(handOut(HumanBone.LEFT_HAND) > tucked + 0.15f && handOut(HumanBone.RIGHT_HAND) > tucked + 0.15f, "${r.pos(HumanBone.LEFT_HAND)} ${r.pos(HumanBone.RIGHT_HAND)}")
+        // 左へ曲がると、外側の右腕を広げ、内側の左腕を締める。曲がり始めはまだ片寄らない
+        val turn = dive.copy(glideSpread = 0.4f, glideTurn = 1f)
+        r.step(turn, dt = 1f / 20f)
+        assertTrue(r.player.weight(MotionSlot.GLIDE_RIGHT) < 0.3f, "${r.player.weight(MotionSlot.GLIDE_RIGHT)}")
+        repeat(30) { r.step(turn, dt = 1f / 20f) }
+        assertTrue(r.player.weight(MotionSlot.GLIDE_RIGHT) > 0.5f, "${r.player.weight(MotionSlot.GLIDE_RIGHT)}")
+        assertTrue(handOut(HumanBone.RIGHT_HAND) > handOut(HumanBone.LEFT_HAND) + 0.15f, "${r.pos(HumanBone.LEFT_HAND)} ${r.pos(HumanBone.RIGHT_HAND)}")
+    }
+
     /** はしご・つたでは、上下に動いた距離で登るモーションを進める（1.2 ブロックで 1 周。止まると止まり、下りると逆に回る）。左右の手は交互に上へ伸びる */
     /**
      * 水の外で這うと（泳ぐ姿勢）、ほふく前進にする。左右の肘を交互に頭の側（モーションの +Y。腹ばいにすると進む向き）へ出し、肘を出した側と反対の膝を頭の側へ引き寄せる。

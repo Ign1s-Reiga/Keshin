@@ -1015,6 +1015,40 @@ def crawl(p):
     return b, [0.0, 0.0, 0.0]
 
 
+# ---- エリトラで滑空 ---------------------------------------------------------------------------------
+
+# エリトラで飛んでいるとき（ユーザーの指定で、腕を体に沿わせて後ろへ流す）。体を飛ぶ向きへ倒すのは mod がバニラと同じ置き方で決め、頭の上下もバニラ（前を見る）なので、
+# モーションは立った体の向きのまま手足と胴だけを動かす（+Y が頭の側、+Z が体の前で、水平に飛ぶと下）。
+# glide は両腕を体の横に沿わせて少し後ろへ流し、手のひらを体へ向ける。脚はそろえて伸ばし、つま先を伸ばす。背中は少し反らせる。
+# glide-wide は両腕を翼のように横へ広げて（手のひらは体の前＝下へ）、glide-left・glide-right はその片方の腕だけを広げたもの。
+# MotionPlayer がこの 4 つを、上を向くほど両腕を広げ、曲がる向きの外側の腕を広げるように混ぜる。4 秒で 1 回息をする。値は左で書く
+GLIDE = {
+    "spine": -2.0, "chest": -3.0,
+    "tight_front": -20.0, "tight_lower": 78.0, "tight_elbow": 6.0,
+    "wide_front": -5.0, "wide_lower": 35.0, "wide_roll": 10.0, "wide_elbow": 14.0,
+    "thigh": -3.0, "knee": 4.0, "dorsi": -40.0, "abduct": 2.0,
+}
+
+
+def glide(t, wide=()):
+    """エリトラで滑空する。[wide] に挙げた側（"left"・"right"）の腕を広げる"""
+    c = GLIDE
+    b = empty()
+    breath = math.sin(2 * math.pi * t / 4)
+    b["spine"] = [c["spine"], 0.0, 0.0]
+    b["chest"] = [c["chest"] - breath * 0.5, 0.0, 0.0]
+    head_level(b)
+    for side in ("left", "right"):
+        if side in wide:
+            upper, roll, elbow, palm = (c["wide_front"], c["wide_lower"]), c["wide_roll"], c["wide_elbow"] + breath, (90.0, 0.0)
+        else:
+            upper, roll, elbow, palm = (c["tight_front"], c["tight_lower"]), 0.0, c["tight_elbow"], (180.0, 0.0)
+        twist, wrist = palm_twist(upper, roll, elbow, palm)
+        point_arm(b, side, upper, roll, elbow, twist, wrist)
+        set_leg(b, side, c["thigh"], c["knee"], c["dorsi"], abduct=c["abduct"])
+    return b, [0.0, 0.0, 0.0]
+
+
 # ---- 書き出し ------------------------------------------------------------------------------------
 
 def feet_under(bones):
@@ -1138,6 +1172,10 @@ def main():
         build("tread", tread, [k * 0.05 for k in range(36)], "free", length=TREAD_LENGTH, loop=True),
         build_cycle("climb", climb, 1.0),
         build_cycle("crawl", crawl, CRAWL_CADENCE),
+        build("glide", glide, [k * 0.5 for k in range(8)], "free", length=4.0, loop=True),
+        build("glide-wide", lambda t: glide(t, ("left", "right")), [k * 0.5 for k in range(8)], "free", length=4.0, loop=True),
+        build("glide-left", lambda t: glide(t, ("left",)), [k * 0.5 for k in range(8)], "free", length=4.0, loop=True),
+        build("glide-right", lambda t: glide(t, ("right",)), [k * 0.5 for k in range(8)], "free", length=4.0, loop=True),
     ]
     for d in docs:
         write(d)

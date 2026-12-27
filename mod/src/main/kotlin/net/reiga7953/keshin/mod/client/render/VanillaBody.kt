@@ -41,7 +41,7 @@ import kotlin.math.sqrt
  * - 物を使うあいだの腕: 腕の形が「素手」「持っているだけ」でない腕と、両手で使う形（弓・クロスボウ）のときの反対の腕は、バニラの角度にする
  * - 泳ぐ（水の中のダッシュ泳ぎ）: 手足は core の泳ぐモーション（平泳ぎ）のまま。頭の上下はバニラ（前を見る）
  * - 這う（水の外）: 手足は core の這うモーション（ほふく前進）のまま。頭の上下はバニラ（前を見る）
- * - エリトラ: 手足を、飛び始めの体の起こし方（fallFlyingScale）の重みでバニラの角度に寄せる。頭の上下もバニラ（前を見る）
+ * - エリトラ: 手足は core の滑空するモーションのまま。頭の上下はバニラ（前を見る）
  * - 激流の回転: 手足をバニラの角度にする
  */
 class VanillaBody {
@@ -63,6 +63,13 @@ class VanillaBody {
 
     /** 体に対する頭の上下（度。正で下）。バニラが決めないときは NaN（視線のまま） */
     var headPitchDeg = Float.NaN
+        private set
+
+    /**
+     * エリトラで飛んでいるとき、バニラが体を長い軸のまわりに傾ける角度（ラジアン。flyingYRot。動く向きより左を見ると負で、体の左を下げる）。
+     * 飛んでいないときは 0
+     */
+    var flyingRollRad = 0f
         private set
 
     /** 体を着ける面。[body] に [lift] を入れる */
@@ -108,6 +115,7 @@ class VanillaBody {
         }
         bodyMatrix(state, body, if (next == Contact.NONE) 0f else lift)
         hasBody = true
+        flyingRollRad = if (state.isFallFlying && state.shouldApplyFlyingYRot) state.flyingYRot else 0f
         rightArm = null
         leftArm = null
         rightLeg = null
@@ -117,7 +125,6 @@ class VanillaBody {
         val left = posed(state.leftArmPose, state.rightArmPose)
         val limbs = when {
             state.isAutoSpinAttack -> 1f
-            state.isFallFlying -> state.fallFlyingScale()
             else -> 0f
         }
         if (!right && !left && limbs <= 0f && state.swimAmount <= 0f) return

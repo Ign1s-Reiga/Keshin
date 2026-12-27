@@ -43,6 +43,15 @@ data class MotionInput(
      * 体を腹ばいに寝かせて床に着けるのは Mod（バニラと同じ置き方）
      */
     val crawling: Float = 0f,
+    /**
+     * 0..1。エリトラで飛んでいる度合い（バニラの fallFlyingScale。飛び始めに 0 から 1 へ上がる）。この重みで滑空するモーションにする（[MotionSlot.GLIDE] ほか）。
+     * 体を飛ぶ向きへ倒すのは Mod（バニラと同じ置き方）
+     */
+    val gliding: Float = 0f,
+    /** 0..1。滑空で両腕を翼のように広げる度合い（Mod が視線の上下から決める。水平より下を見ると 0、上を向くほど 1） */
+    val glideSpread: Float = 0f,
+    /** −1..1。滑空で曲がっている向きと強さ（正でアバターの左へ。Mod はバニラが体を傾ける角度から決める）。外側の腕を広げ、内側の腕を締める（[MotionPlayer] で少しなめらかにする） */
+    val glideTurn: Float = 0f,
     /** 水の中にいる（足元が水に入っている）。地面を離れて少し（[MotionPlayer] の TREAD_DELAY 秒）たつと立ち泳ぎにする（[MotionSlot.TREAD]） */
     val inWater: Boolean = false,
     /** はしご・つたに掴まって地面を離れている。登るモーションにし、上下の速さ（[verticalSpeed]）で手足を進める（[MotionSlot.CLIMB]） */
@@ -123,6 +132,9 @@ class MotionPlayer(
     /** 水の中で地面を離れている時間（秒） */
     private var waterTime = 0f
 
+    /** なめらかにした、滑空で曲がっている向きと強さ（[MotionInput.glideTurn]。時定数 [GLIDE_TURN_TIME]） */
+    private var glideTurn = 0f
+
     private val local = Array(HumanBone.entries.size) { Quat.IDENTITY }
     private val world = Array(HumanBone.entries.size) { Quat.IDENTITY }
     private val sample = FloatArray(3)
@@ -132,6 +144,7 @@ class MotionPlayer(
     fun update(input: MotionInput, dt: Float) {
         updateAir(input, dt)
         waterTime = if (input.inWater && !input.onGround) waterTime + dt.coerceAtLeast(0f) else 0f
+        glideTurn = if (input.gliding > 0f) glideTurn + (input.glideTurn.coerceIn(-1f, 1f) - glideTurn) * (1f - exp(-dt.coerceAtLeast(0f) / GLIDE_TURN_TIME)) else 0f
         chooseTargets(input)
         blendWeights(dt)
         advance(input, dt)
@@ -214,6 +227,20 @@ class MotionPlayer(
         if (crawl > 0f) {
             for (i in targets.indices) targets[i] *= 1f - crawl
             targets[MotionSlot.CRAWL.ordinal] += crawl
+        }
+        // エリトラも同じく、飛び始めに体を起こしていく度合いで滑空するモーションへ寄せる。左右の腕の広げ方（0..1）は、上を向くほど両方を広げ、
+        // 曲がる向きの外側を広げ足して内側を締める。両腕を広げた形・片腕を広げた形・締めた形を、それぞれの腕の広げ方になるよう混ぜる
+        val glide = input.gliding.coerceIn(0f, 1f)
+        if (glide > 0f) {
+            val spread = input.glideSpread.coerceIn(0f, 1f)
+            val left = (spread - glideTurn * GLIDE_TURN_SPREAD).coerceIn(0f, 1f)
+            val right = (spread + glideTurn * GLIDE_TURN_SPREAD).coerceIn(0f, 1f)
+            val both = minOf(left, right)
+            for (i in targets.indices) targets[i] *= 1f - glide
+            targets[MotionSlot.GLIDE_WIDE.ordinal] += glide * both
+            targets[MotionSlot.GLIDE_LEFT.ordinal] += glide * (left - both)
+            targets[MotionSlot.GLIDE_RIGHT.ordinal] += glide * (right - both)
+            targets[MotionSlot.GLIDE.ordinal] += glide * (1f - maxOf(left, right))
         }
         // 止まる姿勢（繰り返さないもの）は、使い始めるときに頭から流す
         for (s in slots) {
@@ -396,6 +423,12 @@ class MotionPlayer(
 
         /** はしご・つたを上下にこれだけ動くと、登るモーションが 1 周する（ブロック。両手を 1 回ずつ上の段へ伸ばす） */
         const val CLIMB_CYCLE = 1.2f
+
+        /** 滑空で曲がる向き（[MotionInput.glideTurn]）をなめらかにする時定数（秒） */
+        const val GLIDE_TURN_TIME = 0.3f
+
+        /** 滑空でいっぱいに曲がったときに、外側の腕を広げ足し、内側の腕を締める量（腕の広げ方 0..1 に対して） */
+        const val GLIDE_TURN_SPREAD = 0.6f
 
         /** Humanoid の骨の親の番号（アバターが持っていない骨も含めた、決まった親子関係）。無ければ -1 */
         val PARENT: IntArray = IntArray(HumanBone.entries.size) { i -> HumanBone.PARENT[HumanBone.entries[i]]?.ordinal ?: -1 }

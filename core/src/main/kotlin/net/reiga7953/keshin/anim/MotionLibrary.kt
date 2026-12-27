@@ -57,6 +57,21 @@ enum class MotionSlot(
      * 這うと脚の振りは 1 tick に約 0.26 進む（しゃがみ歩きと同じ速さ）。モーションは 0.9 ブロックで 1 周する（その速さを cadence に書く）
      */
     CRAWL("crawl", null, vanillaCycles(0.26f)),
+
+    /**
+     * エリトラで滑空する（腕を体に沿わせて後ろへ流し、脚をそろえて伸ばす）。VRChat には無い状態なので、いつも同梱のものを使う。体を飛ぶ向きへ倒すのは Mod（バニラと同じ置き方）。
+     * [GLIDE_WIDE]・[GLIDE_LEFT]・[GLIDE_RIGHT] と、腕の広げ方で混ぜる（[MotionPlayer]）
+     */
+    GLIDE("glide", null),
+
+    /** [GLIDE] の、両腕を翼のように横へ広げた形 */
+    GLIDE_WIDE("glide-wide", null),
+
+    /** [GLIDE] の、左腕だけを広げた形 */
+    GLIDE_LEFT("glide-left", null),
+
+    /** [GLIDE] の、右腕だけを広げた形 */
+    GLIDE_RIGHT("glide-right", null),
 }
 
 /**
