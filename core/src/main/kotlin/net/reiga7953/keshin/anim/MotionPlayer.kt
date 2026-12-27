@@ -52,6 +52,10 @@ data class MotionInput(
     val glideSpread: Float = 0f,
     /** −1..1。滑空で曲がっている向きと強さ（正でアバターの左へ。Mod はバニラが体を傾ける角度から決める）。外側の腕を広げ、内側の腕を締める（[MotionPlayer] で少しなめらかにする） */
     val glideTurn: Float = 0f,
+    /** 0..1。激流で回っている度合い（Mod は回っているあいだ 1）。ほかの状態より優先して、トライデントを突き出すモーションにする（[MotionSlot.RIPTIDE_RIGHT]・[MotionSlot.RIPTIDE_LEFT]） */
+    val riptide: Float = 0f,
+    /** 激流で回るとき、トライデントを持っているのが右手か（Mod が持ち物から決める） */
+    val riptideRight: Boolean = true,
     /** 水の中にいる（足元が水に入っている）。地面を離れて少し（[MotionPlayer] の TREAD_DELAY 秒）たつと立ち泳ぎにする（[MotionSlot.TREAD]） */
     val inWater: Boolean = false,
     /** はしご・つたに掴まって地面を離れている。登るモーションにし、上下の速さ（[verticalSpeed]）で手足を進める（[MotionSlot.CLIMB]） */
@@ -241,6 +245,12 @@ class MotionPlayer(
             targets[MotionSlot.GLIDE_LEFT.ordinal] += glide * (left - both)
             targets[MotionSlot.GLIDE_RIGHT.ordinal] += glide * (right - both)
             targets[MotionSlot.GLIDE.ordinal] += glide * (1f - maxOf(left, right))
+        }
+        // 激流で回るあいだは、エリトラで飛んでいても泳いでいても、トライデントを持つ手で突き出すモーションにする
+        val spin = input.riptide.coerceIn(0f, 1f)
+        if (spin > 0f) {
+            for (i in targets.indices) targets[i] *= 1f - spin
+            targets[(if (input.riptideRight) MotionSlot.RIPTIDE_RIGHT else MotionSlot.RIPTIDE_LEFT).ordinal] += spin
         }
         // 止まる姿勢（繰り返さないもの）は、使い始めるときに頭から流す
         for (s in slots) {

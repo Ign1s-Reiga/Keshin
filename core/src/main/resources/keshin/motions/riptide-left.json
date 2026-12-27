@@ -1,0 +1,31 @@
+{
+  "format": "keshin-motion",
+  "version": 1,
+  "name": "riptide-left",
+  "length": 1.0,
+  "keys": [0.0],
+  "bones": {
+    "hips": [[0.0, 0.0, 0.0]],
+    "spine": [[0.0, 0.0, 0.0]],
+    "chest": [[0.0, 0.0, 0.0]],
+    "neck": [[0.0, 0.0, 0.0]],
+    "head": [[0.0, 0.0, 0.0]],
+    "leftShoulder": [[0.0, 0.0, 0.0]],
+    "leftUpperArm": [[0.0, 0.0, 100.0]],
+    "leftLowerArm": [[0.0, -3.0, 0.0]],
+    "leftHand": [[179.47, 0.0, 9.99]],
+    "rightShoulder": [[0.0, 0.0, 0.0]],
+    "rightUpperArm": [[0.0, -8.0, 82.0]],
+    "rightLowerArm": [[0.0, 4.0, 0.0]],
+    "rightHand": [[7.51, 0.0, 8.46]],
+    "leftUpperLeg": [[0.0, 0.0, 1.0]],
+    "leftLowerLeg": [[3.0, 0.0, 0.0]],
+    "leftFoot": [[45.0, 0.0, 0.0]],
+    "leftToes": [[0.0, 0.0, 0.0]],
+    "rightUpperLeg": [[0.0, 0.0, -1.0]],
+    "rightLowerLeg": [[3.0, 0.0, 0.0]],
+    "rightFoot": [[45.0, 0.0, 0.0]],
+    "rightToes": [[0.0, 0.0, 0.0]]
+  },
+  "hips": [[0.0, 0.0, 0.0]]
+}

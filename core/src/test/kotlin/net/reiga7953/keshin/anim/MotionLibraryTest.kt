@@ -36,6 +36,7 @@ class MotionLibraryTest {
             assertTrue(!motion(slot).cycle && motion(slot).loop, "$slot")
         }
         assertFalse(motion(MotionSlot.JUMP).loop)
+        for (slot in listOf(MotionSlot.RIPTIDE_RIGHT, MotionSlot.RIPTIDE_LEFT)) assertTrue(!motion(slot).cycle && !motion(slot).loop, "$slot")
     }
 
     /** 歩きと走りの右脚は、左脚を半周期ずらして左右を反転したもの */

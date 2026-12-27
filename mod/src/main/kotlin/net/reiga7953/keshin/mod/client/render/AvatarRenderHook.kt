@@ -15,7 +15,10 @@ import net.reiga7953.keshin.mod.client.ClientAvatarManager
 import net.reiga7953.keshin.mod.client.HandContacts
 import net.reiga7953.keshin.mod.client.LoadedAvatar
 import net.reiga7953.keshin.mod.client.SpringGrabs
+import net.reiga7953.keshin.mod.mixin.ItemLayerRenderStateAccessor
+import net.reiga7953.keshin.mod.mixin.ItemStackRenderStateAccessor
 import net.reiga7953.keshin.mod.mixin.LivingEntityRendererAccessor
+import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.AlphaMode
 import net.reiga7953.keshin.model.Material
 import net.reiga7953.keshin.scale.HeightScale
@@ -29,7 +32,9 @@ import net.minecraft.client.renderer.entity.layers.CustomHeadLayer
 import net.minecraft.client.renderer.entity.layers.RenderLayer
 import net.minecraft.client.renderer.entity.layers.WingsLayer
 import net.minecraft.client.renderer.entity.state.AvatarRenderState
+import net.minecraft.client.renderer.item.ItemStackRenderState
 import net.minecraft.client.renderer.rendertype.RenderType
+import net.minecraft.client.renderer.special.TridentSpecialRenderer
 import net.minecraft.client.renderer.texture.OverlayTexture
 import net.minecraft.resources.Identifier
 import net.minecraft.util.Mth
@@ -39,7 +44,9 @@ import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.entity.Pose
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.item.ItemDisplayContext
+import net.minecraft.world.item.ItemStack
 import net.minecraft.world.item.SwingAnimationType
+import net.minecraft.world.item.TridentItem
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.neoforge.client.event.RenderArmEvent
 import net.neoforged.neoforge.client.event.RenderHandEvent
@@ -58,7 +65,8 @@ import org.joml.Vector3f
  * 名前タグ・紐・影はバニラがそのまま出す。
  * 持ち物はバニラの代わりにアバターの手に付けて出す（[submitHeldItems]）。透明なプレイヤーも、バニラと同じく持ち物だけは見せる。
  * エリトラの翼も、バニラの重ね描き（WingsLayer）をアバターの背中に合わせて出す（[submitWings]）。
- * 体の置き方（泳ぐ・エリトラ・激流・倒れるなど）と、物を使うあいだ・泳ぐ・エリトラの手足の角度は、バニラが決めたものを写す（[VanillaBody]）。
+ * 体の置き方（泳ぐ・エリトラ・激流・倒れるなど）と、物を使うあいだの腕の角度は、バニラが決めたものを写す（[VanillaBody]）。
+ * 激流で回るあいだは、トライデントを持つ腕を頭の上へ突き出すモーションにし、トライデントを腕の先の向きへ持ち直す（[tridentThrust]）。
  * 一人称の素手の腕は、バニラの腕の代わりにアバターの腕を出す（[onRenderHand]）。
  * 一人称で柄のある持ち物を持つ手は、バニラが描く持ち物の柄をアバターの拳で握る腕を出す（[FirstPersonTool]）。
  * 変換シェーダー（[ConvertedAvatar]）で描かないマテリアルは自前のシェーダー（[AvatarRenderTypes]）で描き、頂点の色にはマテリアルの番号を入れる。
@@ -201,6 +209,10 @@ object AvatarRenderHook {
     /** エリトラで滑空するとき、腕を目いっぱい片寄せる体の傾き（度） */
     private const val GLIDE_FULL_BANK = 30f
 
+    /** TridentModel で、拳で握る所（柄の端から 2 ピクセル）と真ん中の穂先の、モデルの空間の高さ（ブロック。穂先が −Y） */
+    private const val TRIDENT_GRIP = 25f / 16f
+    private const val TRIDENT_TIP = -4f / 16f
+
     /**
      * エリトラで滑空するとき、両腕を翼のように広げる度合い（0..1）。視線の上下 [pitch]（度。正で下）が水平より下なら体に沿わせたまま、
      * 上を向くほど広げて 40° 上で広げきる（その間は smoothstep）
@@ -296,6 +308,9 @@ object AvatarRenderHook {
             poseStack.translate(ox, oy, oz)
             poseStack.mulPose(frame)
             poseStack.scale(k, k, k)
+            if (state.isAutoSpinAttack && arm == tridentArm(state.mainArm) { if (it == HumanoidArm.RIGHT) state.rightHandItemStack else state.leftHandItemStack }) {
+                tridentThrust(avatar, item, context, right, k)?.let { poseStack.mulPose(it) }
+            }
             if (state.attackTime > 0f && state.attackArm == arm && state.swingAnimationType == SwingAnimationType.STAB) {
                 SpearAnimations.thirdPersonAttackItem(state, poseStack)
             }
@@ -307,6 +322,33 @@ object AvatarRenderHook {
             item.submit(poseStack, collector, state.lightCoords, OverlayTexture.NO_OVERLAY, state.outlineColor)
             poseStack.popPose()
         }
+    }
+
+    /** 激流で回るとき、トライデントを突き出す腕。利き手から見て、トライデントを持つ手（どちらも持っていなければ利き手）。[held] は腕ごとの持ち物 */
+    private inline fun tridentArm(mainArm: HumanoidArm, held: (HumanoidArm) -> ItemStack): HumanoidArm = when {
+        held(mainArm).item is TridentItem -> mainArm
+        held(mainArm.opposite).item is TridentItem -> mainArm.opposite
+        else -> mainArm
+    }
+
+    /**
+     * 激流で回るときに突き出すトライデントの持ち直し（手の座標を [k] 倍した空間で、持ち物の置き方より先に掛ける）。TridentModel の柄の端から 2 ピクセルの所を拳で握り、
+     * 真ん中の穂先の向きを腕の先の向きへ倒す（[net.reiga7953.keshin.anim.ItemAnchors.thrust]）。2 つの点は、バニラと同じ置き方（その場面の display と、
+     * items の定義の変換。トライデントは scale(1, −1, −1)）で手の座標へ移してから渡す。描き方がトライデントのモデルでなければ（資源パックで変わっていれば）null
+     */
+    private fun tridentThrust(avatar: LoadedAvatar, item: ItemStackRenderState, context: ItemDisplayContext, right: Boolean, k: Float): Matrix4f? {
+        val s = item as ItemStackRenderStateAccessor
+        if (s.`keshin$activeLayerCount`() < 1) return null
+        val layer = s.`keshin$layers`()[0] as ItemLayerRenderStateAccessor
+        if (layer.`keshin$specialRenderer`() !is TridentSpecialRenderer) return null
+        val pose = spriteScratch.last()
+        pose.pose().identity()
+        layer.`keshin$itemTransform`().apply(context.leftHand(), pose)
+        val m = pose.pose().mul(layer.`keshin$localTransform`())
+        val gripAt = m.transformPosition(Vector3f(0f, TRIDENT_GRIP, 0f))
+        val tipAt = m.transformPosition(Vector3f(0f, TRIDENT_TIP, 0f))
+        val thrust = avatar.driver.anchors.thrust(avatar.driver.skinned.skinner, right, k, Vec3(gripAt.x, gripAt.y, gripAt.z), Vec3(tipAt.x, tipAt.y, tipAt.z)) ?: return null
+        return Matrix4f().set(thrust.m)
     }
 
     /**
@@ -442,11 +484,13 @@ object AvatarRenderHook {
         // 速さは 1 tick の位置の差から出す（ほかのプレイヤーには deltaMovement が届かないことがある）。ブロック/秒、+Z が体の前
         val yaw = Math.toRadians(bodyYaw.toDouble())
         val forward = (-(player.x - player.xo) * Math.sin(yaw) + (player.z - player.zo) * Math.cos(yaw)) * 20.0
+        // 激流で回るあいだは、頭を体にまっすぐ揃える（体はバニラが視線の向きへ倒して回す）
+        val spinning = player.isAutoSpinAttack
         return MotionInput(
             limbSwing = player.walkAnimation.position(partialTick),
             limbSwingAmount = player.walkAnimation.speed(partialTick),
-            headYawDeg = -netHeadYaw,
-            headPitchDeg = avatar.vanilla.headPitchDeg.takeUnless { it.isNaN() } ?: player.getViewXRot(partialTick),
+            headYawDeg = if (spinning) 0f else -netHeadYaw,
+            headPitchDeg = if (spinning) 0f else avatar.vanilla.headPitchDeg.takeUnless { it.isNaN() } ?: player.getViewXRot(partialTick),
             crouching = player.isCrouching,
             sitting = player.isPassenger,
             riding = mountWidth != null,
@@ -460,6 +504,8 @@ object AvatarRenderHook {
             gliding = if (player.isFallFlying) (player.fallFlyingTicks + partialTick).let { it * it / 100f }.coerceIn(0f, 1f) else 0f,
             glideSpread = glideSpread(player.getViewXRot(partialTick)),
             glideTurn = (-avatar.vanilla.flyingRollRad * Mth.RAD_TO_DEG / GLIDE_FULL_BANK).coerceIn(-1f, 1f),
+            riptide = if (spinning) 1f else 0f,
+            riptideRight = tridentArm(player.mainArm) { player.getItemHeldByArm(it) } == HumanoidArm.RIGHT,
             inWater = player.isInWater,
             climbing = player.onClimbable() && !player.onGround() && !player.isPassenger,
             sprinting = player.isSprinting,
@@ -475,8 +521,6 @@ object AvatarRenderHook {
             holdingLeft = !player.getItemHeldByArm(HumanoidArm.LEFT).isEmpty,
             rightArm = avatar.vanilla.rightArm,
             leftArm = avatar.vanilla.leftArm,
-            rightLeg = avatar.vanilla.rightLeg,
-            leftLeg = avatar.vanilla.leftLeg,
         )
     }
 

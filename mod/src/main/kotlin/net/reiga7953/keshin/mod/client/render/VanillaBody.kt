@@ -42,7 +42,7 @@ import kotlin.math.sqrt
  * - 泳ぐ（水の中のダッシュ泳ぎ）: 手足は core の泳ぐモーション（平泳ぎ）のまま。頭の上下はバニラ（前を見る）
  * - 這う（水の外）: 手足は core の這うモーション（ほふく前進）のまま。頭の上下はバニラ（前を見る）
  * - エリトラ: 手足は core の滑空するモーションのまま。頭の上下はバニラ（前を見る）
- * - 激流の回転: 手足をバニラの角度にする
+ * - 激流の回転: 手足は core の激流のモーション（トライデントを突き出す）のまま。頭は体にまっすぐ揃える（[AvatarRenderHook]）
  */
 class VanillaBody {
     /** アバターのモデル空間（大きさはまだ掛けない）から、エンティティの描画の空間（足元が原点、ブロック単位）への行列 */
@@ -55,10 +55,6 @@ class VanillaBody {
     var rightArm: LimbAngles? = null
         private set
     var leftArm: LimbAngles? = null
-        private set
-    var rightLeg: LimbAngles? = null
-        private set
-    var leftLeg: LimbAngles? = null
         private set
 
     /** 体に対する頭の上下（度。正で下）。バニラが決めないときは NaN（視線のまま） */
@@ -118,22 +114,14 @@ class VanillaBody {
         flyingRollRad = if (state.isFallFlying && state.shouldApplyFlyingYRot) state.flyingYRot else 0f
         rightArm = null
         leftArm = null
-        rightLeg = null
-        leftLeg = null
         headPitchDeg = Float.NaN
         val right = posed(state.rightArmPose, state.leftArmPose)
         val left = posed(state.leftArmPose, state.rightArmPose)
-        val limbs = when {
-            state.isAutoSpinAttack -> 1f
-            else -> 0f
-        }
-        if (!right && !left && limbs <= 0f && !state.isFallFlying && state.swimAmount <= 0f) return
+        if (!right && !left && !state.isFallFlying && state.swimAmount <= 0f) return
         val m = model
         m.setupAnim(state)
-        rightArm = if (right) angles(m.rightArm, 1f) else angles(m.rightArm, limbs)
-        leftArm = if (left) angles(m.leftArm, 1f) else angles(m.leftArm, limbs)
-        rightLeg = angles(m.rightLeg, limbs)
-        leftLeg = angles(m.leftLeg, limbs)
+        rightArm = if (right) angles(m.rightArm) else null
+        leftArm = if (left) angles(m.leftArm) else null
         if (state.isFallFlying || state.swimAmount > 0f) headPitchDeg = m.head.xRot * Mth.RAD_TO_DEG
     }
 
@@ -171,7 +159,7 @@ class VanillaBody {
         fun posed(own: HumanoidModel.ArmPose, other: HumanoidModel.ArmPose): Boolean =
             (own != HumanoidModel.ArmPose.EMPTY && own != HumanoidModel.ArmPose.ITEM) || other.isTwoHanded
 
-        fun angles(part: ModelPart, weight: Float): LimbAngles? = if (weight <= 0f) null else LimbAngles(part.xRot, part.yRot, part.zRot, weight)
+        fun angles(part: ModelPart): LimbAngles = LimbAngles(part.xRot, part.yRot, part.zRot)
 
         /**
          * 寝ているプレイヤーの位置（ベッドのブロックの底から 0.6875 上。LivingEntity.setPosToBed）から見た、ベッドの上の面（9/16。BedBlock の形）の高さ

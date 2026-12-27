@@ -1049,6 +1049,33 @@ def glide(t, wide=()):
     return b, [0.0, 0.0, 0.0]
 
 
+# 激流で回るとき（ユーザーの指定で、トライデントを突き出す）。体を視線の向きへ倒して長い軸のまわりに回すのは mod がバニラと同じ置き方で決め、頭も体にまっすぐ揃えるので、
+# モーションは立った体の向きのまま（+Y が進む向き）手足だけを置く。トライデントを持つ腕は頭の上へまっすぐ伸ばし、手が頭の上へ寄るよう真上から 10° 内へ倒して、
+# 手のひらを内へ向ける（トライデントは mod が拳から腕の先の向きへ持ち直す）。もう片方の腕は体の横に沿わせ、脚はそろえて伸ばし、つま先を伸ばす。
+# riptide-right は右手、riptide-left は左手でトライデントを持つ。値は左で書く
+RIPTIDE = {
+    "reach_lower": -100.0, "reach_elbow": 3.0,
+    "side_front": -8.0, "side_lower": 82.0, "side_elbow": 4.0,
+    "knee": 3.0, "dorsi": -45.0, "abduct": 1.0,
+}
+
+
+def riptide(_, hand):
+    """激流で回る。[hand]（"left"・"right"）の腕でトライデントを頭の上へ突き出す"""
+    c = RIPTIDE
+    b = empty()
+    head_level(b)
+    for side in ("left", "right"):
+        if side == hand:
+            upper, elbow = (0.0, c["reach_lower"]), c["reach_elbow"]
+        else:
+            upper, elbow = (c["side_front"], c["side_lower"]), c["side_elbow"]
+        twist, wrist = palm_twist(upper, 0.0, elbow, (180.0, 0.0))
+        point_arm(b, side, upper, 0.0, elbow, twist, wrist)
+        set_leg(b, side, 0.0, c["knee"], c["dorsi"], abduct=c["abduct"])
+    return b, [0.0, 0.0, 0.0]
+
+
 # ---- 書き出し ------------------------------------------------------------------------------------
 
 def feet_under(bones):
@@ -1176,6 +1203,8 @@ def main():
         build("glide-wide", lambda t: glide(t, ("left", "right")), [k * 0.5 for k in range(8)], "free", length=4.0, loop=True),
         build("glide-left", lambda t: glide(t, ("left",)), [k * 0.5 for k in range(8)], "free", length=4.0, loop=True),
         build("glide-right", lambda t: glide(t, ("right",)), [k * 0.5 for k in range(8)], "free", length=4.0, loop=True),
+        build("riptide-right", lambda t: riptide(t, "right"), [0.0], "free", length=1.0),
+        build("riptide-left", lambda t: riptide(t, "left"), [0.0], "free", length=1.0),
     ]
     for d in docs:
         write(d)

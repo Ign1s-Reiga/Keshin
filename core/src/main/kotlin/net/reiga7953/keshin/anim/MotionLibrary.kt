@@ -72,6 +72,15 @@ enum class MotionSlot(
 
     /** [GLIDE] の、右腕だけを広げた形 */
     GLIDE_RIGHT("glide-right", null),
+
+    /**
+     * 激流で回る（右手のトライデントを頭の上へ突き出し、左腕を体に沿わせ、脚をそろえて伸ばす）。VRChat には無い状態なので、いつも同梱のものを使う。
+     * 体を視線の向きへ倒して回すのは Mod（バニラと同じ置き方）
+     */
+    RIPTIDE_RIGHT("riptide-right", null),
+
+    /** [RIPTIDE_RIGHT] の左右を入れ替えたもの（左手でトライデントを持つ） */
+    RIPTIDE_LEFT("riptide-left", null),
 }
 
 /**
