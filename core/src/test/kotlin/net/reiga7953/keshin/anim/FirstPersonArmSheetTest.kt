@@ -750,6 +750,20 @@ class FirstPersonArmSheetTest {
                         )
                     }
                     for ((view, eye) in views) stage.draw(meshes, held, 0f, eye, target, yAxis, "$name-$view-$label-%02d.png".format(f), heldQuads)
+                    // 弓は、引ききったところの胸から上を近くから描く（`$name-close-<front|quarter|left|right|back|top>-<before|after>.png`。腕の形が弓に隠れないよう、弓を描かないものも `-noitem` で出す）
+                    if (use == "bow" && f == 11) {
+                        val head = stage.boneAt(driver, at, HumanBone.HEAD)!!
+                        val chest = stage.boneAt(driver, at, HumanBone.UPPER_CHEST) ?: stage.boneAt(driver, at, HumanBone.CHEST)!!
+                        val mid = (head + chest) * 0.5f + Vec3(0f, 0.05f, 0.25f)
+                        val close = listOf(
+                            Triple("front", Vec3(0f, 0.05f, 1.4f), yAxis), Triple("quarter", Vec3(-1f, 0.15f, 1f), yAxis), Triple("left", Vec3(1.4f, 0.05f, 0.1f), yAxis),
+                            Triple("right", Vec3(-1.4f, 0.05f, 0.1f), yAxis), Triple("back", Vec3(-0.5f, 0.35f, -1.25f), yAxis), Triple("top", Vec3(0.05f, 1.4f, 0.1f), Vec3(0f, 0f, 1f)),
+                        )
+                        for ((view, eye, up) in close) {
+                            stage.draw(meshes, held, 0f, mid + eye, mid, up, "$name-close-$view-$label.png", heldQuads)
+                            stage.draw(meshes, emptyList(), 0f, mid + eye, mid, up, "$name-close-$view-$label-noitem.png", emptyList())
+                        }
+                    }
                 }
                 // バニラ: 描画の置き方 · 腕の付け根と角度 · ItemInHandLayer の腕の先の座標
                 val a = arms.angles[if (right) 0 else 1]
