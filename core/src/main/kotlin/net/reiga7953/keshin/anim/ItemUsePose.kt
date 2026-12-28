@@ -32,12 +32,14 @@ enum class ArmUse {
  * 肩幅に対して腕の長いアバターでは盾の手が反対の肩の前へ出て、弓は両腕が顔の前で交わる。しゃがむとバニラは腕を 0.4 ラジアン前へ出すので、弓が下を向く。
  * ここでは持ち物の向き（手の持ち物の座標の軸。[ItemAnchors]）をバニラと同じにし、手の位置はアバターの肩と顔から決めて、肘を曲げて届かせる。
  *
- * - 盾: 拳を胸の前に置き、上腕は体の横から少し前へ下ろして肘を曲げる。持ち物の向きはバニラの BLOCK の腕のもの。
+ * - 盾: 拳を胸の前に置き、上腕は体の横から少し前へ下ろして肘を曲げる。盾の向きはバニラの BLOCK の腕のもの。
+ *   手首は前腕にまっすぐ揃え（バニラの持ち物の座標の指の向きを前腕の向きへ回した手にする）、そのぶん盾を手の中で逆に回してバニラの向きに戻す。
+ *   盾は拳の原点のまわりに回すので、置く所はバニラのまま（[heldItem]）。
  *   視線の上下・左右（バニラと同じく上へ 80°・下へ 25°・左右へ 30° まで）で、肩を中心に腕ごと回す
  * - 弓: アーチェリーの引き方に合わせて、弓を持つ腕の側を的へ向けて横向きに立つ（止まっているあいだは腰ごと [BOW_STANCE]、さらに胸を [BOW_TWIST] ひねる。
  *   頭は的を向いたまま。しゃがんで止まっていれば片膝立ちのモーション（[MotionSlot.CROUCH_BOW_RIGHT]・[MotionSlot.CROUCH_BOW_LEFT]）が腰を回すので、胸だけをひねる）。
  *   弓を持つ腕は肩から的へほぼまっすぐ伸ばし、弓の絵の矢が視線の向きに顎の下（[ANCHOR]）を通るよう置き、引く手を矢筈（矢の後ろの端）に置く。
- *   バニラの弓は実際の弓より小さく（引ける長さが 7 割ほど）、矢が拳の下を通るので、引いているあいだは弓を大きくし（腕を伸ばしたとき矢筈がちょうど顎に来る倍率。[bowItem]）、
+ *   バニラの弓は実際の弓より小さく（引ける長さが 7 割ほど）、矢が拳の下を通るので、引いているあいだは弓を大きくし（腕を伸ばしたとき矢筈がちょうど顎に来る倍率。[heldItem]）、
  *   矢が拳のすぐ上を通るようずらす。
  *   引く手は、使い始めから弓の絵が引ききる（18 tick）まで、絵の弦の位置に合わせて下げる。肘は肩の高さで外へ張り、手首は前腕にまっすぐ揃える。
  *   持ち物の向きはバニラの BOW_AND_ARROW の弓の腕のもの（しゃがんだ分は入れない）を、矢がちょうど視線の向きになるよう少し回したもの
@@ -86,9 +88,12 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
     private var stanceNow = 0f
     private var bowScale = 1f
 
-    /** 最後に [bow] で決めた、弓の持ち物の倍率と、手の座標でのずらし（ブロック。重みを掛けたもの。[bowItem]） */
+    /** 最後に [bow] で決めた、弓の持ち物の倍率と、手の座標でのずらし（ブロック。重みを掛けたもの） */
     private var bowSigma = 1f
     private var bowDelta = Vec3.ZERO
+
+    /** 最後に [bow]・[block] で決めた、持ち物を持つ手の持ち物に掛ける変換（[heldItem]） */
+    private var itemFix = Mat4.fromTRS(Vec3.ZERO, Quat.IDENTITY, Vec3(1f, 1f, 1f))
 
     /** [bend] が出した上腕・前腕・手のモデル空間の回転（T ポーズが基準） */
     private val solved = Array(3) { Quat.IDENTITY }
@@ -119,10 +124,11 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
     }
 
     /**
-     * 弓を引いているあいだ、弓を持つ手の持ち物に掛ける変換（手の座標を持ち物の 1 ブロックの長さ倍した空間で、持ち物の置き方より先に掛ける）。
-     * 弓を [bow] で決めた倍率にし、矢が拳のすぐ上を通るよう親指の向きへずらす。弓の形の重みが小さいほど、元の大きさと置き方に近づく
+     * 物を使うあいだ、持ち物を持つ手の持ち物に掛ける変換（手の座標を持ち物の 1 ブロックの長さ倍した空間で、持ち物の置き方より先に掛ける）。
+     * 弓は [bow] で決めた倍率にし、矢が拳のすぐ上を通るよう親指の向きへずらす。盾は、手首を前腕に揃えて回した手の中で逆に回し、バニラの向きに戻す。
+     * 腕の形の重みが小さいほど、元の大きさと置き方に近づく
      */
-    fun bowItem(): Mat4 = Mat4.fromTRS(bowDelta, Quat.IDENTITY, Vec3(bowSigma, bowSigma, bowSigma))
+    fun heldItem(): Mat4 = itemFix
 
     private fun block(arm: Arm, yaw: Float, pitch: Float, world: Array<Quat>, local: Array<Quat>, w: Float) {
         val s = pos[arm.upper.ordinal] ?: return
@@ -131,7 +137,17 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
         val frame = (look * Quat.axisAngle(Y, if (arm.right) BLOCK_INWARD else -BLOCK_INWARD) * Quat.axisAngle(X, -BLOCK_RAISE) * HANGING).normalized()
         val fist = s + look.rotate(arm.out * (BLOCK_FIST.x * arm.reach) + Vec3(0f, BLOCK_FIST.y * arm.reach, BLOCK_FIST.z * arm.reach))
         val hint = look.rotate(arm.out * BLOCK_ELBOW.x + Vec3(0f, BLOCK_ELBOW.y, BLOCK_ELBOW.z))
-        place(arm, s, fist, frame, hint, world, local, w)
+        // 手首を前腕にまっすぐ揃える: 手は、持ち物の座標の指の向き（－z）を前腕の向きへいちばん小さく回したものにし、盾はそのぶん手の中で逆に回す。
+        // 前腕の向きは腕を曲げてみないと決まらないので、曲げ直して合わせる
+        var grip = frame
+        repeat(BLOCK_ALIGN_STEPS) {
+            val hand = (grip * arm.rest.frame.conjugate()).normalized()
+            bend(arm, s, fist - hand.rotate(arm.rest.offset), hint, hand)
+            grip = (Quat.fromTo(frame.rotate(-Z), solved[1].rotate(arm.out).normalized()) * frame).normalized()
+        }
+        place(arm, s, fist, grip, hint, world, local, w)
+        val turn = Quat.slerp(Quat.IDENTITY, (grip.conjugate() * frame).normalized(), w).normalized()
+        itemFix = Mat4.fromTRS(Vec3.ZERO, turn, Vec3(1f, 1f, 1f))
     }
 
     private fun bow(bowArm: Arm, drawArm: Arm?, ticks: Float, yaw: Float, pitch: Float, k: Float, stance: Float, world: Array<Quat>, local: Array<Quat>, w: Float) {
@@ -163,6 +179,7 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
         val sigma = 1f + (bowScale - 1f) * w
         bowSigma = sigma
         bowDelta = Vec3(0f, (ARROW_LIFT - sigma * ARROW_AT_FIST.y) * w, 0f)
+        itemFix = Mat4.fromTRS(bowDelta, Quat.IDENTITY, Vec3(sigma, sigma, sigma))
         // 矢筈が顎より後ろへ行かないよう、腕が長くて倍率が足りなければ肘を曲げて弓を手前に持つ
         val t = minOf(reachAlong(s, anchor, aim, frame, at, sigma, k, r), sigma * ARROW_ALONG * k)
         val grip = anchor + aim * t - lateral(frame, at, sigma, k, aim)
@@ -334,6 +351,9 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
 
         /** 盾の腕の肘を出す向き（x は外、y は上、z は前） */
         val BLOCK_ELBOW = Vec3(0.8f, -1f, -0.2f)
+
+        /** 盾の手首を前腕に揃えるために、腕を曲げ直す回数 */
+        const val BLOCK_ALIGN_STEPS = 3
 
         /** 弓が視線について回る範囲（左右・上下） */
         val BOW_YAW = (60.0 * PI / 180.0).toFloat()

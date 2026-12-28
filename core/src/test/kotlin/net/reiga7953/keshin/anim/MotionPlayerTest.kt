@@ -67,7 +67,8 @@ class MotionPlayerTest {
     private fun assertNear(expected: Vec3, actual: Vec3, eps: Float = 1e-3f) = assertTrue((expected - actual).length() < eps, "$expected / $actual")
 
     /**
-     * 盾を構えると、拳を胸の前（肩より下で前。体の真ん中を越えない）に置いて肘を曲げ、持ち物の向きはバニラの BLOCK の腕のまま（しゃがんでも前へ倒さない）。
+     * 盾を構えると、拳を胸の前（肩より下で前。体の真ん中を越えない）に置いて肘を曲げ、手首は前腕にまっすぐ揃える。
+     * 盾の向き（手の持ち物の座標に、手の中で戻す回転を掛けたもの）はバニラの BLOCK の腕のまま（しゃがんでも前へ倒さない）で、拳の原点のまわりに回すので置く所も変えない。
      * 使い終わると、腕はモーションの形（下ろした腕）へ戻る
      */
     @Test
@@ -80,9 +81,14 @@ class MotionPlayerTest {
             val shoulder = r.pos(HumanBone.LEFT_UPPER_ARM)
             assertTrue(fist.z > shoulder.z + 0.1f && fist.y < shoulder.y && fist.x > -0.02f && fist.x < shoulder.x, "$fist $shoulder")
             assertTrue(r.bend(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND) > 45.0)
-            assertNear(expected.rotate(Vec3(1f, 0f, 0f)), x, 1e-2f)
-            assertNear(expected.rotate(Vec3(0f, 1f, 0f)), y, 1e-2f)
-            assertNear(expected.rotate(Vec3(0f, 0f, 1f)), z, 1e-2f)
+            val fix = r.player.heldItemTransform(right = false)!!.rotation()
+            fun inHand(v: Vec3) = x * v.x + y * v.y + z * v.z
+            for (axis in listOf(Vec3(1f, 0f, 0f), Vec3(0f, 1f, 0f), Vec3(0f, 0f, 1f))) assertNear(expected.rotate(axis), inHand(fix.rotate(axis)), 1e-2f)
+            assertNear(Vec3.ZERO, r.player.heldItemTransform(right = false)!!.translation(), 1e-6f)
+            assertEquals(null, r.player.heldItemTransform(right = true))
+            // 指の向き（手の持ち物の座標の －z）が前腕の向きにそろう
+            val forearm = r.dir(HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND)
+            assertTrue((-z).normalized().dot(forearm) > 0.98f, "${-z} $forearm")
             repeat(20) { r.step(MotionInput(crouching = crouch), dt = 1f / 20f) }
             assertTrue(r.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM).y < -0.8f, "${r.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM)}")
         }

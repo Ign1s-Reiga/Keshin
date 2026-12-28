@@ -314,7 +314,7 @@ object AvatarRenderHook {
             if (state.isAutoSpinAttack && arm == tridentArm(state.mainArm) { if (it == HumanoidArm.RIGHT) state.rightHandItemStack else state.leftHandItemStack }) {
                 tridentThrust(avatar, item, context, right, k)?.let { poseStack.mulPose(it) }
             }
-            // 弓を引いているあいだは、物を使う腕の形が決めた大きさとずらし（腕を伸ばすと矢筈が顎に来る大きさにし、矢を拳の上に通す）を掛ける
+            // 弓を引く・盾を構えるあいだは、物を使う腕の形が決めた変換を掛ける（弓は腕を伸ばすと矢筈が顎に来る大きさにして矢を拳の上に通し、盾は手首を前腕に揃えた手の中でバニラの向きに戻す）
             avatar.driver.motions.heldItemTransform(right)?.let { poseStack.mulPose(Matrix4f().set(it.m)) }
             if (state.attackTime > 0f && state.attackArm == arm && state.swingAnimationType == SwingAnimationType.STAB) {
                 SpearAnimations.thirdPersonAttackItem(state, poseStack)
