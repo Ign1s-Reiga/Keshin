@@ -8,8 +8,17 @@ import net.reiga7953.keshin.math.Vec3
  * 計算は後で PhysBone に合わせて別に設計する。
  */
 
-/** [hands] はアバター記述子の手と指のコライダー（自分とほかのプレイヤーの揺れものに当たる） */
-class Springs(val springs: List<Spring>, val colliders: List<SpringCollider>, val hands: List<HandCollider> = emptyList()) {
+/**
+ * [hands] はアバター記述子の手と指のコライダー（自分とほかのプレイヤーの揺れものに当たる）。
+ * [vrmSprings]・[vrmColliders] は VRM のスプリングボーンとそのコライダー（PhysBone とは別の計算。[net.reiga7953.keshin.spring.VrmSpringSimulator]）
+ */
+class Springs(
+    val springs: List<Spring>,
+    val colliders: List<SpringCollider>,
+    val hands: List<HandCollider> = emptyList(),
+    val vrmSprings: List<VrmSpring> = emptyList(),
+    val vrmColliders: List<VrmCollider> = emptyList(),
+) {
     companion object {
         val EMPTY = Springs(emptyList(), emptyList())
     }
@@ -122,3 +131,26 @@ class HandCollider(val name: String, val node: Int, val radius: Float, val heigh
         val NAMES = listOf("handL", "handR", "fingerIndexL", "fingerIndexR", "fingerMiddleL", "fingerMiddleR", "fingerRingL", "fingerRingR", "fingerLittleL", "fingerLittleR")
     }
 }
+
+/**
+ * VRM のスプリングボーンの鎖（springs.json の vrmSprings。設計書「VRM の揺れもの（スプリングボーン）の計算」）。値は換算せずに VRM のまま持つ。
+ * 関節 i は関節 i+1 を先にして回り、最後の関節は先としてだけ使う。最後の関節に [VrmJoint.tail] があれば、それを先にして最後の関節も回る（0.x の末端の仮の先）。
+ * [center] は慣性を測る基準のノード（最初の関節かその祖先。無ければ -1 で世界）、[colliders] は当たる [Springs.vrmColliders] の番号
+ */
+class VrmSpring(val name: String, val center: Int, val joints: List<VrmJoint>, val colliders: IntArray)
+
+/** VRM のスプリングボーンの関節。値は、その関節が回るときに使う。[gravityDir] は世界の向き、[tail] は最後の関節の仮の先（ノードの局所の位置）か null */
+class VrmJoint(
+    val node: Int,
+    val hitRadius: Float,
+    val stiffness: Float,
+    val gravityPower: Float,
+    val gravityDir: Vec3,
+    val dragForce: Float,
+    val tail: Vec3?,
+)
+
+enum class VrmColliderShape { SPHERE, CAPSULE }
+
+/** VRM のスプリングボーンのコライダー。[offset]（球の中心、カプセルの一方の端）と [tail]（カプセルのもう一方の端）はノードの局所の座標 */
+class VrmCollider(val node: Int, val shape: VrmColliderShape, val offset: Vec3, val tail: Vec3, val radius: Float)

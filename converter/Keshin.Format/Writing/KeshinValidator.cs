@@ -752,6 +752,85 @@ namespace Keshin.Format.Writing
                     Value(what, "grabMovement", s.GrabMovement);
                     if (s.Parameter != null) Text($"{what}の parameter", s.Parameter, true);
                 }
+                VrmSprings();
+            }
+
+            /// <summary>VRM のスプリングボーンの 1 つの鎖に持てる関節の数</summary>
+            public const int MaxVrmJoints = 256;
+
+            /// <summary>
+            /// VRM のスプリングボーン（設計書「VRM の揺れもの（スプリングボーン）の計算」）。関節は 2〜<see cref="MaxVrmJoints"/> 個で、次の関節は前の関節の子孫、
+            /// どの関節もほかの関節（ほかの鎖のものも）と重ならない。center は最初の関節かその祖先。値は回る関節だけ確かめる
+            /// </summary>
+            private void VrmSprings()
+            {
+                var set = a.Springs;
+                Count("VRM の揺れもの", set.VrmSprings.Count, l.MaxSpringChains, "個");
+                Count("VRM の揺れもののコライダー", set.VrmColliders.Count, l.MaxColliders, "個");
+                for (var i = 0; i < set.VrmColliders.Count; i++)
+                {
+                    var c = set.VrmColliders[i];
+                    var what = $"VRM のコライダー {i} 番";
+                    Index($"{what}のノード", c.Node, a.Nodes.Count, "ノード");
+                    Vec($"{what}の offset", c.Offset);
+                    if (c.Shape == VrmColliderShape.Capsule) Vec($"{what}の tail", c.Tail);
+                    Range($"{what}の半径", c.Radius, 0f, float.MaxValue);
+                }
+                var parents = new int[a.Nodes.Count];
+                Array.Fill(parents, -1);
+                for (var i = 0; i < a.Nodes.Count; i++)
+                {
+                    foreach (var c in a.Nodes[i].Children) if (c >= 0 && c < parents.Length) parents[c] = i;
+                }
+                bool Below(int ancestor, int node)
+                {
+                    for (var n = parents[node]; n >= 0; n = parents[n]) if (n == ancestor) return true;
+                    return false;
+                }
+                var used = new HashSet<int>();
+                for (var i = 0; i < set.VrmSprings.Count; i++)
+                {
+                    var s = set.VrmSprings[i];
+                    var what = $"VRM の揺れもの {Label(i, s.Name ?? "")}";
+                    Text($"VRM の揺れもの {i} 番の名前", s.Name, false);
+                    if (s.Joints.Count < 2) Problem($"{what}の関節が 2 つより少ない");
+                    Count($"{what}の関節", s.Joints.Count, MaxVrmJoints, "個");
+                    var nodesOk = true;
+                    for (var k = 0; k < s.Joints.Count; k++)
+                    {
+                        var j = s.Joints[k];
+                        var jw = $"{what}の関節 {k} 番";
+                        if (!Index($"{jw}のノード", j.Node, a.Nodes.Count, "ノード"))
+                        {
+                            nodesOk = false;
+                            continue;
+                        }
+                        if (!used.Add(j.Node)) Problem($"{jw}のノードが、ほかの関節と重なっています");
+                        var last = k == s.Joints.Count - 1;
+                        if (!last && j.Tail != null) Problem($"{jw}は最後の関節でないので tail を持てません");
+                        if (last && j.Tail == null) continue;
+                        Range($"{jw}の hitRadius", j.HitRadius, 0f, float.MaxValue);
+                        Range($"{jw}の stiffness", j.Stiffness, 0f, float.MaxValue);
+                        Range($"{jw}の gravityPower", j.GravityPower, 0f, float.MaxValue);
+                        Vec($"{jw}の gravityDir", j.GravityDir);
+                        Range($"{jw}の dragForce", j.DragForce, 0f, 1f);
+                        if (j.Tail is { } tail) Vec($"{jw}の tail", tail);
+                    }
+                    if (nodesOk)
+                    {
+                        for (var k = 1; k < s.Joints.Count; k++)
+                        {
+                            if (!Below(s.Joints[k - 1].Node, s.Joints[k].Node)) Problem($"{what}の関節 {k} 番が、関節 {k - 1} 番の子孫ではありません");
+                        }
+                    }
+                    if (s.Center >= 0 && Index($"{what}の center", s.Center, a.Nodes.Count, "ノード") && nodesOk && s.Joints.Count > 0)
+                    {
+                        var first = s.Joints[0].Node;
+                        if (s.Center != first && !Below(s.Center, first)) Problem($"{what}の center が、最初の関節かその祖先ではありません");
+                    }
+                    for (var k = 0; k < s.Colliders.Count; k++) Index($"{what}の colliders の {k} 番目", s.Colliders[k], set.VrmColliders.Count, "コライダー");
+                    Distinct($"{what}の colliders", s.Colliders, "コライダー");
+                }
             }
 
             /// <summary>揺れものの数値の欄と、あれば鎖の位置ごとの倍率の曲線</summary>

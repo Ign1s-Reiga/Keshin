@@ -8,6 +8,7 @@ namespace Keshin.Format.Writing
     /// springs.json を書く（設計書「springs.json」）。キーは仕様の表の順。
     /// 仕様の「変換ツールは PhysBone の値をすべて書く」に合わせ、数値・真偽・種類の欄は既定値でも書く。
     /// 「なし」を表す欄（ignore・endpoint・limit・colliders・parameter と曲線）だけ、無ければ書かない。
+    /// VRM のスプリングボーンの関節は、回る関節の値をすべて書き、先としてだけ使う最後の関節はノードだけを書く
     /// </summary>
     public static class SpringsWriter
     {
@@ -34,6 +35,18 @@ namespace Keshin.Format.Writing
                 var list = new List<object?>();
                 foreach (var c in set.HandColliders) list.Add(Hand(a, c));
                 o.Add("handColliders", list);
+            }
+            if (set.VrmSprings.Count > 0)
+            {
+                var list = new List<object?>();
+                foreach (var s in set.VrmSprings) list.Add(VrmSpring(a, s));
+                o.Add("vrmSprings", list);
+            }
+            if (set.VrmColliders.Count > 0)
+            {
+                var list = new List<object?>();
+                foreach (var c in set.VrmColliders) list.Add(VrmCollider(a, c));
+                o.Add("vrmColliders", list);
             }
             return JsonWriter.WriteUtf8(o);
         }
@@ -118,6 +131,45 @@ namespace Keshin.Format.Writing
             if (c.IsFinger) return o;
             o.Add("position", Refs.Vec(c.Position));
             o.Add("rotation", Refs.Quat(c.Rotation));
+            return o;
+        }
+
+        private static JsonObject VrmSpring(Avatar a, VrmSpring s)
+        {
+            var o = new JsonObject { { "name", s.Name } };
+            if (s.Center >= 0) o.Add("center", Refs.Node(a, s.Center));
+            var joints = new List<object?>();
+            for (var i = 0; i < s.Joints.Count; i++)
+            {
+                var j = s.Joints[i];
+                var jo = new JsonObject { { "node", Refs.Node(a, j.Node) } };
+                // 最後の関節は、仮の先が無ければ先としてだけ使うので値を書かない
+                if (i < s.Joints.Count - 1 || j.Tail != null)
+                {
+                    jo.Add("hitRadius", j.HitRadius);
+                    jo.Add("stiffness", j.Stiffness);
+                    jo.Add("gravityPower", j.GravityPower);
+                    jo.Add("gravityDir", Refs.Vec(j.GravityDir));
+                    jo.Add("dragForce", j.DragForce);
+                }
+                if (j.Tail is { } tail) jo.Add("tail", Refs.Vec(tail));
+                joints.Add(jo);
+            }
+            o.Add("joints", joints);
+            if (s.Colliders.Count > 0) o.Add("colliders", Refs.Ints(s.Colliders));
+            return o;
+        }
+
+        private static JsonObject VrmCollider(Avatar a, VrmCollider c)
+        {
+            var o = new JsonObject
+            {
+                { "node", Refs.Node(a, c.Node) },
+                { "shape", c.Shape == VrmColliderShape.Sphere ? "sphere" : "capsule" },
+                { "offset", Refs.Vec(c.Offset) },
+            };
+            if (c.Shape == VrmColliderShape.Capsule) o.Add("tail", Refs.Vec(c.Tail));
+            o.Add("radius", c.Radius);
             return o;
         }
 

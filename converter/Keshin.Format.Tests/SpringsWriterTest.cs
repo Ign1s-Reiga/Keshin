@@ -8,6 +8,27 @@ namespace Keshin.Format.Tests;
 
 public class SpringsWriterTest
 {
+    /// <summary>VRM のスプリングボーンは、回る関節の値をすべて書き、先としてだけ使う最後の関節はノードだけを書く</summary>
+    [Fact]
+    public void WritesVrmSpringBones()
+    {
+        var a = TestAvatars.TwoBone();
+        a.Springs.VrmColliders.Add(new VrmCollider(0, VrmColliderShape.Sphere) { Offset = new Vector3(0, 0.125f, 0), Radius = 0.0625f });
+        a.Springs.VrmColliders.Add(new VrmCollider(1, VrmColliderShape.Capsule) { Tail = new Vector3(0, 0.25f, 0), Radius = 0.125f });
+        var hair = new VrmSpring("Hair") { Center = 0 };
+        hair.Joints.Add(new VrmJoint(0) { HitRadius = 0.03125f });
+        hair.Joints.Add(new VrmJoint(1) { Tail = new Vector3(0, 0.0625f, 0) });
+        hair.Colliders.Add(0);
+        a.Springs.VrmSprings.Add(hair);
+        Assert.Equal(
+            """{"vrmSprings":[{"name":"Hair","center":"0-root","joints":[{"node":"0-root","hitRadius":0.03125,"stiffness":1,"gravityPower":0,"gravityDir":[0,-1,0],"dragForce":0.5},{"node":"1-tip","hitRadius":0,"stiffness":1,"gravityPower":0,"gravityDir":[0,-1,0],"dragForce":0.5,"tail":[0,0.0625,0]}],"colliders":[0]}],"vrmColliders":[{"node":"0-root","shape":"sphere","offset":[0,0.125,0],"radius":0.0625},{"node":"1-tip","shape":"capsule","offset":[0,0,0],"tail":[0,0.25,0],"radius":0.125}]}""",
+            Encoding.UTF8.GetString(SpringsWriter.Write(a)));
+        hair.Joints[1].Tail = null;
+        var last = JsonDocument.Parse(SpringsWriter.Write(a)).RootElement.GetProperty("vrmSprings")[0].GetProperty("joints")[1];
+        Assert.Equal("""{"node":"1-tip"}""", last.GetRawText());
+        Assert.False(a.Springs.IsEmpty);
+    }
+
     /// <summary>PhysBone の値は既定値でもすべて書き、「なし」の欄だけ書かない</summary>
     [Fact]
     public void WritesEveryValueInTheOrderOfTheSpec()

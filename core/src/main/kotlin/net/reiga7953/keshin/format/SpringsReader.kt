@@ -15,21 +15,94 @@ import net.reiga7953.keshin.model.SpringCollider
 import net.reiga7953.keshin.model.SpringLimit
 import net.reiga7953.keshin.model.SpringValue
 import net.reiga7953.keshin.model.Springs
+import net.reiga7953.keshin.model.VrmCollider
+import net.reiga7953.keshin.model.VrmColliderShape
+import net.reiga7953.keshin.model.VrmJoint
+import net.reiga7953.keshin.model.VrmSpring
 
 /**
  * `springs.json` を読む（設計書「springs.json」）。値は換算せずにそのまま持ち、ノードの参照だけ番号に直す。
  * 数値の欄を省いたときは 0。`<名前>Curve` があれば鎖の位置ごとの倍率として読む。
+ * VRM のスプリングボーン（`vrmSprings`・`vrmColliders`）は、省いた欄を VRM の既定値にする
  */
 internal object SpringsReader {
     const val SOURCE = "springs.json"
 
-    fun read(bytes: ByteArray, nodeNames: List<String>, limits: KeshinLimits): Springs {
+    /** VRM のスプリングボーンの 1 つの鎖に持てる関節の数 */
+    const val MAX_VRM_JOINTS = 256
+
+    /** [parents] はノードごとの親の番号（根は -1）。VRM のスプリングボーンの関節の並びを確かめるのに使う */
+    fun read(bytes: ByteArray, nodeNames: List<String>, parents: IntArray, limits: KeshinLimits): Springs {
         val o = StrictJson.parse(bytes, SOURCE)
         val colliders = readColliders(o, nodeNames, limits)
         val springs = o.arrayOrNull("springs")?.limit(limits.maxSpringChains, "揺れもの")?.objects()?.map { s ->
             readSpring(s, nodeNames, colliders.size, limits)
         } ?: emptyList()
-        return Springs(springs, colliders, readHands(o, nodeNames))
+        val vrmColliders = readVrmColliders(o, nodeNames, limits)
+        return Springs(springs, colliders, readHands(o, nodeNames), readVrmSprings(o, nodeNames, parents, vrmColliders.size, limits), vrmColliders)
+    }
+
+    private fun readVrmColliders(o: JsonObject, nodeNames: List<String>, limits: KeshinLimits): List<VrmCollider> {
+        val list = o.arrayOrNull("vrmColliders")?.limit(limits.maxColliders, "VRM のコライダー")?.objects() ?: return emptyList()
+        return list.map { c ->
+            val shape = c.choice("shape", VRM_SHAPES)
+            VrmCollider(
+                c.namedRef("node", nodeNames, "ノード"),
+                shape,
+                c.vec3OrNull("offset") ?: Vec3.ZERO,
+                if (shape == VrmColliderShape.CAPSULE) c.vec3OrNull("tail") ?: Vec3.ZERO else Vec3.ZERO,
+                c.floatOrNull("radius", 0f..Float.MAX_VALUE) ?: 0f,
+            )
+        }
+    }
+
+    /**
+     * 関節は 2〜[MAX_VRM_JOINTS] 個で、次の関節は前の関節の子孫、どの関節もほかの関節（ほかの鎖のものも）と重ならない。center は最初の関節かその祖先。
+     * 先としてだけ使う最後の関節（tail が無いもの）の値は読まない
+     */
+    private fun readVrmSprings(o: JsonObject, nodeNames: List<String>, parents: IntArray, colliderCount: Int, limits: KeshinLimits): List<VrmSpring> {
+        val list = o.arrayOrNull("vrmSprings")?.limit(limits.maxSpringChains, "VRM の揺れもの")?.objects() ?: return emptyList()
+        fun below(ancestor: Int, node: Int): Boolean {
+            var n = parents.getOrElse(node) { -1 }
+            while (n >= 0) {
+                if (n == ancestor) return true
+                n = parents.getOrElse(n) { -1 }
+            }
+            return false
+        }
+        val used = HashSet<Int>()
+        return list.map { s ->
+            val arr = s.array("joints").limit(MAX_VRM_JOINTS, "関節")
+            if (arr.size < 2) reject("${s.at("joints")} の関節が 2 つより少ない")
+            val items = arr.objects()
+            val joints = items.mapIndexed { k, j ->
+                val node = j.namedRef("node", nodeNames, "ノード")
+                if (!used.add(node)) reject("${j.at("node")} のノードが、ほかの関節と重なっています")
+                val tail = j.vec3OrNull("tail")
+                val last = k == items.size - 1
+                if (!last && tail != null) reject("${j.at("tail")} は最後の関節にだけ付けられます")
+                if (k > 0 && !below(items[k - 1].let { p -> p.namedRef("node", nodeNames, "ノード") }, node)) reject("${j.at("node")} が、1 つ前の関節の子孫ではありません")
+                VrmJoint(
+                    node,
+                    hitRadius = j.floatOrNull("hitRadius", 0f..Float.MAX_VALUE) ?: 0f,
+                    stiffness = j.floatOrNull("stiffness", 0f..Float.MAX_VALUE) ?: 1f,
+                    gravityPower = j.floatOrNull("gravityPower", 0f..Float.MAX_VALUE) ?: 0f,
+                    gravityDir = j.vec3OrNull("gravityDir") ?: Vec3(0f, -1f, 0f),
+                    dragForce = j.floatOrNull("dragForce", 0f..1f) ?: 0.5f,
+                    tail = tail,
+                )
+            }
+            val center = s["center"]?.asNamedRef(s.at("center"), nodeNames, "ノード") ?: -1
+            if (center >= 0 && center != joints[0].node && !below(center, joints[0].node)) reject("${s.at("center")} が、最初の関節かその祖先ではありません")
+            VrmSpring(
+                name = s.textOrNull("name", limits.maxStringBytes) ?: "",
+                center = center,
+                joints = joints,
+                colliders = s.arrayOrNull("colliders")?.let { c ->
+                    c.indexArray(colliderCount, "VRM のコライダー").also { it.requireDistinct(c.path, "コライダー") }
+                } ?: IntArray(0),
+            )
+        }
     }
 
     /** アバター記述子の手と指のコライダー。名前ごとに 1 つまで。指は位置と回転を使わない */
@@ -141,5 +214,6 @@ internal object SpringsReader {
     private val PERMISSIONS = mapOf("all" to Permission.ALL, "self" to Permission.SELF, "others" to Permission.OTHERS, "none" to Permission.NONE)
     private val LIMIT_TYPES = mapOf("none" to LimitType.NONE, "angle" to LimitType.ANGLE, "hinge" to LimitType.HINGE, "polar" to LimitType.POLAR)
     private val SHAPES = mapOf("sphere" to ColliderShape.SPHERE, "capsule" to ColliderShape.CAPSULE, "plane" to ColliderShape.PLANE)
+    private val VRM_SHAPES = mapOf("sphere" to VrmColliderShape.SPHERE, "capsule" to VrmColliderShape.CAPSULE)
     private val HAND_NAMES = HandCollider.NAMES.associateWith { it }
 }

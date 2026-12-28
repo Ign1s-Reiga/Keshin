@@ -17,8 +17,14 @@ namespace Keshin.Format.Model
         /// <summary>アバター記述子の手と指のコライダー（自分とほかのプレイヤーの揺れものに当たる）。名前ごとに 1 つまで</summary>
         public List<HandCollider> HandColliders { get; } = new List<HandCollider>();
 
+        /// <summary>VRM のスプリングボーンの鎖（VRM 1.0 の spring 1 つ、0.x は根元の骨ごとに分けたもの）。値は換算せずに VRM のまま持つ</summary>
+        public List<VrmSpring> VrmSprings { get; } = new List<VrmSpring>();
+
+        /// <summary>VRM のスプリングボーンのコライダー</summary>
+        public List<VrmCollider> VrmColliders { get; } = new List<VrmCollider>();
+
         /// <summary>何もなければ springs.json を書かない</summary>
-        public bool IsEmpty => Springs.Count == 0 && Colliders.Count == 0 && HandColliders.Count == 0;
+        public bool IsEmpty => Springs.Count == 0 && Colliders.Count == 0 && HandColliders.Count == 0 && VrmSprings.Count == 0 && VrmColliders.Count == 0;
     }
 
     /// <summary>数値の欄と、鎖の位置ごとの倍率の曲線（`&lt;名前&gt;Curve`）</summary>
@@ -235,5 +241,84 @@ namespace Keshin.Format.Model
         public Quaternion Rotation { get; set; } = Quaternion.Identity;
 
         public bool IsFinger => Name.StartsWith("finger", System.StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// VRM のスプリングボーンの鎖（設計書「VRM の揺れもの（スプリングボーン）の計算」）。関節 i は関節 i+1 を先にして回り、最後の関節は先としてだけ使う。
+    /// 最後の関節に <see cref="VrmJoint.Tail"/> があれば、それを先にして最後の関節も回る（0.x の末端の仮の先）
+    /// </summary>
+    public sealed class VrmSpring
+    {
+        public VrmSpring(string name)
+        {
+            Name = name;
+        }
+
+        public string Name { get; set; }
+
+        /// <summary>慣性を測る基準のノード（最初の関節かその祖先）。無ければ -1（世界）</summary>
+        public int Center { get; set; } = -1;
+
+        /// <summary>関節（2 つ以上。次の関節は前の関節の子孫）</summary>
+        public List<VrmJoint> Joints { get; } = new List<VrmJoint>();
+
+        /// <summary>当たるコライダー（<see cref="SpringSet.VrmColliders"/> の番号）</summary>
+        public List<int> Colliders { get; } = new List<int>();
+    }
+
+    /// <summary>VRM のスプリングボーンの関節。値は、その関節が回る（先としてだけ使う最後の関節でない）ときに使う</summary>
+    public sealed class VrmJoint
+    {
+        public VrmJoint(int node)
+        {
+            Node = node;
+        }
+
+        public int Node { get; set; }
+
+        /// <summary>先の点の当たりの半径（m）</summary>
+        public float HitRadius { get; set; }
+
+        /// <summary>初めの向きへ戻る力</summary>
+        public float Stiffness { get; set; } = 1f;
+
+        public float GravityPower { get; set; }
+
+        /// <summary>重力の向き（世界の向き。右手系に直したもの）</summary>
+        public Vector3 GravityDir { get; set; } = new Vector3(0f, -1f, 0f);
+
+        /// <summary>動きの減り方（0〜1）</summary>
+        public float DragForce { get; set; } = 0.5f;
+
+        /// <summary>最後の関節だけ: 仮の先の、関節のノードの局所の位置（0.x の末端）。無ければ null</summary>
+        public Vector3? Tail { get; set; }
+    }
+
+    public enum VrmColliderShape
+    {
+        Sphere,
+        Capsule,
+    }
+
+    /// <summary>VRM のスプリングボーンのコライダー。位置はノードの局所の座標</summary>
+    public sealed class VrmCollider
+    {
+        public VrmCollider(int node, VrmColliderShape shape)
+        {
+            Node = node;
+            Shape = shape;
+        }
+
+        public int Node { get; set; }
+
+        public VrmColliderShape Shape { get; set; }
+
+        /// <summary>球の中心か、カプセルの一方の端の丸みの中心</summary>
+        public Vector3 Offset { get; set; } = Vector3.Zero;
+
+        /// <summary>カプセルのもう一方の端の丸みの中心（球では使わない）</summary>
+        public Vector3 Tail { get; set; } = Vector3.Zero;
+
+        public float Radius { get; set; }
     }
 }

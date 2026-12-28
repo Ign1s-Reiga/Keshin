@@ -98,7 +98,7 @@ object KeshinReader {
             val icons = icons.mapIndexed { i, bytes -> icon("icons/$i.png", bytes, limits) }
             val humanoid = ManifestReader.humanoid(manifest.humanoid, glb.nodeNames)
             // ギミックの曲線が揺れものとコンストレイントを指すので、それらを先に読む
-            val springs = springs?.let { SpringsReader.read(it, glb.nodeNames, limits) } ?: Springs.EMPTY
+            val springs = springs?.let { SpringsReader.read(it, glb.nodeNames, IntArray(glb.nodes.size) { i -> glb.nodes[i].parent }, limits) } ?: Springs.EMPTY
             val constraints = constraints?.let { ConstraintsReader.read(it, glb.nodeNames, limits) } ?: Constraints.EMPTY
             val gimmick = gimmick?.let { GimmickReader.read(it, glb, icons.size, springs, constraints.list, limits) } ?: Gimmick.EMPTY
             val motions = motions?.let { MotionsReader.read(it, humanoid, limits) } ?: AvatarMotions.EMPTY

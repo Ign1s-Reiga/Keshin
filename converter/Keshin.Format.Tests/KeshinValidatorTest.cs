@@ -30,6 +30,38 @@ public class KeshinValidatorTest
         Assert.Empty(KeshinValidator.Check(TestAvatars.Full()));
     }
 
+    /// <summary>VRM のスプリングボーン: 関節の並び（子孫・重なり・数・tail）、center、値の範囲、コライダーの番号</summary>
+    [Fact]
+    public void ChecksVrmSpringBones()
+    {
+        // Full() のノード: 5 Head → 6 Hat・7 Hair_Root → 8 Hair_Tip
+        static void Vrm(Avatar a)
+        {
+            a.Springs.VrmColliders.Add(new VrmCollider(5, VrmColliderShape.Sphere) { Radius = 0.1f });
+            var s = new VrmSpring("Hair") { Center = 5 };
+            s.Joints.Add(new VrmJoint(7));
+            s.Joints.Add(new VrmJoint(8) { Tail = new Vector3(0, -0.07f, 0) });
+            s.Colliders.Add(0);
+            a.Springs.VrmSprings.Add(s);
+        }
+        Accepts(Vrm);
+        Rejects("VRM の揺れもの 0 番「Hair」の関節 1 番が、関節 0 番の子孫ではありません", a => { Vrm(a); a.Springs.VrmSprings[0].Joints[1].Node = 6; });
+        Rejects("VRM の揺れもの 0 番「Hair」の関節が 2 つより少ない", a => { Vrm(a); a.Springs.VrmSprings[0].Joints.RemoveAt(1); });
+        Rejects("の関節 0 番のノードが、ほかの関節と重なっています", a =>
+        {
+            Vrm(a);
+            var again = new VrmSpring("Again");
+            again.Joints.Add(new VrmJoint(7));
+            again.Joints.Add(new VrmJoint(8));
+            a.Springs.VrmSprings.Add(again);
+        });
+        Rejects("の関節 0 番は最後の関節でないので tail を持てません", a => { Vrm(a); a.Springs.VrmSprings[0].Joints[0].Tail = Vector3.UnitY; });
+        Rejects("の center が、最初の関節かその祖先ではありません", a => { Vrm(a); a.Springs.VrmSprings[0].Center = 8; });
+        Rejects("の関節 0 番の dragForce 2 が範囲外です", a => { Vrm(a); a.Springs.VrmSprings[0].Joints[0].DragForce = 2f; });
+        Rejects("colliders の 0 番目", a => { Vrm(a); a.Springs.VrmSprings[0].Colliders[0] = 3; });
+        Rejects("VRM の揺れもののコライダーが多すぎます", Vrm, new KeshinLimits { MaxColliders = 0 });
+    }
+
     [Fact]
     public void RequireListsEveryProblem()
     {
