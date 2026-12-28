@@ -734,12 +734,14 @@ class FirstPersonArmSheetTest {
                     val meshes = stage.meshes(driver, at)
                     val held = ArrayList<Stage.Solid>()
                     val heldQuads = ArrayList<Quad>()
-                    // アバター: 置き方 · 手の持ち物の座標 · バニラのモデルの大きさに直す倍率
+                    // アバター: 置き方 · 手の持ち物の座標 · バニラのモデルの大きさに直す倍率 · 物を使う腕の形が決めた持ち物の大きさとずらし（弓を引くとき）
                     if (driver.anchors.hand(driver.skinned.skinner, right, grip)) {
                         val frame = M4(floatArrayOf(grip[3], grip[6], grip[9], grip[0], grip[4], grip[7], grip[10], grip[1], grip[5], grip[8], grip[11], grip[2], 0f, 0f, 0f, 1f))
-                        val m = M4().scale(stage.s).mul(frame.m).scale(VANILLA_MODEL_SCALE / stage.s).mul(item.m)
+                        val extra = driver.motions.heldItemTransform(right)?.let { e -> FloatArray(16) { i -> e.m[(i % 4) * 4 + i / 4] } } ?: M4().m
+                        val m = M4().scale(stage.s).mul(frame.m).scale(VANILLA_MODEL_SCALE / stage.s).mul(extra).mul(item.m)
                         heldItem(use, m, sprite, held, heldQuads)
-                        if (f == 11) println("$name $label ${if (right) "右" else "左"}手: 持ち物の原点 ${fmt(M4().scale(stage.s).apply(grip[0], grip[1], grip[2]))} 持ち物の真ん中 ${fmt(m.apply(0.5f, 0.5f, 0.5f))}")
+                        val bow = driver.motions.heldItemTransform(right)?.let { " 持ち物の大きさ ×%.2f".format(it.scale().x) } ?: ""
+                        if (f == 11) println("$name $label ${if (right) "右" else "左"}手: 持ち物の原点 ${fmt(M4().scale(stage.s).apply(grip[0], grip[1], grip[2]))} 持ち物の真ん中 ${fmt(m.apply(0.5f, 0.5f, 0.5f))}$bow")
                     }
                     if (f == 11) {
                         val g = driver.skinned.skinner.globals
