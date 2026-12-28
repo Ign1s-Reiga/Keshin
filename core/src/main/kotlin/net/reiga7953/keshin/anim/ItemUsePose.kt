@@ -149,42 +149,43 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
         val aim = look.rotate(Z)
         // バニラの BOW_AND_ARROW の弓の腕（視線の向きへまっすぐ上げる）の持ち物の座標を、弓の絵の矢がちょうど視線の向きになるよう回す
         val raw = look * Quat.axisAngle(X, (-PI / 2).toFloat()) * HANGING
-        val frame = (Quat.fromTo(raw.rotate(BOW_ARROW), aim) * raw).normalized()
+        val frame = (Quat.fromTo(raw.rotate(sprite(BOW_ARROW, bowArm.right)), aim) * raw).normalized()
         val drawOut = drawArm?.out ?: -bowArm.out
         val anchor = face.at(ANCHOR.y, ANCHOR.z, ANCHOR.x * drawOut.x)
         val r = BOW_REACH * bowArm.reach
         // 矢は顎の下を通る。弓を持つ手は、その線から拳の原点への矢に直交するずれだけ離した線の上で、肩から腕の長さの BOW_REACH 倍の所（[reachAlong]）。
         // 弓の倍率は、そのとき矢筈が顎に来る値（[BOW_SCALE_MIN]〜[BOW_SCALE_MAX]。なめらかに [BOW_SCALE_TIME]）
+        val at = sprite(ARROW_AT_FIST, bowArm.right)
         var target = bowScale
-        repeat(2) { target = (reachAlong(s, anchor, aim, frame, target, k, r) / (ARROW_ALONG * k)).coerceIn(BOW_SCALE_MIN, BOW_SCALE_MAX) }
+        repeat(2) { target = (reachAlong(s, anchor, aim, frame, at, target, k, r) / (ARROW_ALONG * k)).coerceIn(BOW_SCALE_MIN, BOW_SCALE_MAX) }
         bowScale = if (start) target else bowScale + (target - bowScale) * (1f - exp(-dtNow / BOW_SCALE_TIME))
         val sigma = 1f + (bowScale - 1f) * w
         bowSigma = sigma
         bowDelta = Vec3(0f, (ARROW_LIFT - sigma * ARROW_AT_FIST.y) * w, 0f)
         // 矢筈が顎より後ろへ行かないよう、腕が長くて倍率が足りなければ肘を曲げて弓を手前に持つ
-        val t = minOf(reachAlong(s, anchor, aim, frame, sigma, k, r), sigma * ARROW_ALONG * k)
-        val grip = anchor + aim * t - lateral(frame, sigma, k, aim)
+        val t = minOf(reachAlong(s, anchor, aim, frame, at, sigma, k, r), sigma * ARROW_ALONG * k)
+        val grip = anchor + aim * t - lateral(frame, at, sigma, k, aim)
         val bowHint = turn.rotate(bowArm.out * BOW_ELBOW.x + Vec3(0f, BOW_ELBOW.y, BOW_ELBOW.z))
         place(bowArm, s, grip, frame, bowHint, world, local, w)
-        if (drawArm != null) draw(drawArm, grip, frame, ticks, k, sigma, aim, turn, world, local, w)
+        if (drawArm != null) draw(drawArm, bowArm.right, grip, frame, ticks, k, sigma, aim, turn, world, local, w)
     }
 
-    /** 倍率 [sigma] の弓の矢の線の、拳の原点からの矢に直交するずれ（モデル空間） */
-    private fun lateral(frame: Quat, sigma: Float, k: Float, aim: Vec3): Vec3 {
-        val o = frame.rotate(Vec3(sigma * ARROW_AT_FIST.x, ARROW_LIFT, 0f)) * k
+    /** 倍率 [sigma] の弓の矢の線の、拳の原点からの矢に直交するずれ（モデル空間）。[at] は弓を持つ手の側の [ARROW_AT_FIST]（[sprite]） */
+    private fun lateral(frame: Quat, at: Vec3, sigma: Float, k: Float, aim: Vec3): Vec3 {
+        val o = frame.rotate(Vec3(sigma * at.x, ARROW_LIFT, 0f)) * k
         return o - aim * o.dot(aim)
     }
 
     /** [anchor] を [aim] の向きに通る矢の線の上で、弓を持つ手の拳の原点が肩 [s] から [r] 離れる所までの、[anchor] からの長さ（届かなければいちばん近い所） */
-    private fun reachAlong(s: Vec3, anchor: Vec3, aim: Vec3, frame: Quat, sigma: Float, k: Float, r: Float): Float {
-        val c = anchor - lateral(frame, sigma, k, aim) - s
+    private fun reachAlong(s: Vec3, anchor: Vec3, aim: Vec3, frame: Quat, at: Vec3, sigma: Float, k: Float, r: Float): Float {
+        val c = anchor - lateral(frame, at, sigma, k, aim) - s
         val b = aim.dot(c)
         val disc = b * b - c.dot(c) + r * r
         return -b + if (disc > 0f) sqrt(disc) else 0f
     }
 
-    /** 弦を引く手。拳の原点を、倍率 [sigma] の弓の絵の今の矢筈（[ticks] から。絵は 13・18 tick で切り替わる）に置き、肘を矢の後ろへ張る */
-    private fun draw(arm: Arm, grip: Vec3, frame: Quat, ticks: Float, k: Float, sigma: Float, aim: Vec3, turn: Quat, world: Array<Quat>, local: Array<Quat>, w: Float) {
+    /** 弦を引く手。拳の原点を、倍率 [sigma] の弓の絵の今の矢筈（[ticks] から。絵は 13・18 tick で切り替わる。[bowRight] は弓を持つのが右手か）に置き、肘を矢の後ろへ張る */
+    private fun draw(arm: Arm, bowRight: Boolean, grip: Vec3, frame: Quat, ticks: Float, k: Float, sigma: Float, aim: Vec3, turn: Quat, world: Array<Quat>, local: Array<Quat>, w: Float) {
         val s = pos[arm.upper.ordinal] ?: return
         val at = when {
             ticks <= 0f -> BOW_NOCK[0]
@@ -192,7 +193,7 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
             ticks < BOW_PULL_2 -> BOW_NOCK[1] + (BOW_NOCK[2] - BOW_NOCK[1]) * ((ticks - BOW_PULL_1) / (BOW_PULL_2 - BOW_PULL_1))
             else -> BOW_NOCK[2]
         }
-        val nock = grip + frame.rotate(bowDelta + at * sigma) * k
+        val nock = grip + frame.rotate(bowDelta + sprite(at, bowRight) * sigma) * k
         val out = turn.rotate(arm.out)
         val hint = out * DRAW_ELBOW.x + Vec3(0f, DRAW_ELBOW.y, 0f) + aim * DRAW_ELBOW.z
         // 手首を前腕にまっすぐ揃える。前腕の向きは腕を曲げてみないと決まらないので、肘の見当から始めて 2 回曲げ直す
@@ -385,6 +386,12 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
          */
         val BOW_ARROW = Vec3(0.0105f, 0.1149f, -0.9933f)
         val BOW_NOCK = arrayOf(Vec3(-0.0655f, -0.1426f, 0.3543f), Vec3(-0.0667f, -0.1496f, 0.4335f), Vec3(-0.0711f, -0.1354f, 0.4947f))
+
+        /**
+         * 右手の弓の絵の点（[BOW_ARROW]・[BOW_NOCK]・[ARROW_AT_FIST]）を、弓を持つ手の側の点に直す。左手はバニラの bow の thirdperson_lefthand の置き方で、
+         * 手の持ち物の座標では右手のものを x について裏返した所になる
+         */
+        fun sprite(p: Vec3, right: Boolean): Vec3 = if (right) p else Vec3(-p.x, p.y, p.z)
 
         /** 弓の絵の矢じり（bow_pulling_2 の絵の (3.5, 2.5) ピクセル。手の持ち物の座標。ブロック） */
         val BOW_TIP = Vec3(-0.0634f, -0.0508f, -0.2365f)
