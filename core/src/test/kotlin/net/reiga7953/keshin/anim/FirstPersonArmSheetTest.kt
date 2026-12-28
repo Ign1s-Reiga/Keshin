@@ -821,6 +821,44 @@ class FirstPersonArmSheetTest {
         return UseArms(arrayOf(right, left), posed)
     }
 
+    /**
+     * しゃがんで右手の弓を引く片膝立ちで、つく膝（左のすね）・つく足（左の足とつま先）・立てる足（右の足とつま先）のメッシュのいちばん低い所の高さ（cm）を出す。
+     * 立って止まっているときの足のいちばん低い所（靴の底）を 0 とする。`-Dkeshin.poseOut` と `-Dkeshin.check` があるときだけ。絵は描かない
+     */
+    @Test
+    fun printsKneelContacts() {
+        val out = System.getProperty("keshin.poseOut")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
+        val stage = Stage.load(out) ?: return
+        val at = stage.place(Vec3.ZERO, Quat.IDENTITY)
+        val itemScale = VANILLA_MODEL_SCALE / stage.s
+        fun lowest(driver: AvatarDriver, parts: Set<HumanBone>): Float {
+            var low = Float.MAX_VALUE
+            for (mesh in stage.meshes(driver, at)) for (i in mesh.bone.indices) if (mesh.bone[i] >= 0 && HumanBone.entries[mesh.bone[i]] in parts) low = min(low, mesh.p[i * 3 + 1])
+            return low
+        }
+        val feet = setOf(HumanBone.LEFT_FOOT, HumanBone.LEFT_TOES, HumanBone.RIGHT_FOOT, HumanBone.RIGHT_TOES)
+        val standing = stage.driver()
+        stage.run(standing, MotionInput(onGround = true), at, 40)
+        val sole = lowest(standing, feet)
+        val kneeling = stage.driver()
+        repeat(40) { t -> stage.run(kneeling, MotionInput(onGround = true, crouching = true, holdingRight = true, holdingLeft = true, use = ArmUse.BOW, useRight = true, useTicks = t.toFloat(), itemScale = itemScale), at, 1) }
+        fun cm(parts: Set<HumanBone>) = "%+.1f".format((lowest(kneeling, parts) - sole) * 100f)
+        println(
+            "片膝立ち: つく膝 ${cm(setOf(HumanBone.LEFT_LOWER_LEG))} cm つく足 ${cm(setOf(HumanBone.LEFT_FOOT, HumanBone.LEFT_TOES))} cm " +
+                "立てる足 ${cm(setOf(HumanBone.RIGHT_FOOT, HumanBone.RIGHT_TOES))} cm（立っているときの靴の底 ${"%.1f".format(sole * 100f)} cm を 0 とする）",
+        )
+        // 骨の高さ（脚の長さ＝T ポーズの股関節の高さを 1 とする）
+        val leg = kneeling.rig.legLength
+        fun t(b: HumanBone) = kneeling.rig.tposePosition(b)?.let { "%.3f".format(it.y / leg) } ?: "-"
+        val g = kneeling.skinned.skinner.globals
+        fun k(b: HumanBone) = kneeling.avatar.humanoid[b].takeIf { it >= 0 }?.let { "%.3f".format(g[it].translation().y / leg) } ?: "-"
+        println(
+            "T ポーズ: 股関節 ${t(HumanBone.LEFT_UPPER_LEG)} 膝 ${t(HumanBone.LEFT_LOWER_LEG)} 足首 ${t(HumanBone.LEFT_FOOT)} つま先 ${t(HumanBone.LEFT_TOES)}" +
+                " / 片膝立ち: 股関節 ${k(HumanBone.LEFT_UPPER_LEG)} つく膝 ${k(HumanBone.LEFT_LOWER_LEG)} つく足首 ${k(HumanBone.LEFT_FOOT)} つくつま先 ${k(HumanBone.LEFT_TOES)}" +
+                " 立てる膝 ${k(HumanBone.RIGHT_LOWER_LEG)} 立てる足首 ${k(HumanBone.RIGHT_FOOT)} 立てるつま先 ${k(HumanBone.RIGHT_TOES)}",
+        )
+    }
+
     /** バニラのプレイヤーのモデルの空間（ブロック。+Y が下、−Z が前）から、南を向いて原点に立つときの世界への変換（AvatarRenderer の 0.9375 倍と LivingEntityRenderer の置き方） */
     private fun vanillaRoot() = M4().rotY(180f).scale(VANILLA_MODEL_SCALE).mul(floatArrayOf(-1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)).translate(0f, -1.501f, 0f)
 
