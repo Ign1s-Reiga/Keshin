@@ -46,7 +46,9 @@ public class KeshinValidatorTest
         }
         Accepts(Vrm);
         Rejects("VRM の揺れもの 0 番「Hair」の関節 1 番が、関節 0 番の子孫ではありません", a => { Vrm(a); a.Springs.VrmSprings[0].Joints[1].Node = 6; });
-        Rejects("VRM の揺れもの 0 番「Hair」の関節が 2 つより少ない", a => { Vrm(a); a.Springs.VrmSprings[0].Joints.RemoveAt(1); });
+        Rejects("VRM の揺れもの 0 番「Hair」に回る関節がありません", a => { Vrm(a); a.Springs.VrmSprings[0].Joints.RemoveAt(1); });
+        // 関節が 1 つでも、tail があれば回る
+        Accepts(a => { Vrm(a); a.Springs.VrmSprings[0].Joints.RemoveAt(0); });
         Rejects("の関節 0 番のノードが、ほかの関節と重なっています", a =>
         {
             Vrm(a);

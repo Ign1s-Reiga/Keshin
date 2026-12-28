@@ -759,7 +759,7 @@ namespace Keshin.Format.Writing
             public const int MaxVrmJoints = 256;
 
             /// <summary>
-            /// VRM のスプリングボーン（設計書「VRM の揺れもの（スプリングボーン）の計算」）。関節は 2〜<see cref="MaxVrmJoints"/> 個で、次の関節は前の関節の子孫、
+            /// VRM のスプリングボーン（設計書「VRM の揺れもの（スプリングボーン）の計算」）。関節は 1〜<see cref="MaxVrmJoints"/> 個（1 つなら tail が要る）で、次の関節は前の関節の子孫、
             /// どの関節もほかの関節（ほかの鎖のものも）と重ならない。center は最初の関節かその祖先。値は回る関節だけ確かめる
             /// </summary>
             private void VrmSprings()
@@ -793,7 +793,7 @@ namespace Keshin.Format.Writing
                     var s = set.VrmSprings[i];
                     var what = $"VRM の揺れもの {Label(i, s.Name ?? "")}";
                     Text($"VRM の揺れもの {i} 番の名前", s.Name, false);
-                    if (s.Joints.Count < 2) Problem($"{what}の関節が 2 つより少ない");
+                    if (s.Joints.Count < 2 && !(s.Joints.Count == 1 && s.Joints[0].Tail != null)) Problem($"{what}に回る関節がありません（関節が 1 つなら tail が要ります）");
                     Count($"{what}の関節", s.Joints.Count, MaxVrmJoints, "個");
                     var nodesOk = true;
                     for (var k = 0; k < s.Joints.Count; k++)

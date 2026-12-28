@@ -57,7 +57,7 @@ internal object SpringsReader {
     }
 
     /**
-     * 関節は 2〜[MAX_VRM_JOINTS] 個で、次の関節は前の関節の子孫、どの関節もほかの関節（ほかの鎖のものも）と重ならない。center は最初の関節かその祖先。
+     * 関節は 1〜[MAX_VRM_JOINTS] 個（1 つなら tail が要る）で、次の関節は前の関節の子孫、どの関節もほかの関節（ほかの鎖のものも）と重ならない。center は最初の関節かその祖先。
      * 先としてだけ使う最後の関節（tail が無いもの）の値は読まない
      */
     private fun readVrmSprings(o: JsonObject, nodeNames: List<String>, parents: IntArray, colliderCount: Int, limits: KeshinLimits): List<VrmSpring> {
@@ -73,8 +73,8 @@ internal object SpringsReader {
         val used = HashSet<Int>()
         return list.map { s ->
             val arr = s.array("joints").limit(MAX_VRM_JOINTS, "関節")
-            if (arr.size < 2) reject("${s.at("joints")} の関節が 2 つより少ない")
             val items = arr.objects()
+            if (items.size < 2 && items.firstOrNull()?.get("tail") == null) reject("${s.at("joints")} に回る関節がありません（関節が 1 つなら tail が要ります）")
             val joints = items.mapIndexed { k, j ->
                 val node = j.namedRef("node", nodeNames, "ノード")
                 if (!used.add(node)) reject("${j.at("node")} のノードが、ほかの関節と重なっています")

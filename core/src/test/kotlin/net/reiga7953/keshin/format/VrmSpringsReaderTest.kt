@@ -72,7 +72,7 @@ class VrmSpringsReaderTest {
     @Test
     fun rejectsBrokenChains() {
         val joints = { k: TestKeshin, i: Int -> k.springs.a("vrmSprings").at(i).a("joints") }
-        assertRejects("関節が 2 つより少ない") { withVrm(); joints(this, 0).removeAt(1) }
+        assertRejects("に回る関節がありません") { withVrm(); joints(this, 0).removeAt(1) }
         assertRejects("が、1 つ前の関節の子孫ではありません") { withVrm(); joints(this, 1).at(1)["node"] = "10-RightHand" }
         assertRejects("のノードが、ほかの関節と重なっています") { withVrm(); joints(this, 1).at(0)["node"] = "4-Head"; joints(this, 1).at(1)["node"] = "0-Hat" }
         assertRejects("は最後の関節にだけ付けられます") { withVrm(); joints(this, 0).at(0)["tail"] = arr(0, 1, 0) }
@@ -80,5 +80,14 @@ class VrmSpringsReaderTest {
         assertRejects("dragForce が範囲外です") { withVrm(); joints(this, 0).at(0)["dragForce"] = 1.5f }
         assertRejects("colliders[0] の番号 2 が範囲外です") { withVrm(); springs.a("vrmSprings").at(0)["colliders"] = arr(2) }
         assertRejects("shape の値 \"plane\" は使えません") { withVrm(); springs.a("vrmColliders").at(0)["shape"] = "plane" }
+    }
+
+    /** 関節が 1 つでも、tail があれば回る（0.x の子の無い根元） */
+    @Test
+    fun readsASingleJointWithATail() {
+        val s = KeshinReader.read(TestKeshin().apply { withVrm(); springs.a("vrmSprings").at(1).a("joints").removeAt(0) }.build()).springs
+        val single = s.vrmSprings[1].joints.single()
+        assertEquals(7, single.node)
+        assertEquals(Vec3(0.07f, 0f, 0f), single.tail)
     }
 }
