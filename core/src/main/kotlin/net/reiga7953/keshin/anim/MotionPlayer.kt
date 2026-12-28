@@ -1,6 +1,7 @@
 package net.reiga7953.keshin.anim
 
 import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.math.Mat4
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.skin.Skinner
@@ -158,6 +159,7 @@ class MotionPlayer(
     private var use: ArmUse? = null
     private var useRight = true
     private var useTicks = 0f
+    private var lastDt = 0f
 
     private val local = Array(HumanBone.entries.size) { Quat.IDENTITY }
     private val world = Array(HumanBone.entries.size) { Quat.IDENTITY }
@@ -165,7 +167,15 @@ class MotionPlayer(
 
     fun weight(slot: MotionSlot): Float = weights[slot.ordinal]
 
+    /**
+     * 弓を引いているあいだ、[right] の手（弓を持つ手）の持ち物に掛ける変換（手の座標を持ち物の 1 ブロックの長さ倍した空間で、持ち物の置き方より先に掛ける。
+     * 弓を大きくし、矢が拳の上を通るようずらす。[ItemUsePose.bowItem]）。その手で弓を引いていなければ null。[update] の後に読む
+     */
+    fun heldItemTransform(right: Boolean): Mat4? =
+        if (usePose != null && use == ArmUse.BOW && useRight == right && useWeight > MIN_WEIGHT) usePose.bowItem() else null
+
     fun update(input: MotionInput, dt: Float) {
+        lastDt = dt.coerceAtLeast(0f)
         updateAir(input, dt)
         waterTime = if (input.inWater && !input.onGround) waterTime + dt.coerceAtLeast(0f) else 0f
         glideTurn = if (input.gliding > 0f) glideTurn + (input.glideTurn.coerceIn(-1f, 1f) - glideTurn) * (1f - exp(-dt.coerceAtLeast(0f) / GLIDE_TURN_TIME)) else 0f
@@ -397,7 +407,9 @@ class MotionPlayer(
         val hips = if (total > MIN_WEIGHT) Vec3(hx, hy, hz) * (rig.legLength / total) else Vec3.ZERO
         val u = use
         if (usePose != null && u != null && useWeight > MIN_WEIGHT) {
-            usePose.apply(world, local, hips, u, useRight, useTicks, input.headYawDeg, input.headPitchDeg, input.itemScale, useWeight)
+            // 弓で横向きに立つのは、足を止めて立つ・しゃがむモーションの分だけ（歩く・泳ぐ・乗るあいだは胸だけひねる）
+            val stance = weights[MotionSlot.IDLE.ordinal] + weights[MotionSlot.CROUCH_IDLE.ordinal]
+            usePose.apply(world, local, hips, u, useRight, useTicks, input.headYawDeg, input.headPitchDeg, input.itemScale, useWeight, stance, lastDt)
         }
         rig.poseNormalized(world)
         if (total > MIN_WEIGHT) rig.offsetHips(hips)

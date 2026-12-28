@@ -89,23 +89,35 @@ class MotionPlayerTest {
     }
 
     /**
-     * 弓を引くと、弓の絵の矢が視線の向き（しゃがんでも下へ向けない）を指し、引く手の拳が矢筈（引ききった絵）に来る。矢筈は頭の高さで、頭にめり込まない
-     * （このアバターは持ち物の大きさに比べて腕が短く、矢筈は耳の横まで来る）。弓を持つ腕はほぼ伸ばす
+     * 弓を引くと、足を止めているあいだは弓を持つ腕の側を的へ向けて横向きに立ち（左肩から右肩への向きが視線の向きに近く、頭は視線の向きのまま）、
+     * 弓の絵の矢が視線の向き（しゃがんでも下へ向けない）を指す。弓は 1〜2 倍に大きくして矢を拳の上に通し（弓を持つ手だけ）、引く手の拳が矢筈（引ききった絵）に来る。
+     * 矢筈は頭の高さで頭より前にある。弓を持つ腕はほぼ伸ばして視線の向きへ向け、引く腕の肘は矢筈より後ろへ張る
      */
     @Test
-    fun drawingABowAimsTheArrowAlongTheLookAndHoldsTheNock() {
+    fun drawingABowStandsSideOnAndAimsTheArrowAlongTheLook() {
         for (crouch in listOf(false, true)) {
             val r = Rigged(TestAvatars.humanoid())
-            for (t in 0..24) r.step(MotionInput(crouching = crouch, headPitchDeg = -20f, headYawDeg = 10f, use = ArmUse.BOW, useRight = true, useTicks = t.toFloat(), itemScale = ITEM_SCALE), dt = 1f / 20f)
+            for (t in 0..30) r.step(MotionInput(crouching = crouch, headPitchDeg = -20f, headYawDeg = 10f, use = ArmUse.BOW, useRight = true, useTicks = t.toFloat(), itemScale = ITEM_SCALE), dt = 1f / 20f)
             val (grip, x, y, z) = r.hand(right = true)
             fun inHand(p: Vec3) = x * p.x + y * p.y + z * p.z
             val aim = Quat.axisAngle(Vec3(0f, 1f, 0f), Math.toRadians(10.0).toFloat()).rotate(Quat.axisAngle(Vec3(1f, 0f, 0f), Math.toRadians(-20.0).toFloat()).rotate(Vec3(0f, 0f, 1f)))
             assertNear(aim, inHand(ItemUsePose.BOW_ARROW).normalized(), 1e-2f)
-            val nock = grip + inHand(ItemUsePose.BOW_NOCK[2]) * ITEM_SCALE
+            val bow = r.player.heldItemTransform(right = true)!!
+            val sigma = bow.scale().x
+            assertTrue(sigma >= ItemUsePose.BOW_SCALE_MIN && sigma <= ItemUsePose.BOW_SCALE_MAX, "$sigma")
+            assertEquals(null, r.player.heldItemTransform(right = false))
+            val nock = grip + inHand(bow.translation() + ItemUsePose.BOW_NOCK[2] * sigma) * ITEM_SCALE
             assertNear(nock, r.hand(right = false)[0], 1e-2f)
             val head = r.pos(HumanBone.HEAD)
-            assertTrue(abs(nock.y - head.y) < 0.12f && (nock.z > head.z + 0.08f || abs(nock.x - head.x) > 0.07f), "$nock $head")
-            assertTrue(r.bend(HumanBone.RIGHT_UPPER_ARM, HumanBone.RIGHT_LOWER_ARM, HumanBone.RIGHT_HAND) < 45.0)
+            assertTrue(abs(nock.y - head.y) < 0.15f && (nock - head).dot(aim) > 0f, "$nock $head")
+            val shoulders = r.pos(HumanBone.RIGHT_UPPER_ARM) - r.pos(HumanBone.LEFT_UPPER_ARM)
+            val flat = Vec3(aim.x, 0f, aim.z).normalized()
+            assertTrue(Vec3(shoulders.x, 0f, shoulders.z).normalized().dot(flat) > 0.9f, "$shoulders $aim")
+            val face = r.skinner.globals[r.avatar.humanoid[HumanBone.HEAD]].transformDir(Vec3(0f, 0f, 1f)).normalized()
+            assertTrue(face.dot(aim) > 0.95f, "$face $aim")
+            assertTrue(r.bend(HumanBone.RIGHT_UPPER_ARM, HumanBone.RIGHT_LOWER_ARM, HumanBone.RIGHT_HAND) < 30.0)
+            assertTrue((grip - r.pos(HumanBone.RIGHT_UPPER_ARM)).normalized().dot(aim) > 0.9f)
+            assertTrue((r.pos(HumanBone.LEFT_LOWER_ARM) - nock).dot(aim) < 0f)
         }
     }
 
