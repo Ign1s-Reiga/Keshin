@@ -1067,25 +1067,25 @@ def glide(t, wide=()):
 
 
 # 激流で回るとき（ユーザーの指定で、トライデントを突き出す）。体を視線の向きへ倒して長い軸のまわりに回すのは mod がバニラと同じ置き方で決め、頭も体にまっすぐ揃えるので、
-# モーションは立った体の向きのまま（+Y が進む向き）手足だけを置く。トライデントを持つ腕は頭の上へまっすぐ伸ばし、頭と髪に埋もれて見えなくならないよう真上から 15° 外へ開いて
-# （内へ寄せると、肩の狭い SELESTIA や髪の多い Alicia Solid では腕が頭に入る）、手のひらを内へ向ける（トライデントは mod が拳から腕の先の向きへ持ち直す）。
-# もう片方の腕は体の横に沿わせ、脚はそろえて伸ばし、つま先を伸ばす。
+# モーションは立った体の向きのまま（+Y が進む向き）手足だけを置く。トライデントを持つ腕は、ユーザーの指定（2026-12-28）で顔の前の斜め上へまっすぐ伸ばす
+# （真上と真正面の間の 45°。体の真ん中へ 5° 寄せる）。真上へ伸ばすと、肩の狭い SELESTIA や髪の多い Alicia Solid では腕が頭と髪に埋もれて見えなかった。
+# 手のひらは内へ向ける（トライデントは mod が体の芯に平行になるよう持ち直す）。もう片方の腕は体の横に沿わせ、脚はそろえて伸ばし、つま先を伸ばす。
 # riptide-right は右手、riptide-left は左手でトライデントを持つ。値は左で書く
 RIPTIDE = {
-    "reach_lower": -75.0, "reach_elbow": 3.0,
+    "reach_front": 95.0, "reach_lower": -45.0, "reach_elbow": 3.0,
     "side_front": -8.0, "side_lower": 82.0, "side_elbow": 4.0,
     "knee": 3.0, "dorsi": -45.0, "abduct": 1.0,
 }
 
 
 def riptide(_, hand):
-    """激流で回る。[hand]（"left"・"right"）の腕でトライデントを頭の上へ突き出す"""
+    """激流で回る。[hand]（"left"・"right"）の腕でトライデントを顔の前の斜め上へ突き出す"""
     c = RIPTIDE
     b = empty()
     head_level(b)
     for side in ("left", "right"):
         if side == hand:
-            upper, elbow = (0.0, c["reach_lower"]), c["reach_elbow"]
+            upper, elbow = (c["reach_front"], c["reach_lower"]), c["reach_elbow"]
         else:
             upper, elbow = (c["side_front"], c["side_lower"]), c["side_elbow"]
         twist, wrist = palm_twist(upper, 0.0, elbow, (180.0, 0.0))
