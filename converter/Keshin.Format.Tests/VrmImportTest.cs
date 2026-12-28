@@ -271,9 +271,8 @@ public class VrmImportTest
         ((JsonObject)nodes[2]!)["children"] = TestGltf.Ints(16);
     }
 
-    /// <summary>VRM 1.0 の揺れものは値をそのまま入れ、決まりに合わない鎖は入れない。内向きのコライダーの拡張は、もとの形のほうを使う</summary>
-    [Fact]
-    public void Vrm1SpringBonesAreReadAsTheyAre()
+    /// <summary>髪の鎖 1 つ（Hair1〜Hair3。球とカプセルのコライダー）と、関節の順が逆で入れられない鎖 1 つを持つ VRM 1.0</summary>
+    private static TestGltf Vrm1WithSprings()
     {
         var g = Vrm1();
         AddHair(g);
@@ -304,7 +303,14 @@ public class VrmImportTest
                 },
                 new JsonObject { ["name"] = "Bad", ["joints"] = new JsonArray(new JsonObject { ["node"] = 19 }, new JsonObject { ["node"] = 18 }) }),
         };
-        var (a, warnings) = Import(g);
+        return g;
+    }
+
+    /// <summary>VRM 1.0 の揺れものは値をそのまま入れ、決まりに合わない鎖は入れない。内向きのコライダーの拡張は、もとの形のほうを使う</summary>
+    [Fact]
+    public void Vrm1SpringBonesAreReadAsTheyAre()
+    {
+        var (a, warnings) = Import(Vrm1WithSprings());
         var hair = Assert.Single(a.Springs.VrmSprings);
         Assert.Equal("Hair", hair.Name);
         Assert.Equal(0, hair.Center);
@@ -329,6 +335,20 @@ public class VrmImportTest
         Close(new Vector3(0, 0.2f, 0), capsule.Tail);
         Assert.Contains(warnings, w => w.Contains("VRM の揺れもの「Bad」は、関節が親から子の順に並んでいないので入れません"));
         Assert.Contains(warnings, w => w.Contains("内向きのコライダーと平面"));
+    }
+
+    /// <summary>変換の結果に、VRM の揺れものの数を出す（PhysBone の揺れものが無ければ、その行は出さない）</summary>
+    [Fact]
+    public void SummaryCountsVrmSpringBones()
+    {
+        var dir = Directory.CreateTempSubdirectory("keshin-cli-").FullName;
+        var input = Path.Combine(dir, "avatar.vrm");
+        File.WriteAllBytes(input, Vrm1WithSprings().Build());
+        var output = new StringWriter();
+        var error = new StringWriter();
+        Assert.True(Program.Run(new[] { input }, output, error) == 0, error.ToString());
+        Assert.Contains("VRM の揺れもの 1（関節 3）、コライダー 2", output.ToString());
+        Assert.DoesNotContain("手と指のコライダー", output.ToString());
     }
 
     /// <summary>
