@@ -595,15 +595,18 @@ def crouch_walk_upper(p):
 # 立って弓を引くときは ItemUsePose が腰ごと体を BOW_STANCE だけ引く手の側へ回して横向きにする。片膝立ちではこのモーションが腰を同じだけ回し（頭は首と頭で戻して前へ向ける）、
 # ItemUsePose は腰を回さずに胸だけをひねる（弓を放したあとも横向きのまま膝をついていられるように）。
 # 脚の向きは、回したあとの的を +Z とした向きで決め、腰の空間へ直して置く。右手で弓を持つとき、回したあとの体の前は +X の側:
-# - 立てる脚（弓を持つ手の側）: 膝を的から体の前の側へ KNEEL_FRONT_OUT 度向け、すねを鉛直に立てて、足を地面に平らに置く（太ももはほぼ水平になる）
-# - つく脚（引く手の側）: 膝を的から体の前の側へ KNEEL_BACK_OUT 度向け、太ももを鉛直から KNEEL_BACK_THIGH 度後ろへ倒して膝を地面につく。
+# - 立てる脚（弓を持つ手の側）: 膝を的から体の前の側へ KNEEL_FRONT_OUT 度向け、すねを鉛直から KNEEL_FRONT_SHIN 度体の側へ倒し（足を体へ引き寄せる）、
+#   足首をその分曲げて足を地面に平らに置く。膝の角度（太ももとすねのあいだ）は鋭角になる
+# - つく脚（引く手の側）: 膝を的から体の前の側へ KNEEL_BACK_OUT 度向け、太ももを鉛直から KNEEL_BACK_THIGH 度後ろへ倒して（腰を膝より前へ出して）膝を地面につく。
+#   膝の角度は鈍角になる（どちらも直角にすると脚を広げすぎて見えるので、ユーザーの指定で立てる膝を鋭角、つく膝を鈍角にした。2026-12-28）。
 #   すねは膝から後ろへ、足首が KNEEL_ANKLE の高さになるよう少し上げ、つま先を立てて（つま先の関節を KNEEL_TOES 度反らせ、母指球を地面に着けてかかとを上げる）置く
 # 腰の高さは、つく脚の膝の関節が地面から KNEEL_KNEE_UP の高さに来るように決める（膝の皿の厚みの分）。ここで膝と足が地面に合うのは標準の体つきのときだけなので、
 # Keshin は描くときにアバターの脚の長さに合わせて膝と足を地面に着け直す（KneelGrounding。KNEE_UP はこの KNEEL_KNEE_UP と同じ値）
 BOW_STANCE = 60.0
 KNEEL_FRONT_OUT = 15.0
+KNEEL_FRONT_SHIN = 15.0
 KNEEL_BACK_OUT = 40.0
-KNEEL_BACK_THIGH = 10.0
+KNEEL_BACK_THIGH = 37.0
 KNEEL_KNEE_UP = 0.035
 KNEEL_ANKLE = 0.17
 KNEEL_TOES = 60.0
@@ -641,11 +644,12 @@ def kneel_bow_right(t):
     def lin(a, u, c, v):
         return [a * u[i] + c * v[i] for i in range(3)]
 
-    # 立てる脚（右）: すねを鉛直に立てると膝は足首の高さ＋すねの長さに来るので、太ももをその高さへ向ける
+    # 立てる脚（右）: すねを体の側へ倒すと膝は足首の高さ＋すねの高さに来るので、太ももをその高さへ向ける
     front = flat(KNEEL_FRONT_OUT)
-    rise = math.asin(min(max((ANKLE + SHIN - hip_y) / THIGH, -1.0), 1.0))
+    tilt = math.radians(KNEEL_FRONT_SHIN)
+    rise = math.asin(min(max((ANKLE + SHIN * math.cos(tilt) - hip_y) / THIGH, -1.0), 1.0))
     thigh_r = lin(math.cos(rise), front, math.sin(rise), up)
-    shin_r = [0.0, -1.0, 0.0]
+    shin_r = lin(-math.sin(tilt), front, -math.cos(tilt), up)
     # つく脚（左）: 太ももを膝の向きと反対へ少し倒して下ろし、すねを膝から後ろへ、足首が KNEEL_ANKLE の高さになるよう上げる
     knee_dir = flat(KNEEL_BACK_OUT)
     lean = math.radians(KNEEL_BACK_THIGH)
@@ -658,7 +662,7 @@ def kneel_bow_right(t):
         s_dir = apply(undo, shin)
         if side == "right":
             t_dir, s_dir = [-t_dir[0], t_dir[1], t_dir[2]], [-s_dir[0], s_dir[1], s_dir[2]]
-        bend_leg(b, side, t_dir, s_dir)
+        bend_leg(b, side, t_dir, s_dir, KNEEL_FRONT_SHIN if side == "right" else 0.0)
     # つく脚の足: つま先を立て、母指球がちょうど地面に着く足首の曲げを探す（かかとは上がる）
     off = [0.0, hip_y - 1.0, 0.0]
     best = None
@@ -706,7 +710,16 @@ def kneel_check(name, poses, hips, back):
     if worst > 0.01:
         raise SystemExit(f"{name}: 膝や足が地面から {worst:.4f} ずれます")
     b, h = poses[0][0], hips[0]
-    print(f"{name:12s} 腰の高さ {1.0 + h[1]:.3f}  つく膝 {knee_world(b, h, back)[1]:+.3f}  立てる膝 {knee_world(b, h, front)[1]:+.3f}  ずれ {worst:.4f}")
+    print(f"{name:12s} 腰の高さ {1.0 + h[1]:.3f}  つく膝 {knee_world(b, h, back)[1]:+.3f}（{knee_angle(b, h, back):.0f}°）  立てる膝 {knee_world(b, h, front)[1]:+.3f}（{knee_angle(b, h, front):.0f}°）  ずれ {worst:.4f}")
+
+
+def knee_angle(b, off, side):
+    """膝の角度（股関節から膝への向きと、膝から足首への向きのあいだ。伸ばしきると 180°）"""
+    sign = 1.0 if side == "left" else -1.0
+    joint = add([off[0], 1.0 + off[1], off[2]], apply(euler(b["hips"]), [sign * HIP_HALF, 0.0, 0.0]))
+    knee = knee_world(b, off, side)
+    ankle = leg_world(b, off, side)[0]
+    return math.degrees(math.acos(min(max(dot(unit(sub(joint, knee)), unit(sub(ankle, knee))), -1.0), 1.0)))
 
 
 def build_kneel(name, fn, back):

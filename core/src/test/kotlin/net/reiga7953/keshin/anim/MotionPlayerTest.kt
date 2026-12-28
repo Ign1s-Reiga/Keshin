@@ -146,6 +146,12 @@ class MotionPlayerTest {
             // 立てる足は足の裏を地面に着け、的（前）の向きへ出す。つく膝は腰より後ろ
             assertTrue(r.pos(frontFoot).y < 0.12f * leg && r.pos(frontFoot).z > 0.3f * leg, "${r.pos(frontFoot)}")
             assertTrue(r.pos(backKnee).z < r.pos(HumanBone.HIPS).z, "${r.pos(backKnee)}")
+            // 立てる膝は鋭角、つく膝は鈍角（太ももとすねのあいだの角度）
+            val (frontUpper, frontLower) = if (right) HumanBone.RIGHT_UPPER_LEG to HumanBone.RIGHT_LOWER_LEG else HumanBone.LEFT_UPPER_LEG to HumanBone.LEFT_LOWER_LEG
+            val (backUpper, backFoot) = if (right) HumanBone.LEFT_UPPER_LEG to HumanBone.LEFT_FOOT else HumanBone.RIGHT_UPPER_LEG to HumanBone.RIGHT_FOOT
+            val frontAngle = 180.0 - r.bend(frontUpper, frontLower, frontFoot)
+            val backAngle = 180.0 - r.bend(backUpper, backKnee, backFoot)
+            assertTrue(frontAngle < 80.0 && backAngle > 100.0, "立てる膝 $frontAngle° つく膝 $backAngle°")
             // アバターの脚の長さに合わせて着け直す（KneelGrounding）: つく膝の関節は地面から脚の長さの KNEE_UP、立てる足の足首は T ポーズと同じ高さ
             assertEquals(KneelGrounding.KNEE_UP * leg, r.pos(backKnee).y, 0.01f * leg)
             assertEquals(r.rig.tposePosition(frontFoot)!!.y, r.pos(frontFoot).y, 0.01f * leg)
