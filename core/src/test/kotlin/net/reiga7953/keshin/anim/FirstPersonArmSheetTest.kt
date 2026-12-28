@@ -616,7 +616,7 @@ class FirstPersonArmSheetTest {
             val thrust = driver.anchors.thrust(driver.skinned.skinner, true, k, item.apply(0f, 25f / 16f, 0f), item.apply(0f, -4f / 16f, 0f), axis)!!
             val frame = M4(floatArrayOf(grip[3], grip[6], grip[9], grip[0], grip[4], grip[7], grip[10], grip[1], grip[5], grip[8], grip[11], grip[2], 0f, 0f, 0f, 1f))
             val m = M4(rows(Mat4.fromTRS(Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat()), at.rotation, Vec3(stage.s, stage.s, stage.s)))).mul(frame.m).scale(k).mul(rows(thrust)).mul(item.m)
-            heldItem("trident", m, emptyMap(), solids, ArrayList())
+            heldItem("trident", m, emptyList(), solids, ArrayList())
             return solids
         }
         repeat(20) { driver.update(input, BuiltinInput(isLocal = true), 1f / 20f, place(0f)) }
@@ -662,11 +662,12 @@ class FirstPersonArmSheetTest {
     /**
      * 三人称で盾を構える・弓を引く・食べるアバターと、同じ姿勢のバニラのプレイヤー（箱）を描く（レビュー用。
      * `-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー> -Dkeshin.mcJar=<Minecraft の jar>`）。
-     * アバターの腕は Mod と同じく、バニラの HumanoidModel.setupAnim が決める角度（[vanillaUseArms]）を LimbAngles で渡す（VanillaBody と同じく、
-     * 素手・持っているだけの形の腕は渡さずモーションのまま）。持ち物はバニラと同じ置き方（ItemInHandLayer の腕の先の座標のあとに ItemTransform.apply。
-     * アバターは ItemAnchors.hand の座標と、アバターの大きさに直す倍率）で、盾は ShieldModel の箱（ShieldSpecialRenderer の scale(1, −1, −1)）、
-     * 弓（引ききった絵）と食べ物（焼き肉）は絵から作った厚みのある形で描く。バニラのプレイヤーは PlayerModel の箱（腕は太いほう）で、別の絵に描く。
-     * どちらも原点に南（+Z）を向けて立て、`item-<shield|bow|eat>-<stand|crouch>-<front|left|right>-<avatar|vanilla>-00.png`〜 を 0.1 秒ごとに 12 コマ出す
+     * アバターは 2 通り描く。before は物を使う腕の形を使わず、バニラの HumanoidModel.setupAnim が決める角度（[vanillaUseArms]）を LimbAngles で渡したもの
+     * （VanillaBody と同じく、素手・持っているだけの形の腕は渡さずモーションのまま）。after は物を使う腕の形（[ItemUsePose]）を使ったもの（弓を引く手は握る）。
+     * 持ち物はバニラと同じ置き方（ItemInHandLayer の腕の先の座標のあとに ItemTransform.apply。アバターは ItemAnchors.hand の座標と、アバターの大きさに直す倍率）で、
+     * 盾は ShieldModel の箱（ShieldSpecialRenderer の scale(1, −1, −1)）、弓（使い始めからの tick で引く絵を替える）と食べ物（焼き肉）は絵から作った厚みのある形で描く。
+     * バニラのプレイヤーは PlayerModel の箱（腕は太いほう）で、別の絵に描く。どれも原点に南（+Z）を向けて立て、使い始めから 0.1 秒ごとに 12 コマ、
+     * `item-<shield|bow|eat>-<stand|crouch>-<front|left|right|quarter>-<vanilla|before|after>-00.png`〜 を出す（quarter は右斜め前から）
      */
     @Test
     fun drawsItemUse() {
@@ -674,62 +675,91 @@ class FirstPersonArmSheetTest {
         val jar = System.getProperty("keshin.mcJar")?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: return
         val stage = Stage.load(out) ?: return
         val sprites = ZipFile(jar).use { z ->
-            listOf("bow_pulling_2", "cooked_beef").associateWith { itemQuads(ImageIO.read(z.getInputStream(z.getEntry("assets/minecraft/textures/item/$it.png")))) }
+            listOf("bow_pulling_0", "bow_pulling_1", "bow_pulling_2", "cooked_beef").associateWith { itemQuads(ImageIO.read(z.getInputStream(z.getEntry("assets/minecraft/textures/item/$it.png")))) }
         }
         val yAxis = Vec3(0f, 1f, 0f)
         val target = Vec3(0f, 0.9f, 0f)
-        val views = listOf("front" to Vec3(0f, 1.3f, 2.8f), "left" to Vec3(2.7f, 1.3f, 0.8f), "right" to Vec3(-2.7f, 1.3f, 0.8f))
+        val views = listOf("front" to Vec3(0f, 1.3f, 2.8f), "left" to Vec3(2.7f, 1.3f, 0.8f), "right" to Vec3(-2.7f, 1.3f, 0.8f), "quarter" to Vec3(-1.9f, 1.4f, 2.1f))
+        val itemScale = VANILLA_MODEL_SCALE / stage.s
         val grip = FloatArray(12)
         for (use in listOf("shield", "bow", "eat")) for (crouch in listOf(false, true)) {
             if (use == "eat" && crouch) continue
             val name = "item-$use-${if (crouch) "crouch" else "stand"}"
             val at = stage.place(Vec3.ZERO, Quat.IDENTITY)
-            val driver = stage.driver()
-            var age = 0f
-            fun input(): MotionInput {
-                val arms = vanillaUseArms(use, crouch, age)
-                fun limb(i: Int) = if (arms.posed[i]) LimbAngles(arms.angles[i][0], arms.angles[i][1], arms.angles[i][2]) else null
-                return MotionInput(onGround = true, crouching = crouch, holdingRight = use != "shield", holdingLeft = use == "shield", rightArm = limb(0), leftArm = limb(1))
+            val drivers = listOf("before" to stage.driver(), "after" to stage.driver())
+            val kind = when (use) {
+                "shield" -> ArmUse.BLOCK
+                "bow" -> ArmUse.BOW
+                else -> ArmUse.EAT
             }
-            repeat(20) { stage.run(driver, input(), at, 1); age += 1f }
+            var age = 0f
+            // 使い始めてからの tick。負なら使う前
+            var ticks = -1f
+            fun input(after: Boolean): MotionInput {
+                val using = ticks >= 0f
+                val arms = vanillaUseArms(use, crouch, age)
+                fun limb(i: Int) = if (using && !after && arms.posed[i]) LimbAngles(arms.angles[i][0], arms.angles[i][1], arms.angles[i][2]) else null
+                return MotionInput(
+                    onGround = true, crouching = crouch, holdingRight = use != "shield", holdingLeft = use == "shield" || (after && using && use == "bow"),
+                    use = if (using && after) kind else null, useRight = use != "shield", useTicks = ticks.coerceAtLeast(0f), itemScale = itemScale,
+                    rightArm = limb(0), leftArm = limb(1),
+                )
+            }
+            fun step() {
+                for ((label, d) in drivers) stage.run(d, input(label == "after"), at, 1)
+                age += 1f
+            }
+            repeat(20) { step() }
             for (f in 0 until 12) {
-                val meshes = stage.meshes(driver, at)
-                val held = ArrayList<Stage.Solid>()
-                val heldQuads = ArrayList<Quad>()
+                // 1 コマ目は使い始めの 1 tick、そのあとは 2 tick ずつ進めてから描く
+                val shown = 2f * f
+                for (t in if (f == 0) listOf(0f) else listOf(shown - 1f, shown)) {
+                    ticks = t
+                    step()
+                }
+                val sprite = sprites.getValue(
+                    when {
+                        use != "bow" -> "cooked_beef"
+                        shown < 13f -> "bow_pulling_0"
+                        shown < 18f -> "bow_pulling_1"
+                        else -> "bow_pulling_2"
+                    },
+                )
                 val vanillaHeld = ArrayList<Stage.Solid>()
                 val vanillaQuads = ArrayList<Quad>()
                 val arms = vanillaUseArms(use, crouch, age)
-                for (right in listOf(true, false)) {
-                    val holds = if (use == "shield") !right else right
-                    if (!holds) continue
-                    val item = itemTransform(use, left = !right)
+                val right = use != "shield"
+                val item = itemTransform(use, left = !right)
+                for ((label, driver) in drivers) {
+                    val meshes = stage.meshes(driver, at)
+                    val held = ArrayList<Stage.Solid>()
+                    val heldQuads = ArrayList<Quad>()
                     // アバター: 置き方 · 手の持ち物の座標 · バニラのモデルの大きさに直す倍率
                     if (driver.anchors.hand(driver.skinned.skinner, right, grip)) {
                         val frame = M4(floatArrayOf(grip[3], grip[6], grip[9], grip[0], grip[4], grip[7], grip[10], grip[1], grip[5], grip[8], grip[11], grip[2], 0f, 0f, 0f, 1f))
                         val m = M4().scale(stage.s).mul(frame.m).scale(VANILLA_MODEL_SCALE / stage.s).mul(item.m)
-                        heldItem(use, m, sprites, held, heldQuads)
-                        if (f == 0) println("$name ${if (right) "右" else "左"}手 アバター: 持ち物の原点 ${fmt(M4().scale(stage.s).apply(grip[0], grip[1], grip[2]))} 持ち物の真ん中 ${fmt(m.apply(0.5f, 0.5f, 0.5f))}")
+                        heldItem(use, m, sprite, held, heldQuads)
+                        if (f == 11) println("$name $label ${if (right) "右" else "左"}手: 持ち物の原点 ${fmt(M4().scale(stage.s).apply(grip[0], grip[1], grip[2]))} 持ち物の真ん中 ${fmt(m.apply(0.5f, 0.5f, 0.5f))}")
                     }
-                    // バニラ: 描画の置き方 · 腕の付け根と角度 · ItemInHandLayer の腕の先の座標
-                    val a = arms.angles[if (right) 0 else 1]
-                    val hand = vanillaRoot().translate((if (right) -5f else 5f) / 16f, (2f + if (crouch) 3.2f else 0f) / 16f, 0f).rotZ(deg(a[2])).rotY(deg(a[1])).rotX(deg(a[0]))
-                        .rotX(-90f).rotY(180f).translate((if (right) 1f else -1f) / 16f, 2f / 16f, -10f / 16f)
-                    val m = hand.mul(item.m)
-                    heldItem(use, m, sprites, vanillaHeld, vanillaQuads)
-                    if (f == 0) println("$name ${if (right) "右" else "左"}手 バニラ: 持ち物の原点 ${fmt(hand.apply(0f, 0f, 0f))} 持ち物の真ん中 ${fmt(m.apply(0.5f, 0.5f, 0.5f))}")
+                    if (f == 11) {
+                        val g = driver.skinned.skinner.globals
+                        fun at(b: HumanBone) = driver.avatar.humanoid[b].takeIf { it >= 0 }?.let { fmt(g[it].translation() * stage.s) } ?: "-"
+                        println(
+                            "$name $label: 右肩 ${at(HumanBone.RIGHT_UPPER_ARM)} 右肘 ${at(HumanBone.RIGHT_LOWER_ARM)} 右手首 ${at(HumanBone.RIGHT_HAND)} 左肩 ${at(HumanBone.LEFT_UPPER_ARM)} " +
+                                "左肘 ${at(HumanBone.LEFT_LOWER_ARM)} 左手首 ${at(HumanBone.LEFT_HAND)} 頭 ${at(HumanBone.HEAD)} 左目 ${at(HumanBone.LEFT_EYE)} 右目 ${at(HumanBone.RIGHT_EYE)}",
+                        )
+                    }
+                    for ((view, eye) in views) stage.draw(meshes, held, 0f, eye, target, yAxis, "$name-$view-$label-%02d.png".format(f), heldQuads)
                 }
-                if (f == 0) {
-                    val g = driver.skinned.skinner.globals
-                    fun at(b: HumanBone) = driver.avatar.humanoid[b].takeIf { it >= 0 }?.let { fmt(g[it].translation() * stage.s) } ?: "-"
-                    println("$name アバター: 右肩 ${at(HumanBone.RIGHT_UPPER_ARM)} 右手首 ${at(HumanBone.RIGHT_HAND)} 左肩 ${at(HumanBone.LEFT_UPPER_ARM)} 左手首 ${at(HumanBone.LEFT_HAND)} 頭 ${at(HumanBone.HEAD)}")
-                }
+                // バニラ: 描画の置き方 · 腕の付け根と角度 · ItemInHandLayer の腕の先の座標
+                val a = arms.angles[if (right) 0 else 1]
+                val hand = vanillaRoot().translate((if (right) -5f else 5f) / 16f, (2f + if (crouch) 3.2f else 0f) / 16f, 0f).rotZ(deg(a[2])).rotY(deg(a[1])).rotX(deg(a[0]))
+                    .rotX(-90f).rotY(180f).translate((if (right) 1f else -1f) / 16f, 2f / 16f, -10f / 16f)
+                val m = hand.mul(item.m)
+                heldItem(use, m, sprite, vanillaHeld, vanillaQuads)
+                if (f == 11) println("$name バニラ ${if (right) "右" else "左"}手: 持ち物の原点 ${fmt(hand.apply(0f, 0f, 0f))} 持ち物の真ん中 ${fmt(m.apply(0.5f, 0.5f, 0.5f))}")
                 val vanilla = vanillaPlayer(arms.angles, crouch)
-                for ((view, eye) in views) {
-                    stage.draw(meshes, held, 0f, eye, target, yAxis, "$name-$view-avatar-%02d.png".format(f), heldQuads)
-                    stage.draw(emptyList(), vanilla + vanillaHeld, 0f, eye, target, yAxis, "$name-$view-vanilla-%02d.png".format(f), vanillaQuads)
-                }
-                stage.run(driver, input(), at, 2)
-                age += 2f
+                for ((view, eye) in views) stage.draw(emptyList(), vanilla + vanillaHeld, 0f, eye, target, yAxis, "$name-$view-vanilla-%02d.png".format(f), vanillaQuads)
             }
         }
         println("持ち物を使う絵: ${out.absolutePath}")
@@ -800,8 +830,8 @@ class FirstPersonArmSheetTest {
         }
     }
 
-    /** 持ち物を、持ち物のモデルの空間から世界への変換 [m] で置いて [solids]（盾の板と取っ手・トライデントの柄と穂先）か [quads]（弓・食べ物の絵）に足す */
-    private fun heldItem(use: String, m: M4, sprites: Map<String, List<Quad>>, solids: MutableList<Stage.Solid>, quads: MutableList<Quad>) {
+    /** 持ち物を、持ち物のモデルの空間から世界への変換 [m] で置いて [solids]（盾の板と取っ手・トライデントの柄と穂先）か [quads]（弓・食べ物の絵 [sprite]）に足す */
+    private fun heldItem(use: String, m: M4, sprite: List<Quad>, solids: MutableList<Stage.Solid>, quads: MutableList<Quad>) {
         fun box(x: Float, y: Float, z: Float, dx: Float, dy: Float, dz: Float, top: Int, side: Int) =
             Stage.Solid(List(8) { i -> m.apply((if (i and 1 != 0) x + dx else x) / 16f, (if (i and 2 != 0) y + dy else y) / 16f, (if (i and 4 != 0) z + dz else z) / 16f) }, top, side)
         if (use == "shield") {
@@ -820,7 +850,7 @@ class FirstPersonArmSheetTest {
             return
         }
         val r = rot3(m)
-        for (q in sprites.getValue(if (use == "bow") "bow_pulling_2" else "cooked_beef")) {
+        for (q in sprite) {
             quads += Quad(q.corners.map { m.apply(it.x, it.y, it.z) }, apply3(r, q.normal), q.argb)
         }
     }
