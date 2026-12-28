@@ -14,6 +14,7 @@ import net.reiga7953.keshin.skin.Skinner
 import kotlin.math.PI
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -228,5 +229,87 @@ class HandShapesTest {
         close(Quat.IDENTITY, s.pose[5].r)
         // 右手はグーの手の形を持つが、持っていないので変えない
         close(Quat.IDENTITY, s.pose[10].r)
+    }
+
+    /** 両手に 5 本の指（どれも 3 節。親指は前へ開く）を持ち、手の形を 1 つも持たない T ポーズの人型。手のひらは下、指の初期姿勢の回転はどれも 0 */
+    private fun fingeredAvatar(): Avatar {
+        val specs = ArrayList<TestAvatars.NodeSpec>()
+        val humanoid = HashMap<HumanBone, Int>()
+        fun add(name: String, parent: Int, t: Vec3, bone: HumanBone?): Int {
+            specs += TestAvatars.NodeSpec(name, parent, Transform(t))
+            if (bone != null) humanoid[bone] = specs.size - 1
+            return specs.size - 1
+        }
+        val hips = add("Hips", -1, Vec3(0f, 0.9f, 0f), HumanBone.HIPS)
+        val chest = add("Chest", hips, Vec3(0f, 0.4f, 0f), HumanBone.CHEST)
+        for (left in listOf(true, false)) {
+            val x = if (left) 1f else -1f
+            val p = if (left) "LEFT_" else "RIGHT_"
+            val n = if (left) ".L" else ".R"
+            fun b(name: String) = HumanBone.valueOf(p + name)
+            val upper = add("UpperArm$n", chest, Vec3(0.18f * x, 0.1f, 0f), b("UPPER_ARM"))
+            val lower = add("LowerArm$n", upper, Vec3(0.25f * x, 0f, 0f), b("LOWER_ARM"))
+            val hand = add("Hand$n", lower, Vec3(0.22f * x, 0f, 0f), b("HAND"))
+            for ((finger, z) in listOf("INDEX" to 0.03f, "MIDDLE" to 0.01f, "RING" to -0.01f, "LITTLE" to -0.03f)) {
+                val a = add("${finger}1$n", hand, Vec3(0.08f * x, 0f, z), b("${finger}_PROXIMAL"))
+                val m = add("${finger}2$n", a, Vec3(0.03f * x, 0f, 0f), b("${finger}_INTERMEDIATE"))
+                add("${finger}3$n", m, Vec3(0.025f * x, 0f, 0f), b("${finger}_DISTAL"))
+            }
+            val t1 = add("Thumb1$n", hand, Vec3(0.02f * x, -0.01f, 0.03f), b("THUMB_METACARPAL"))
+            val t2 = add("Thumb2$n", t1, Vec3(0.025f * x, 0f, 0.025f), b("THUMB_PROXIMAL"))
+            add("Thumb3$n", t2, Vec3(0.02f * x, 0f, 0.02f), b("THUMB_DISTAL"))
+        }
+        val mesh = add("Body", -1, Vec3.ZERO, null)
+        val prim = Primitive(0, FloatArray(9), FloatArray(9), FloatArray(6), null, null, null, null, intArrayOf(0, 1, 2), emptyList())
+        return TestAvatars.build("fingers", 1.6f, specs, meshNode = mesh, joints = IntArray(0), primitive = prim, humanoid = humanoid)
+    }
+
+    /**
+     * グーの手の形を持たない手は、指の骨からグーを作る（[FistShape]）。持ち物を持つと、どの指の節も握ったときの向き（手の座標で決めた向き。左手は横を裏返す）になり、
+     * 持っていなければ指は動かさない。一人称の腕にも、作ったグーを渡す
+     */
+    @Test
+    fun handsWithoutAFistMakeOneFromTheFingerBones() {
+        val a = fingeredAvatar()
+        val s = Skinner(a)
+        val rig = HumanoidRig(a, s)
+        val clock = Clock()
+        val hands = HandShapes(a, rig, null, clock::nanos)
+        assertFalse(hands.isEmpty)
+        fun pos(b: HumanBone) = s.globals[a.humanoid[b]].translation()
+        fun settle(holding: Boolean) {
+            hands.setHolding(leftHolding = holding, rightHolding = holding)
+            clock.seconds += 1.0
+            s.resetToRest()
+            hands.apply(s)
+            s.update()
+        }
+        settle(false)
+        assertTrue((pos(HumanBone.LEFT_INDEX_INTERMEDIATE) - pos(HumanBone.LEFT_INDEX_PROXIMAL)).normalized().dot(Vec3(1f, 0f, 0f)) > 0.999f, "持っていなければ指はまっすぐのまま")
+        settle(true)
+        val fingers = listOf("THUMB", "INDEX", "MIDDLE", "RING", "LITTLE")
+        for (left in listOf(true, false)) {
+            val frame = assertNotNull(FistShape.handFrame(rig, left))
+            assertTrue(frame.second.dot(Vec3(0f, -1f, 0f)) > 0.999f, "手のひらは下: ${frame.second}")
+            val p = if (left) "LEFT_" else "RIGHT_"
+            for ((f, name) in fingers.withIndex()) {
+                val chain = if (f == 0) listOf("THUMB_METACARPAL", "THUMB_PROXIMAL", "THUMB_DISTAL") else listOf("${name}_PROXIMAL", "${name}_INTERMEDIATE", "${name}_DISTAL")
+                for (j in 0..1) {
+                    val dir = (pos(HumanBone.valueOf(p + chain[j + 1])) - pos(HumanBone.valueOf(p + chain[j]))).normalized()
+                    val aim = FistShape.aim(frame, f, j)
+                    assertTrue((dir - aim).length() < 1e-3f, "$p${chain[j]}: $dir / $aim")
+                }
+            }
+        }
+        // 左右の手は鏡写し
+        val leftFrame = FistShape.handFrame(rig, left = true)!!
+        val rightFrame = FistShape.handFrame(rig, left = false)!!
+        for (f in fingers.indices) for (j in 0..2) {
+            val l = FistShape.aim(leftFrame, f, j)
+            val r = FistShape.aim(rightFrame, f, j)
+            assertTrue((l - Vec3(-r.x, r.y, r.z)).length() < 1e-4f, "$f $j: $l / $r")
+        }
+        assertNotNull(hands.firstPersonFingers(rightHand = true))
+        assertNotNull(hands.firstPersonFist(rightHand = true))
     }
 }

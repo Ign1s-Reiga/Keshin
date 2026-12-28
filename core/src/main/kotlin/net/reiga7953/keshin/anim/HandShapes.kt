@@ -13,8 +13,9 @@ import net.reiga7953.keshin.skin.Skinner
  * - 三人称（[apply]）: 体のモーションとエモートの後に、その手の指の骨のローカルの回転を手の形にする。手の形はこのアバターに当てて取り出した回転なので、そのまま置く
  * - ジェスチャーが変わったら（[set]）、そのときの指の回転から [FADE] 秒で次の手の形へ寄せる（VRChat の Gesture レイヤーの切り替えと同じ長さ）
  * - 手の形が無いジェスチャーでは、指は体のモーションのまま。手の形を 1 つも持たない手は何も変えない
- * - 持ち物を持っている手（[setHolding]）は、ジェスチャーが 0（なし）なら「グー」（ジェスチャー 1）の手の形にする。その手の形が無ければ何もしない。
+ * - 持ち物を持っている手（[setHolding]）は、ジェスチャーが 0（なし）なら「グー」（ジェスチャー 1）の手の形にする。
  *   ジェスチャーそのもの（[leftGesture]・[rightGesture]。表情に使う）は変えない
+ * - グーの手の形を持たない手（VRM のアバターなど）は、指の骨の T ポーズの位置からグーを作る（[FistShape]）。手・人差し指・中指・小指の付け根の骨が無ければ作らない
  * - 一人称の腕（[FirstPersonArm]）には、同じ寄せ方で T ポーズを基準にした回転を渡す（[firstPersonFingers]）。手の形が無ければ待機のモーション [idle] の最初の姿勢。
  *   一人称では、ジェスチャー 0（なし）のときもグー（ジェスチャー 1）の手の形にする（その手の形があれば）。叩くときに握る指（[firstPersonFist]）も渡す
  * - 寄せる時間は [clock]（ナノ秒）で測る。一人称のときは三人称の姿勢を計算しないので、フレームの経過時間ではなく時刻で決める
@@ -92,6 +93,13 @@ class HandShapes(private val avatar: Avatar, rig: HumanoidRig, private val idle:
             val norm = AvatarMotionTrack.of(motion, avatar.motions.fps, MotionSlot.IDLE, rig)
             side.local[g] = Array(side.bones.size) { k -> motion.rotations[side.bones[k].ordinal]?.let { Quat(it[0], it[1], it[2], it[3]).normalized() } }
             side.normalized[g] = Array(side.bones.size) { k -> if (motion.rotations[side.bones[k].ordinal] == null) null else norm.rotation(side.bones[k], 0f) }
+        }
+        // グーの手の形を持たない手は、指の骨から作る
+        for (side in sides) {
+            if (side.local[FIST] != null || side.bones.isEmpty()) continue
+            val fist = FistShape.make(rig, side.left, side.bones) ?: continue
+            side.local[FIST] = fist.local
+            side.normalized[FIST] = fist.normalized
         }
     }
 

@@ -167,6 +167,17 @@ class HumanoidRig(private val avatar: Avatar, private val skinner: Skinner) {
     }
 
     /**
+     * Humanoid の親の骨（ノードの親をたどって最初に見つかる骨）を T ポーズのままにして、[bone] を親に対してモデル空間で [rel] だけ回したときの、
+     * [bone] のノードのローカルの回転（[poseNormalized] で親の骨の回転を 1 にしたもの）。アバターに無い骨は null
+     */
+    fun localFromRelative(bone: HumanBone, rel: Quat): Quat? {
+        val i = humanIndex[bone] ?: return null
+        val p = nodes[i].parent
+        val parentT = if (p < 0) Quat.IDENTITY else tposeGlobalRot[p]
+        return (parentT.conjugate() * rel * tposeGlobalRot[i]).normalized()
+    }
+
+    /**
      * 正規化した回転で Humanoid ボーンを置く。[world] は [HumanBone] の番号ごとの、T ポーズからモデル空間でどれだけ回ったか。
      * 骨のモデル空間の回転は world × T ポーズの回転になる。アバターに無い骨の値は使わない
      * （その回転は、子の骨の world に入っているものとして扱う）。Humanoid でないノードはローカルの姿勢を変えない。
