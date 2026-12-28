@@ -1,0 +1,366 @@
+package net.reiga7953.keshin.anim
+
+import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.math.Quat
+import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.scale.HeightScale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** 三人称で物を使っている腕の形の種類。Mod が、バニラの腕の形（盾・弓）と持ち物の使い方（食べる・飲む）から決める（[MotionInput.use]） */
+enum class ArmUse {
+    /** 盾を構える（バニラの BLOCK）。持つ腕だけ */
+    BLOCK,
+
+    /** 弓を引く（バニラの BOW_AND_ARROW）。弓を持つ腕を視線の向きへ伸ばし、反対の手で弦を引く */
+    BOW,
+
+    /** 食べる・飲む（バニラは三人称の腕の形を持たない）。持つ手を口へ運び、小刻みに揺らす */
+    EAT,
+}
+
+/**
+ * 物を使っている腕を、アバターの体つきに合わせて置く（設計書「物を使う腕」）。[MotionPlayer] が、モーションで置いた姿勢の上に重ねる。
+ *
+ * バニラの腕は肩から手の先までまっすぐな 1 本の箱で、物を使うあいだは腕の角度だけを決める。アバターの腕にその角度をそのまま使うと、肘が伸びきり、
+ * 肩幅に対して腕の長いアバターでは盾の手が反対の肩の前へ出て、弓は両腕が顔の前で交わる。しゃがむとバニラは腕を 0.4 ラジアン前へ出すので、弓が下を向く。
+ * ここでは持ち物の向き（手の持ち物の座標の軸。[ItemAnchors]）をバニラと同じにし、手の位置はアバターの肩と顔から決めて、肘を曲げて届かせる。
+ *
+ * - 盾: 拳を胸の前に置き、上腕は体の横から少し前へ下ろして肘を曲げる。持ち物の向きはバニラの BLOCK の腕のもの。
+ *   視線の上下・左右（バニラと同じく上へ 80°・下へ 25°・左右へ 30° まで）で、肩を中心に腕ごと回す
+ * - 弓: 胸を引く手の側へひねり（[BOW_TWIST]。弓を持つ肩が前へ出る）、弓の絵の矢が視線の向きに頬の横（[ANCHOR]）を通るよう弓を持つ手を置き（肘はほぼ伸ばす）、
+ *   引く手を矢筈（矢の後ろの端）に置く。
+ *   引く手は、使い始めから弓の絵が引ききる（18 tick）まで、絵の弦の位置に合わせて下げる。肘は肩の高さで外へ張り、手首は前腕にまっすぐ揃える。
+ *   持ち物の向きはバニラの BOW_AND_ARROW の弓の腕のもの（しゃがんだ分は入れない）を、矢がちょうど視線の向きになるよう少し回したもの
+ * - 食べる: 食べ物の真ん中を口の前に置く。食べ物の絵は縦にして体の前後に向け（正面からは縁だけが見え、顔を隠さない）、手の甲を前へ向けて持つ。
+ *   使い始めから [EAT_BOB_DELAY] tick たつと、バニラの一人称と同じ周期（4 tick）で小刻みに上下させる
+ *
+ * 位置は、腕の骨の長さと、モーションで置いた姿勢での肩・頭・目の骨の位置（[HumanoidRig.posedPositions]）から決めるので、体つきの違うアバターでも同じ形になる。
+ * 持ち物の大きさはバニラと同じ（アバターの大きさに合わせない）なので、持ち物の点（弓の矢筈・食べ物の真ん中）は、持ち物の 1 ブロックの長さ（[MotionInput.itemScale]）で直す
+ */
+class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
+    /** 片方の腕の骨と長さ、T ポーズでの手の持ち物の座標、手の下の指の骨（親が先の順） */
+    private class Arm(
+        val right: Boolean,
+        val upper: HumanBone,
+        val lower: HumanBone,
+        val hand: HumanBone,
+        val upperLength: Float,
+        val lowerLength: Float,
+        val rest: ItemAnchors.Rest,
+        val fingers: List<HumanBone>,
+    ) {
+        /** 肩から持ち物の座標の原点までの、腕を伸ばしたときの長さ */
+        val reach = upperLength + lowerLength + rest.offset.length()
+
+        /** T ポーズの腕の向き（右腕は −X、左腕は +X）。体の外向きでもある */
+        val out = if (right) Vec3(-1f, 0f, 0f) else Vec3(1f, 0f, 0f)
+    }
+
+    /**
+     * 顔（モーションで置いた姿勢）。[head] は頭の骨の付け根、[height] は頭の骨の付け根から目までの顔の上への長さ、[turn] は頭の骨が T ポーズからモデル空間で回った分。
+     * 目の骨は目玉の真ん中（顔の奥）にあるので、顔の前の面の見当にも目の高さを使う
+     */
+    private class Face(val head: Vec3, val height: Float, val turn: Quat) {
+        /** 頭の骨の付け根から、顔の上へ [up]、前へ [ahead]、横（+X がアバターの左）へ [side]（どれも目の高さを 1 とする）の所 */
+        fun at(up: Float, ahead: Float, side: Float): Vec3 = head + turn.rotate(Vec3(side, up, ahead) * height)
+    }
+
+    private val rightArm = arm(anchors, right = true)
+    private val leftArm = arm(anchors, right = false)
+    private val pos = arrayOfNulls<Vec3>(HumanBone.entries.size)
+    private var hipsNow = Vec3.ZERO
+
+    /** [bend] が出した上腕・前腕・手のモデル空間の回転（T ポーズが基準） */
+    private val solved = Array(3) { Quat.IDENTITY }
+
+    /**
+     * [world]（[HumanBone] の番号ごとの、T ポーズからモデル空間で回った分。腰は [hips] だけずらす）の腕を、[use] の形へ [weight]（0..1）の割合だけ寄せる。
+     * [right] は使っている持ち物を持つのが右手か、[ticks] は使い始めてからの tick、[yawDeg]・[pitchDeg] は体に対する頭の左右と上下（[MotionInput.headYawDeg]・
+     * [MotionInput.headPitchDeg]）、[itemScale] は持ち物の 1 ブロックのモデルの中での長さ（0 以下なら頭の高さから見積もる）。
+     * 動かした手の下の指は、[local]（親に対する回転）で手について動かす
+     */
+    fun apply(world: Array<Quat>, local: Array<Quat>, hips: Vec3, use: ArmUse, right: Boolean, ticks: Float, yawDeg: Float, pitchDeg: Float, itemScale: Float, weight: Float) {
+        val w = weight.coerceIn(0f, 1f)
+        if (w <= 0f) return
+        hipsNow = hips
+        rig.posedPositions(world, hips, pos)
+        val k = if (itemScale > 0f) itemScale else (rig.tposePosition(HumanBone.HEAD)?.y ?: 0f) * EYE_PER_HEAD * VANILLA_MODEL_SCALE / HeightScale.VANILLA_EYE_M
+        val yaw = yawDeg * TO_RAD
+        val pitch = pitchDeg * TO_RAD
+        val holding = if (right) rightArm else leftArm
+        when (use) {
+            ArmUse.BLOCK -> holding?.let { block(it, yaw, pitch, world, local, w) }
+            ArmUse.BOW -> holding?.let { bow(it, if (right) leftArm else rightArm, ticks, yaw, pitch, k, world, local, w) }
+            ArmUse.EAT -> holding?.let { eat(it, ticks, k, world, local, w) }
+        }
+    }
+
+    private fun block(arm: Arm, yaw: Float, pitch: Float, world: Array<Quat>, local: Array<Quat>, w: Float) {
+        val s = pos[arm.upper.ordinal] ?: return
+        val look = Quat.axisAngle(Y, yaw.coerceIn(-BLOCK_YAW, BLOCK_YAW)) * Quat.axisAngle(X, pitch.coerceIn(-BLOCK_PITCH_UP, BLOCK_PITCH_DOWN))
+        // バニラの BLOCK の腕（前へ 54° 上げ、内へ 30° 向ける）の持ち物の座標
+        val frame = (look * Quat.axisAngle(Y, if (arm.right) BLOCK_INWARD else -BLOCK_INWARD) * Quat.axisAngle(X, -BLOCK_RAISE) * HANGING).normalized()
+        val fist = s + look.rotate(arm.out * (BLOCK_FIST.x * arm.reach) + Vec3(0f, BLOCK_FIST.y * arm.reach, BLOCK_FIST.z * arm.reach))
+        val hint = look.rotate(arm.out * BLOCK_ELBOW.x + Vec3(0f, BLOCK_ELBOW.y, BLOCK_ELBOW.z))
+        place(arm, s, fist, frame, hint, world, local, w)
+    }
+
+    private fun bow(bowArm: Arm, drawArm: Arm?, ticks: Float, yaw: Float, pitch: Float, k: Float, world: Array<Quat>, local: Array<Quat>, w: Float) {
+        // 弓を持つ肩を前へ出すよう、胸を引く手の側へひねる（頭の向きは変えない）。骨の位置が変わるので測り直す
+        twist(world, if (bowArm.right) BOW_TWIST * w else -BOW_TWIST * w)
+        rig.posedPositions(world, hipsNow, pos)
+        val s = pos[bowArm.upper.ordinal] ?: return
+        val face = face(world, k) ?: return
+        val turn = Quat.axisAngle(Y, yaw.coerceIn(-BOW_YAW, BOW_YAW))
+        val look = turn * Quat.axisAngle(X, pitch.coerceIn(-BOW_PITCH, BOW_PITCH))
+        val aim = look.rotate(Z)
+        // バニラの BOW_AND_ARROW の弓の腕（視線の向きへまっすぐ上げる）の持ち物の座標を、弓の絵の矢がちょうど視線の向きになるよう回す
+        val raw = look * Quat.axisAngle(X, (-PI / 2).toFloat()) * HANGING
+        val frame = (Quat.fromTo(raw.rotate(BOW_ARROW), aim) * raw).normalized()
+        // 矢は頬の横（引く手の側）を通る。弓を持つ手は、その線から拳の原点へのずれだけ離した線の上で、肩から腕の長さの BOW_REACH 倍の所
+        val drawOut = drawArm?.out ?: -bowArm.out
+        val anchor = face.at(ANCHOR.y, ANCHOR.z, ANCHOR.x * drawOut.x)
+        val nock = frame.rotate(BOW_NOCK[2]) * k
+        val c = anchor - (nock - aim * nock.dot(aim)) - s
+        val r = BOW_REACH * bowArm.reach
+        val b = aim.dot(c)
+        val disc = b * b - c.dot(c) + r * r
+        val t = -b + if (disc > 0f) sqrt(disc) else 0f
+        val grip = s + c + aim * t
+        val bowHint = turn.rotate(bowArm.out * BOW_ELBOW.x + Vec3(0f, BOW_ELBOW.y, BOW_ELBOW.z))
+        place(bowArm, s, grip, frame, bowHint, world, local, w)
+        if (drawArm != null) draw(drawArm, grip, frame, ticks, k, aim, turn, world, local, w)
+    }
+
+    /** 弦を引く手。拳の原点を、弓の絵の今の矢筈（[ticks] から。絵は 13・18 tick で切り替わる）に置く */
+    private fun draw(arm: Arm, grip: Vec3, frame: Quat, ticks: Float, k: Float, aim: Vec3, turn: Quat, world: Array<Quat>, local: Array<Quat>, w: Float) {
+        val s = pos[arm.upper.ordinal] ?: return
+        val at = when {
+            ticks <= 0f -> BOW_NOCK[0]
+            ticks < BOW_PULL_1 -> BOW_NOCK[0] + (BOW_NOCK[1] - BOW_NOCK[0]) * (ticks / BOW_PULL_1)
+            ticks < BOW_PULL_2 -> BOW_NOCK[1] + (BOW_NOCK[2] - BOW_NOCK[1]) * ((ticks - BOW_PULL_1) / (BOW_PULL_2 - BOW_PULL_1))
+            else -> BOW_NOCK[2]
+        }
+        val nock = grip + frame.rotate(at) * k
+        val out = turn.rotate(arm.out)
+        val hint = out * DRAW_ELBOW.x + Vec3(0f, DRAW_ELBOW.y, 0f) + aim * DRAW_ELBOW.z
+        // 手首を前腕にまっすぐ揃える。前腕の向きは腕を曲げてみないと決まらないので、肘の見当から始めて 2 回曲げ直す
+        var along = (nock - (s + out * (arm.upperLength * 0.7f))).normalized()
+        repeat(2) {
+            val hand = handAlong(arm, along)
+            bend(arm, s, nock - hand.rotate(arm.rest.offset), hint, hand)
+            along = solved[1].rotate(arm.out)
+        }
+        blend(arm, world, local, w)
+    }
+
+    private fun eat(arm: Arm, ticks: Float, k: Float, world: Array<Quat>, local: Array<Quat>, w: Float) {
+        val s = pos[arm.upper.ordinal] ?: return
+        val face = face(world, k) ?: return
+        // 指を体の内へ向け、親指を上（顔の側へ少し倒す）へ向けて、食べ物の絵を縦に体の前後へ向ける
+        val inward = face.turn.rotate(-arm.out)
+        val thumb = face.turn.rotate(Vec3(0f, cos(EAT_TILT), -sin(EAT_TILT)))
+        val frame = ItemAnchors.basis(inward.cross(thumb), thumb, -inward)
+        val bob = if (ticks >= EAT_BOB_DELAY) abs(cos(ticks * PI.toFloat() / 4f)) * EAT_BOB * k else 0f
+        val food = face.at(MOUTH.y, MOUTH.z, 0f) + face.turn.rotate(Vec3(0f, EAT_FOOD.y + bob, EAT_FOOD.z) * k)
+        val fist = food - frame.rotate(FOOD_CENTER) * k
+        val hint = face.turn.rotate(arm.out * EAT_ELBOW.x + Vec3(0f, 0f, EAT_ELBOW.z)) + Vec3(0f, EAT_ELBOW.y, 0f)
+        place(arm, s, fist, frame, hint, world, local, w)
+    }
+
+    /** 今の姿勢の顔。目の高さは、目の骨が両方あればその真ん中まで、無ければ持ち物の大きさ [k] から出した目の高さまで。頭の骨が無ければ null */
+    private fun face(world: Array<Quat>, k: Float): Face? {
+        val head = pos[HumanBone.HEAD.ordinal] ?: return null
+        val turn = world[HumanBone.HEAD.ordinal]
+        val l = pos[HumanBone.LEFT_EYE.ordinal]
+        val r = pos[HumanBone.RIGHT_EYE.ordinal]
+        val height = if (l != null && r != null) ((l + r) * 0.5f - head).dot(turn.rotate(Y)) else k * HeightScale.VANILLA_EYE_M / VANILLA_MODEL_SCALE - (rig.tposePosition(HumanBone.HEAD)?.y ?: 0f)
+        return Face(head, height.coerceAtLeast(1e-3f), turn)
+    }
+
+    /**
+     * 胴を体の縦の軸のまわりに [angle]（ラジアン。正でアバターの左へ）ひねる。背骨・胸・上の胸で 1/3 ずつ回し、首で半分戻して、頭（とその下の骨）はモデル空間の向きを変えない。
+     * 腕と肩は上の胸について回る
+     */
+    private fun twist(world: Array<Quat>, angle: Float) {
+        if (abs(angle) < 1e-5f) return
+        for (bone in HumanBone.entries) {
+            val share = TWIST_SHARE[bone.ordinal]
+            if (share != 0f) world[bone.ordinal] = (Quat.axisAngle(Y, angle * share) * world[bone.ordinal]).normalized()
+        }
+    }
+
+    /** 拳の原点を [fist]、持ち物の座標の軸を [frame] にするよう腕を曲げ、[world] の腕の骨をその割合 [w] だけ寄せる */
+    private fun place(arm: Arm, shoulder: Vec3, fist: Vec3, frame: Quat, hint: Vec3, world: Array<Quat>, local: Array<Quat>, w: Float) {
+        val hand = (frame * arm.rest.frame.conjugate()).normalized()
+        bend(arm, shoulder, fist - hand.rotate(arm.rest.offset), hint, hand)
+        blend(arm, world, local, w)
+    }
+
+    /** 指を [along] へ向け、親指を上へ向けた手の骨の回転（T ポーズが基準のモデル空間） */
+    private fun handAlong(arm: Arm, along: Vec3): Quat {
+        val thumb = perpendicular(Y, along)
+        return (ItemAnchors.basis(along.cross(thumb), thumb, -along) * arm.rest.frame.conjugate()).normalized()
+    }
+
+    /**
+     * 手首を [wrist] へ届かせる上腕と前腕、手の骨を [hand] にする回転（T ポーズが基準のモデル空間）を [solved] に入れる。肘は肩と手首を結ぶ線から [hint] の側へ出す。
+     * T ポーズの腕は外（±X）へ伸び、肘で前（+Z）へ曲がる（[FirstPersonArm] と同じ）。手の骨の回転のうち前腕の軸のまわりのひねりは、前腕に回す
+     */
+    private fun bend(arm: Arm, s: Vec3, wrist: Vec3, hint: Vec3, hand: Quat) {
+        val a = arm.upperLength
+        val b = arm.lowerLength
+        val toward = wrist - s
+        val u = if (toward.length() > 1e-5f) toward.normalized() else Vec3(0f, -1f, 0f)
+        val d = toward.length().coerceIn(abs(a - b) + 1e-4f, a + b - 1e-4f)
+        val along = (a * a - b * b + d * d) / (2f * d)
+        val off = sqrt((a * a - along * along).coerceAtLeast(0f))
+        val h = perpendicular(hint, u)
+        val e = s + u * along + h * off
+        val d1 = (e - s).normalized()
+        val d2 = (s + u * d - e).normalized()
+        // 前腕が曲がっていく向き（上腕に直交）。腕がまっすぐでも決まるよう、肘を出した向きの反対から取る
+        val toward2 = perpendicular(-h, d1)
+        val theta = acos(d1.dot(d2).coerceIn(-1f, 1f))
+        val upper = if (arm.right) ItemAnchors.basis(-d1, d1.cross(toward2), toward2) else ItemAnchors.basis(d1, toward2.cross(d1), toward2)
+        val lower = (upper * Quat.axisAngle(Y, if (arm.right) theta else -theta)).normalized()
+        val q = (lower.conjugate() * hand).normalized()
+        val twist = Quat(q.x, 0f, 0f, q.w).normalized()
+        solved[0] = upper
+        solved[1] = (lower * twist).normalized()
+        solved[2] = hand
+    }
+
+    /** [solved] の上腕・前腕・手を [world] へ [w] の割合だけ寄せ、指を手について動かす */
+    private fun blend(arm: Arm, world: Array<Quat>, local: Array<Quat>, w: Float) {
+        for ((i, bone) in listOf(arm.upper, arm.lower, arm.hand).withIndex()) {
+            val o = bone.ordinal
+            world[o] = if (w >= 1f) solved[i] else Quat.slerp(world[o], solved[i], w).normalized()
+        }
+        for (f in arm.fingers) world[f.ordinal] = (world[HumanBone.PARENT[f]!!.ordinal] * local[f.ordinal]).normalized()
+    }
+
+    private fun arm(anchors: ItemAnchors, right: Boolean): Arm? {
+        val upper = if (right) HumanBone.RIGHT_UPPER_ARM else HumanBone.LEFT_UPPER_ARM
+        val lower = if (right) HumanBone.RIGHT_LOWER_ARM else HumanBone.LEFT_LOWER_ARM
+        val hand = if (right) HumanBone.RIGHT_HAND else HumanBone.LEFT_HAND
+        val s = rig.tposePosition(upper) ?: return null
+        val e = rig.tposePosition(lower) ?: return null
+        val h = rig.tposePosition(hand) ?: return null
+        val rest = anchors.tposeHand(right) ?: return null
+        val fingers = HumanBone.entries.filter { b -> b != hand && generateSequence(b) { HumanBone.PARENT[it] }.any { it == hand } }
+        return Arm(right, upper, lower, hand, (e - s).length(), (h - e).length(), rest, fingers)
+    }
+
+    internal companion object {
+        val X = Vec3(1f, 0f, 0f)
+        val Y = Vec3(0f, 1f, 0f)
+        val Z = Vec3(0f, 0f, 1f)
+        val TO_RAD = (PI / 180.0).toFloat()
+
+        /** バニラのプレイヤーのモデルの大きさ（AvatarRenderer.scale） */
+        const val VANILLA_MODEL_SCALE = 0.9375f
+
+        /** 持ち物の大きさが分からないときに、目の高さを頭の骨の高さの何倍と見積もるか */
+        const val EYE_PER_HEAD = 1.06f
+
+        /** バニラの腕を下ろしたとき（角度 0）の手の持ち物の座標の軸（x: 右、y: 前、z: 上） */
+        val HANGING: Quat = ItemAnchors.basis(Vec3(-1f, 0f, 0f), Vec3(0f, 0f, 1f), Vec3(0f, 1f, 0f))
+
+        /** 盾を構える腕を前へ上げる角度・内へ向ける角度（バニラの BLOCK の腕の xRot と yRot。ラジアン） */
+        const val BLOCK_RAISE = 0.9424779f
+        val BLOCK_INWARD = (30.0 * PI / 180.0).toFloat()
+
+        /** 盾が視線について回る範囲（バニラと同じ。上へ 80°・下へ 25°・左右へ 30°） */
+        val BLOCK_PITCH_UP = (80.0 * PI / 180.0).toFloat()
+        val BLOCK_PITCH_DOWN = (25.0 * PI / 180.0).toFloat()
+        val BLOCK_YAW = (30.0 * PI / 180.0).toFloat()
+
+        /** 盾の拳の原点の、肩からの位置（腕の長さを 1 として、x は外、y は上、z は前） */
+        val BLOCK_FIST = Vec3(-0.05f, -0.5f, 0.55f)
+
+        /** 盾の腕の肘を出す向き（x は外、y は上、z は前） */
+        val BLOCK_ELBOW = Vec3(0.8f, -1f, -0.2f)
+
+        /** 弓が視線について回る範囲（左右・上下） */
+        val BOW_YAW = (60.0 * PI / 180.0).toFloat()
+        val BOW_PITCH = (80.0 * PI / 180.0).toFloat()
+
+        /** 弓を持つ腕を伸ばす長さ（肩から拳の原点まで。腕を伸ばしたときの長さに対する割合） */
+        const val BOW_REACH = 0.93f
+
+        /** 弓を引くとき、胸を引く手の側へひねる角度（ラジアン） */
+        val BOW_TWIST = (25.0 * PI / 180.0).toFloat()
+
+        /** 胴をひねるとき（[twist]）の骨ごとの回し方の割合。背骨 1/3・胸 2/3・上の胸とその下の肩と腕 1・首 1/2・頭とその下 0 */
+        val TWIST_SHARE = FloatArray(HumanBone.entries.size) { i ->
+            val bone = HumanBone.entries[i]
+            val chain = generateSequence(bone) { HumanBone.PARENT[it] }.toList()
+            when {
+                HumanBone.HEAD in chain -> 0f
+                bone == HumanBone.NECK -> 0.5f
+                HumanBone.UPPER_CHEST in chain -> 1f
+                bone == HumanBone.CHEST -> 2f / 3f
+                bone == HumanBone.SPINE -> 1f / 3f
+                else -> 0f
+            }
+        }
+
+        /** 弓を持つ腕の肘を出す向き（x は外、y は上、z は前） */
+        val BOW_ELBOW = Vec3(1f, -1f, 0f)
+
+        /** 弦を引く腕の肘を出す向き（x は外、y は上、z は視線の向き） */
+        val DRAW_ELBOW = Vec3(1f, 0.15f, -0.7f)
+
+        /**
+         * 弓の絵の矢の向きと、矢筈（矢の後ろの端と弦が交わる所。bow_pulling_0・1・2 の絵の (10.5, 10.5)・(11.5, 11.5)・(12.5, 12) ピクセル）の、手の持ち物の座標での位置
+         * （ブロック。bow の thirdperson_righthand の置き方を通したもの。x: 右、y: 親指、z: 肘の側）
+         */
+        val BOW_ARROW = Vec3(0.0105f, 0.1149f, -0.9933f)
+        val BOW_NOCK = arrayOf(Vec3(-0.0655f, -0.1426f, 0.3543f), Vec3(-0.0667f, -0.1496f, 0.4335f), Vec3(-0.0711f, -0.1354f, 0.4947f))
+
+        /** 弓の絵が bow_pulling_1・bow_pulling_2 になる、使い始めからの tick（items/bow.json の use_duration × 0.05 が 0.65・0.9） */
+        const val BOW_PULL_1 = 13f
+        const val BOW_PULL_2 = 18f
+
+        /**
+         * 矢が通る頬の横の点（[Face.at] の、x は引く手の側への横、y は上、z は前）。持ち物の大きさに比べて腕の短いアバターでは、矢筈がこの点より後ろ（耳の横）まで来るので、
+         * 矢は頭の横の面を通す
+         */
+        val ANCHOR = Vec3(1.4f, 0f, 1.2f)
+
+        /** 口（[Face.at] の、y は上、z は前） */
+        val MOUTH = Vec3(0f, 0.3f, 1.6f)
+
+        /** 食べ物の絵の真ん中の、手の持ち物の座標での位置（ブロック。item/generated の thirdperson_righthand の置き方を通したもの） */
+        val FOOD_CENTER = Vec3(0f, 0.1875f, 0.0625f)
+
+        /** 食べ物の真ん中の、口からの位置（ブロック。y は顔の上、z は前）。絵の上の後ろの角が口に来る */
+        val EAT_FOOD = Vec3(0f, -0.16f, 0.24f)
+
+        /** 食べ物を持つ手の親指を、上から顔の側へ倒す角度（ラジアン） */
+        val EAT_TILT = (35.0 * PI / 180.0).toFloat()
+
+        /** 食べる手を揺らし始める、使い始めからの tick（バニラの一人称と同じく、32 tick の 2 割） */
+        const val EAT_BOB_DELAY = 6.4f
+
+        /** 食べる手を揺らす高さ（ブロック） */
+        const val EAT_BOB = 0.07f
+
+        /** 食べる腕の肘を出す向き（x は外、y は上、z は前） */
+        val EAT_ELBOW = Vec3(0.7f, -1f, -0.3f)
+
+        /** [v] の [axis]（長さ 1）に直交する成分の向き。平行なら、ほかの軸から取る */
+        fun perpendicular(v: Vec3, axis: Vec3): Vec3 {
+            val p = v - axis * v.dot(axis)
+            if (p.length() > 1e-5f) return p.normalized()
+            val other = if (abs(axis.y) < 0.9f) Y else X
+            return (other - axis * other.dot(axis)).normalized()
+        }
+    }
+}

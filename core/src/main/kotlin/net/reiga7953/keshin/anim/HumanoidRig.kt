@@ -125,6 +125,23 @@ class HumanoidRig(private val avatar: Avatar, private val skinner: Skinner) {
     fun tposeRotation(bone: HumanBone): Quat? = humanIndex[bone]?.let { tposeGlobalRot[it] }
 
     /**
+     * [poseNormalized] で [world] に置き、腰を [hips] だけずらした（[offsetHips]）ときの、Humanoid の骨の付け根の位置（モデル空間）を [out] に入れる
+     * （[HumanBone] の番号ごと。アバターに無い骨は null）。骨のあいだの長さと向きは T ポーズのものを、親の骨の回り方で回す。
+     * 姿勢を置く前に骨の位置が要るとき（物を使う腕の形。[ItemUsePose]）に使う
+     */
+    fun posedPositions(world: Array<Quat>, hips: Vec3, out: Array<Vec3?>) {
+        out.fill(null)
+        for (b in placed) {
+            val p = b.humanParent
+            out[b.bone.ordinal] = if (p == null) {
+                tposeGlobalPos[b.node] + if (b.bone == HumanBone.HIPS) hips else Vec3.ZERO
+            } else {
+                out[p.ordinal]!! + world[p.ordinal].rotate(tposeGlobalPos[b.node] - tposeGlobalPos[humanIndex.getValue(p)])
+            }
+        }
+    }
+
+    /**
      * 骨のローカルの回転 [local]（[HumanBone] の番号ごと。null の骨と Humanoid でないノードは初期姿勢のまま）で置いたときの、
      * T ポーズを基準にしたモデル空間の回転（骨のモデル空間の回転 = これ × T ポーズの回転）を [out] に入れる。アバターに無い骨は null。
      * [poseNormalized] の逆で、アバター自身のモーションを直すのに使う

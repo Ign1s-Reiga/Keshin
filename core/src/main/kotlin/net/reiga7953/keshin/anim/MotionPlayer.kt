@@ -76,6 +76,17 @@ data class MotionInput(
     /** 右手・左手に持ち物を持っている（ジェスチャーなしの手をグーにする。[HandShapes.setHolding]） */
     val holdingRight: Boolean = false,
     val holdingLeft: Boolean = false,
+    /** 物を使っている腕の形（盾を構える・弓を引く・食べる）。null なら使っていない。モーションの腕の上に重ねる（[ItemUsePose]） */
+    val use: ArmUse? = null,
+    /** 使っている持ち物を持つのが右手か */
+    val useRight: Boolean = true,
+    /** 使い始めてからの時間（tick。小数を含む）。弓を引く手と、食べる手の揺れに使う */
+    val useTicks: Float = 0f,
+    /**
+     * 持ち物の 1 ブロックの、アバターのモデルの中での長さ（m）。持ち物はバニラのプレイヤーの大きさで描くので、持ち物の点（弓の矢筈・食べ物の真ん中）を手へ寄せるのに使う。
+     * 0 以下なら頭の高さから見積もる
+     */
+    val itemScale: Float = 0f,
     /** バニラのモデルが決めた腕と脚の角度。null の手足はモーションのまま（[LimbAngles]） */
     val rightArm: LimbAngles? = null,
     val leftArm: LimbAngles? = null,
@@ -104,15 +115,18 @@ class LimbAngles(val xRot: Float, val yRot: Float, val zRot: Float, val weight: 
  * 3. 歩く・走るの位相を、バニラの脚の振りの進みで進める
  * 4. 骨ごとに、重みで回転と腰のずれを混ぜる
  * 5. 親から順にモデル空間の回転にし、頭の向きと攻撃・使用の腕振りを重ねる。バニラの手足の角度（[LimbAngles]）があれば、その手足をそこへ寄せる
+ * 6. 物を使っていれば、その腕を物を使う形（[ItemUsePose]。[anchors] があるときだけ）へ寄せる
  */
 class MotionPlayer(
     private val skinner: Skinner,
     private val rig: HumanoidRig,
     private val library: MotionLibrary = MotionLibrary.builtIn,
+    anchors: ItemAnchors? = null,
 ) {
     private val slots = MotionSlot.entries
     private val weights = FloatArray(slots.size)
     private val targets = FloatArray(slots.size)
+    private val usePose = anchors?.let { ItemUsePose(rig, it) }
 
     /** cycle でないモーションの再生位置（秒） */
     private val times = FloatArray(slots.size)
@@ -139,6 +153,12 @@ class MotionPlayer(
     /** なめらかにした、滑空で曲がっている向きと強さ（[MotionInput.glideTurn]。時定数 [GLIDE_TURN_TIME]） */
     private var glideTurn = 0f
 
+    /** 物を使う腕の形の重み（時定数 [USE_TIME] で 0..1 を行き来する）と、最後に使っていた形・手・使い始めてからの時間（使い終わって戻るあいだも使う） */
+    private var useWeight = 0f
+    private var use: ArmUse? = null
+    private var useRight = true
+    private var useTicks = 0f
+
     private val local = Array(HumanBone.entries.size) { Quat.IDENTITY }
     private val world = Array(HumanBone.entries.size) { Quat.IDENTITY }
     private val sample = FloatArray(3)
@@ -149,10 +169,25 @@ class MotionPlayer(
         updateAir(input, dt)
         waterTime = if (input.inWater && !input.onGround) waterTime + dt.coerceAtLeast(0f) else 0f
         glideTurn = if (input.gliding > 0f) glideTurn + (input.glideTurn.coerceIn(-1f, 1f) - glideTurn) * (1f - exp(-dt.coerceAtLeast(0f) / GLIDE_TURN_TIME)) else 0f
+        updateUse(input, dt)
         chooseTargets(input)
         blendWeights(dt)
         advance(input, dt)
         pose(input)
+    }
+
+    /** 物を使い始めたら（形か手が変われば）その形へ、使い終わったら元の腕へ、[USE_TIME] で寄せる。寝ているあいだは使わない */
+    private fun updateUse(input: MotionInput, dt: Float) {
+        val now = input.use.takeUnless { input.sleeping }
+        if (now != null && (now != use || input.useRight != useRight)) {
+            if (use != null && useWeight > MIN_WEIGHT) useWeight = 0f
+            use = now
+            useRight = input.useRight
+        }
+        if (now != null) useTicks = input.useTicks
+        val k = 1f - exp(-dt.coerceAtLeast(0f) / USE_TIME)
+        useWeight += ((if (now != null) 1f else 0f) - useWeight) * k
+        if (now == null && useWeight < MIN_WEIGHT) use = null
     }
 
     /**
@@ -359,8 +394,13 @@ class MotionPlayer(
             }
             world[bone.ordinal] = w.normalized()
         }
+        val hips = if (total > MIN_WEIGHT) Vec3(hx, hy, hz) * (rig.legLength / total) else Vec3.ZERO
+        val u = use
+        if (usePose != null && u != null && useWeight > MIN_WEIGHT) {
+            usePose.apply(world, local, hips, u, useRight, useTicks, input.headYawDeg, input.headPitchDeg, input.itemScale, useWeight)
+        }
         rig.poseNormalized(world)
-        if (total > MIN_WEIGHT) rig.offsetHips(Vec3(hx, hy, hz) * (rig.legLength / total))
+        if (total > MIN_WEIGHT) rig.offsetHips(hips)
     }
 
     private fun timeOf(s: MotionSlot): Float = if (library[s]?.cycle == true) phase else times[s.ordinal]
@@ -398,6 +438,9 @@ class MotionPlayer(
         /** 重みを目標へ近づける時定数（秒）。0.15 秒で 95% */
         const val BLEND_TIME = 0.05f
         const val MIN_WEIGHT = 1e-3f
+
+        /** 物を使う腕の形へ寄せる・戻す時定数（秒） */
+        const val USE_TIME = 0.05f
 
         /** 歩きの強さがこの値で、歩く・走るのモーションだけになる */
         const val WALK_FULL = 0.6f

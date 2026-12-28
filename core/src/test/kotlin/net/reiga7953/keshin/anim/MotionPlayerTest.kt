@@ -2,6 +2,7 @@ package net.reiga7953.keshin.anim
 
 import net.reiga7953.keshin.TestAvatars
 import net.reiga7953.keshin.humanoid.HumanBone
+import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
 import net.reiga7953.keshin.model.Avatar
 import net.reiga7953.keshin.model.BodyMotion
@@ -20,10 +21,18 @@ class MotionPlayerTest {
     private class Rigged(val avatar: Avatar, library: MotionLibrary = MotionLibrary.builtIn) {
         val skinner = Skinner(avatar)
         val rig = HumanoidRig(avatar, skinner)
-        val player = MotionPlayer(skinner, rig, library)
+        val anchors = ItemAnchors(avatar, rig)
+        val player = MotionPlayer(skinner, rig, library, anchors)
         var swing = 0f
 
         fun pos(b: HumanBone): Vec3 = skinner.globals[avatar.humanoid[b]].translation()
+
+        /** 手の持ち物の座標（原点と、軸 x・y・z） */
+        fun hand(right: Boolean): List<Vec3> {
+            val g = FloatArray(12)
+            assertTrue(anchors.hand(skinner, right, g))
+            return List(4) { Vec3(g[it * 3], g[it * 3 + 1], g[it * 3 + 2]) }
+        }
 
         fun dir(a: HumanBone, b: HumanBone): Vec3 = (pos(b) - pos(a)).normalized()
 
@@ -55,7 +64,73 @@ class MotionPlayerTest {
         assertEquals(1f, r.player.weight(MotionSlot.IDLE), 1e-6f)
     }
 
-    private fun assertNear(expected: Vec3, actual: Vec3) = assertTrue((expected - actual).length() < 1e-3f, "$expected / $actual")
+    private fun assertNear(expected: Vec3, actual: Vec3, eps: Float = 1e-3f) = assertTrue((expected - actual).length() < eps, "$expected / $actual")
+
+    /**
+     * 盾を構えると、拳を胸の前（肩より下で前。体の真ん中を越えない）に置いて肘を曲げ、持ち物の向きはバニラの BLOCK の腕のまま（しゃがんでも前へ倒さない）。
+     * 使い終わると、腕はモーションの形（下ろした腕）へ戻る
+     */
+    @Test
+    fun blockingHoldsTheShieldInFrontOfTheChestWithTheElbowBent() {
+        val expected = Quat.axisAngle(Vec3(0f, 1f, 0f), -ItemUsePose.BLOCK_INWARD) * Quat.axisAngle(Vec3(1f, 0f, 0f), -ItemUsePose.BLOCK_RAISE) * ItemUsePose.HANGING
+        for (crouch in listOf(false, true)) {
+            val r = Rigged(TestAvatars.humanoid())
+            repeat(10) { r.step(MotionInput(crouching = crouch, use = ArmUse.BLOCK, useRight = false, itemScale = ITEM_SCALE), dt = 1f / 20f) }
+            val (fist, x, y, z) = r.hand(right = false)
+            val shoulder = r.pos(HumanBone.LEFT_UPPER_ARM)
+            assertTrue(fist.z > shoulder.z + 0.1f && fist.y < shoulder.y && fist.x > -0.02f && fist.x < shoulder.x, "$fist $shoulder")
+            assertTrue(r.bend(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM, HumanBone.LEFT_HAND) > 45.0)
+            assertNear(expected.rotate(Vec3(1f, 0f, 0f)), x, 1e-2f)
+            assertNear(expected.rotate(Vec3(0f, 1f, 0f)), y, 1e-2f)
+            assertNear(expected.rotate(Vec3(0f, 0f, 1f)), z, 1e-2f)
+            repeat(20) { r.step(MotionInput(crouching = crouch), dt = 1f / 20f) }
+            assertTrue(r.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM).y < -0.8f, "${r.dir(HumanBone.LEFT_UPPER_ARM, HumanBone.LEFT_LOWER_ARM)}")
+        }
+    }
+
+    /**
+     * 弓を引くと、弓の絵の矢が視線の向き（しゃがんでも下へ向けない）を指し、引く手の拳が矢筈（引ききった絵）に来る。矢筈は頭の高さで、頭にめり込まない
+     * （このアバターは持ち物の大きさに比べて腕が短く、矢筈は耳の横まで来る）。弓を持つ腕はほぼ伸ばす
+     */
+    @Test
+    fun drawingABowAimsTheArrowAlongTheLookAndHoldsTheNock() {
+        for (crouch in listOf(false, true)) {
+            val r = Rigged(TestAvatars.humanoid())
+            for (t in 0..24) r.step(MotionInput(crouching = crouch, headPitchDeg = -20f, headYawDeg = 10f, use = ArmUse.BOW, useRight = true, useTicks = t.toFloat(), itemScale = ITEM_SCALE), dt = 1f / 20f)
+            val (grip, x, y, z) = r.hand(right = true)
+            fun inHand(p: Vec3) = x * p.x + y * p.y + z * p.z
+            val aim = Quat.axisAngle(Vec3(0f, 1f, 0f), Math.toRadians(10.0).toFloat()).rotate(Quat.axisAngle(Vec3(1f, 0f, 0f), Math.toRadians(-20.0).toFloat()).rotate(Vec3(0f, 0f, 1f)))
+            assertNear(aim, inHand(ItemUsePose.BOW_ARROW).normalized(), 1e-2f)
+            val nock = grip + inHand(ItemUsePose.BOW_NOCK[2]) * ITEM_SCALE
+            assertNear(nock, r.hand(right = false)[0], 1e-2f)
+            val head = r.pos(HumanBone.HEAD)
+            assertTrue(abs(nock.y - head.y) < 0.12f && (nock.z > head.z + 0.08f || abs(nock.x - head.x) > 0.07f), "$nock $head")
+            assertTrue(r.bend(HumanBone.RIGHT_UPPER_ARM, HumanBone.RIGHT_LOWER_ARM, HumanBone.RIGHT_HAND) < 45.0)
+        }
+    }
+
+    /**
+     * 食べると、食べ物の絵の真ん中を口の前（[ItemUsePose.MOUTH] と [ItemUsePose.EAT_FOOD]）に置き、使い始めから 6.4 tick たつと 4 tick ごとに上下に揺らす
+     */
+    @Test
+    fun eatingBringsTheFoodToTheMouthAndBobsIt() {
+        val r = Rigged(TestAvatars.humanoid(eyes = true))
+        fun food(t: Int): Vec3 {
+            r.step(MotionInput(use = ArmUse.EAT, useRight = true, useTicks = t.toFloat(), itemScale = ITEM_SCALE), dt = 1f / 20f)
+            val (fist, x, y, z) = r.hand(right = true)
+            return fist + (x * ItemUsePose.FOOD_CENTER.x + y * ItemUsePose.FOOD_CENTER.y + z * ItemUsePose.FOOD_CENTER.z) * ITEM_SCALE
+        }
+        for (t in 0..5) food(t)
+        val head = r.pos(HumanBone.HEAD)
+        val h = (r.pos(HumanBone.LEFT_EYE).y + r.pos(HumanBone.RIGHT_EYE).y) / 2f - head.y
+        val mouth = head + Vec3(0f, ItemUsePose.MOUTH.y * h, ItemUsePose.MOUTH.z * h)
+        assertNear(mouth + Vec3(0f, ItemUsePose.EAT_FOOD.y, ItemUsePose.EAT_FOOD.z) * ITEM_SCALE, food(6), 1e-2f)
+        food(7)
+        val up = food(8)
+        food(9)
+        val down = food(10)
+        assertEquals(ItemUsePose.EAT_BOB * ITEM_SCALE, up.y - down.y, 1e-2f)
+    }
 
     /**
      * バニラの角度があれば、その手足はまっすぐその向きへ伸びる。腕の xRot が −90° なら前、0 なら真下。
@@ -545,5 +620,10 @@ class MotionPlayerTest {
         assertEquals(held, r.player.phase, 1e-6f)
         repeat(5) { r.step(up.copy(verticalSpeed = -2.4f), dt = 1f / 20f) }
         assertEquals(start, r.player.phase, 1e-3f)
+    }
+
+    private companion object {
+        /** 持ち物の 1 ブロックの、テストのアバターのモデルの中での長さ（目の高さ 1.49 m のアバターを、バニラの目の高さに合わせて描くとき） */
+        const val ITEM_SCALE = 0.86f
     }
 }

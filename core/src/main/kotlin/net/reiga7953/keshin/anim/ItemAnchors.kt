@@ -35,7 +35,14 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
     private class Hand(
         val node: Int, val origin: Vec3, val x: Vec3, val y: Vec3, val z: Vec3,
         val elbow: Int, val middle: Int, val intermediate: Int, val distal: Int, val forearm: Float,
+        val tpose: Rest?,
     )
+
+    /**
+     * T ポーズ（[HumanoidRig.tposeRotation]）での手の持ち物の座標。[frame] は軸 x・y・z をモデル空間のその向きへ向ける回転、
+     * [offset] は手の骨の付け根から原点へのずれ（モデル空間）。手の骨を T ポーズからモデル空間で q だけ回すと、軸は q × [frame]、ずれは q で回したものになる
+     */
+    class Rest(val frame: Quat, val offset: Vec3)
 
     private val right: Hand? = hand(rig, rightHand = true)
     private val left: Hand? = hand(rig, rightHand = false)
@@ -100,6 +107,9 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
     private fun put(out: FloatArray, at: Int, v: Vec3) {
         out[at] = v.x; out[at + 1] = v.y; out[at + 2] = v.z
     }
+
+    /** T ポーズでの手の持ち物の座標（[Rest]）。物を使う腕の形（[ItemUsePose]）で、持ち物の向きと位置から手の骨の回転と手首の位置を決めるのに使う。手の骨が無ければ null */
+    fun tposeHand(rightHand: Boolean): Rest? = ((if (rightHand) right else left) ?: return null).tpose
 
     /**
      * [skinner] の今の姿勢（update 済みの globals）での、拳の穴の真ん中（モデル空間。[fistCenter]）。指が曲がっていれば拳の中、伸びていれば指の上になる。
@@ -265,6 +275,11 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
 
         val inverse = rest.inverse()
         val restRot = rest.rotation().conjugate()
+        // 初期姿勢から T ポーズへ、手の骨がモデル空間でどれだけ回ったか
+        val tpose = rig.tposeRotation(handBone)?.let { t ->
+            val turn = (t * rest.rotation().conjugate()).normalized()
+            Rest(basis(turn.rotate(d.cross(f)), turn.rotate(f), turn.rotate(-d)), turn.rotate(origin - wrist))
+        }
         fun nodeOf(b: HumanBone) = avatar.humanoid[b]
         return Hand(
             node, inverse.transformPoint(origin), restRot.rotate(d.cross(f)), restRot.rotate(f), restRot.rotate(-d),
@@ -272,7 +287,7 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
             nodeOf(if (rightHand) HumanBone.RIGHT_MIDDLE_PROXIMAL else HumanBone.LEFT_MIDDLE_PROXIMAL),
             nodeOf(if (rightHand) HumanBone.RIGHT_MIDDLE_INTERMEDIATE else HumanBone.LEFT_MIDDLE_INTERMEDIATE),
             nodeOf(if (rightHand) HumanBone.RIGHT_MIDDLE_DISTAL else HumanBone.LEFT_MIDDLE_DISTAL),
-            forearm,
+            forearm, tpose,
         )
     }
 
@@ -303,5 +318,8 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
         private const val EPS = 1e-5f
         private val FORWARD = Vec3(0f, 0f, 1f)
         private val UP = Vec3(0f, 1f, 0f)
+
+        /** 軸 X・Y・Z をそれぞれ [x]・[y]・[z]（正規直交で右手系）へ向ける回転 */
+        fun basis(x: Vec3, y: Vec3, z: Vec3): Quat = Mat4(floatArrayOf(x.x, x.y, x.z, 0f, y.x, y.y, y.z, 0f, z.x, z.y, z.z, 0f, 0f, 0f, 0f, 1f)).rotation()
     }
 }

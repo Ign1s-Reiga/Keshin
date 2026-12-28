@@ -3,6 +3,7 @@ package net.reiga7953.keshin.mod.client.render
 import com.mojang.blaze3d.vertex.PoseStack
 import com.mojang.blaze3d.vertex.VertexConsumer
 import com.mojang.math.Axis
+import net.reiga7953.keshin.anim.ArmUse
 import net.reiga7953.keshin.anim.FirstPersonArm
 import net.reiga7953.keshin.anim.HeadFrame
 import net.reiga7953.keshin.anim.MotionInput
@@ -25,6 +26,7 @@ import net.reiga7953.keshin.scale.HeightScale
 import net.reiga7953.keshin.skin.VertexSink
 import net.reiga7953.keshin.spring.Placement
 import net.minecraft.client.Minecraft
+import net.minecraft.client.model.HumanoidModel
 import net.minecraft.client.model.effects.SpearAnimations
 import net.minecraft.client.renderer.SubmitNodeCollector
 import net.minecraft.client.renderer.entity.LivingEntityRenderer
@@ -45,6 +47,7 @@ import net.minecraft.world.entity.Pose
 import net.minecraft.world.entity.player.Player
 import net.minecraft.world.item.ItemDisplayContext
 import net.minecraft.world.item.ItemStack
+import net.minecraft.world.item.ItemUseAnimation
 import net.minecraft.world.item.SwingAnimationType
 import net.minecraft.world.item.TridentItem
 import net.neoforged.bus.api.IEventBus
@@ -488,6 +491,7 @@ object AvatarRenderHook {
         val forward = (-(player.x - player.xo) * Math.sin(yaw) + (player.z - player.zo) * Math.cos(yaw)) * 20.0
         // 激流で回るあいだは、頭を体にまっすぐ揃える（体はバニラが視線の向きへ倒して回す）
         val spinning = player.isAutoSpinAttack
+        val use = armUse(avatar.vanilla, player)
         return MotionInput(
             limbSwing = player.walkAnimation.position(partialTick),
             limbSwingAmount = player.walkAnimation.speed(partialTick),
@@ -519,11 +523,44 @@ object AvatarRenderHook {
             forwardSpeed = forward.toFloat(),
             attackProgress = player.getAttackAnim(partialTick),
             rightHanded = player.mainArm == HumanoidArm.RIGHT,
-            holdingRight = !player.getItemHeldByArm(HumanoidArm.RIGHT).isEmpty,
-            holdingLeft = !player.getItemHeldByArm(HumanoidArm.LEFT).isEmpty,
-            rightArm = avatar.vanilla.rightArm,
-            leftArm = avatar.vanilla.leftArm,
+            // 弓の弦を引く手は、何も持っていなくても握る
+            holdingRight = !player.getItemHeldByArm(HumanoidArm.RIGHT).isEmpty || use?.draws(HumanoidArm.RIGHT) == true,
+            holdingLeft = !player.getItemHeldByArm(HumanoidArm.LEFT).isEmpty || use?.draws(HumanoidArm.LEFT) == true,
+            use = use?.kind,
+            useRight = use?.arm != HumanoidArm.LEFT,
+            useTicks = if (use != null && player.isUsingItem) player.ticksUsingItem + partialTick else 0f,
+            itemScale = VANILLA_MODEL_SCALE / HeightScale.avatarRenderScaleForEye(avatar.eyeHeight),
+            // 物を使う腕の形（core の ItemUsePose）で置く腕には、バニラの角度を渡さない
+            rightArm = avatar.vanilla.rightArm.takeUnless { use?.covers(HumanoidArm.RIGHT) == true },
+            leftArm = avatar.vanilla.leftArm.takeUnless { use?.covers(HumanoidArm.LEFT) == true },
         )
+    }
+
+    /** 物を使っている腕の形と、使っている持ち物を持つ腕 */
+    private class Use(val kind: ArmUse, val arm: HumanoidArm) {
+        /** この腕を物を使う形で置くか（弓は両腕、ほかは持つ腕だけ） */
+        fun covers(a: HumanoidArm) = a == arm || kind == ArmUse.BOW
+
+        /** この腕が弓の弦を引くか */
+        fun draws(a: HumanoidArm) = kind == ArmUse.BOW && a != arm
+    }
+
+    /**
+     * 物を使っている腕の形（[ArmUse]）。盾と弓は、バニラがその腕に決めた形（BLOCK・BOW_AND_ARROW。Mod の持ち物が決めた形も含む。[VanillaBody.rightArmPose]）から、
+     * 食べる・飲むは使っている持ち物の使い方から決める（バニラは三人称でこの腕の形を持たない）。使っていなければ null
+     */
+    private fun armUse(vanilla: VanillaBody, player: Player): Use? {
+        fun kind(p: HumanoidModel.ArmPose) = when (p) {
+            HumanoidModel.ArmPose.BLOCK -> ArmUse.BLOCK
+            HumanoidModel.ArmPose.BOW_AND_ARROW -> ArmUse.BOW
+            else -> null
+        }
+        kind(vanilla.rightArmPose)?.let { return Use(it, HumanoidArm.RIGHT) }
+        kind(vanilla.leftArmPose)?.let { return Use(it, HumanoidArm.LEFT) }
+        if (!player.isUsingItem) return null
+        val anim = player.useItem.useAnimation
+        if (anim != ItemUseAnimation.EAT && anim != ItemUseAnimation.DRINK) return null
+        return Use(ArmUse.EAT, if (player.usedItemHand == InteractionHand.MAIN_HAND) player.mainArm else player.mainArm.opposite)
     }
 
     /**

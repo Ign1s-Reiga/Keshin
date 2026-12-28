@@ -57,6 +57,12 @@ class VanillaBody {
     var leftArm: LimbAngles? = null
         private set
 
+    /** バニラがそのフレームに決めた右腕・左腕の形（盾を構える・弓を引くなど。Mod の持ち物が決めた形も含む） */
+    var rightArmPose: HumanoidModel.ArmPose = HumanoidModel.ArmPose.EMPTY
+        private set
+    var leftArmPose: HumanoidModel.ArmPose = HumanoidModel.ArmPose.EMPTY
+        private set
+
     /** 体に対する頭の上下（度。正で下）。バニラが決めないときは NaN（視線のまま） */
     var headPitchDeg = Float.NaN
         private set
@@ -115,6 +121,8 @@ class VanillaBody {
         rightArm = null
         leftArm = null
         headPitchDeg = Float.NaN
+        rightArmPose = state.rightArmPose
+        leftArmPose = state.leftArmPose
         val right = posed(state.rightArmPose, state.leftArmPose)
         val left = posed(state.leftArmPose, state.rightArmPose)
         if (!right && !left && !state.isFallFlying && state.swimAmount <= 0f) return

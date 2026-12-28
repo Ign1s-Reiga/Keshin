@@ -50,7 +50,10 @@ class AvatarDriver(val avatar: Avatar) {
     val skinned = SkinnedAvatar(avatar)
     val rig = HumanoidRig(avatar, skinned.skinner)
     private val library = MotionLibrary.builtIn.withAvatar(avatar.motions, rig)
-    val motions = MotionPlayer(skinned.skinner, rig, library)
+
+    /** 持ち物を付ける場所。[update] の後の姿勢で読む。物を使う腕の形（[MotionPlayer]）も、持ち物の向きと位置を手に合わせるのに使う */
+    val anchors = ItemAnchors(avatar, rig)
+    val motions = MotionPlayer(skinned.skinner, rig, library, anchors)
     val emotes = EmotePlayer(rig)
     val hands = HandShapes(avatar, rig, library[MotionSlot.IDLE])
     val poses = LyingPoses(avatar)
@@ -68,9 +71,6 @@ class AvatarDriver(val avatar: Avatar) {
     }
     /** 揺れものの動かすノードに付いて動くコンストレイントは、揺れものの後だけで解く */
     val constraints = ConstraintSolver(avatar, skinned.skinner).also { it.dependOnSprings(springs::moves) }
-
-    /** 持ち物を付ける場所。[update] の後の姿勢で読む */
-    val anchors = ItemAnchors(avatar, rig)
 
     /** 揺れもの（springs.json の番号）を動かすか。部品が有効で、部品を持つノードとその祖先が表示中のとき */
     private val springActive: (Int) -> Boolean = { i -> gimmicks.springEnabled(i) && gimmicks.nodeShown(avatar.springs.springs[i].owner) }
