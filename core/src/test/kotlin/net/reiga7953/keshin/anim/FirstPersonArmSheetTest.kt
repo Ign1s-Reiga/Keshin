@@ -765,6 +765,12 @@ class FirstPersonArmSheetTest {
                             stage.draw(meshes, held, 0f, mid + eye, mid, up, "$name-close-$view-$label.png", heldQuads)
                             stage.draw(meshes, emptyList(), 0f, mid + eye, mid, up, "$name-close-$view-$label-noitem.png", emptyList())
                         }
+                        // 両手を近くから描く（`$name-hand-<right|left>-<before|after>.png` と `-noitem`）。指の握り方を確かめる
+                        for ((side, bone, from) in listOf(Triple("right", HumanBone.RIGHT_HAND, Vec3(-0.22f, 0.08f, 0.22f)), Triple("left", HumanBone.LEFT_HAND, Vec3(0.22f, 0.08f, 0.22f)))) {
+                            val hand = stage.boneAt(driver, at, bone) ?: continue
+                            stage.draw(meshes, held, 0f, hand + from, hand, yAxis, "$name-hand-$side-$label.png", heldQuads)
+                            stage.draw(meshes, emptyList(), 0f, hand + from, hand, yAxis, "$name-hand-$side-$label-noitem.png", emptyList())
+                        }
                     }
                 }
                 // バニラ: 描画の置き方 · 腕の付け根と角度 · ItemInHandLayer の腕の先の座標
