@@ -591,7 +591,7 @@ class FirstPersonArmSheetTest {
     /**
      * 激流で回るアバターを、上を 30° 見て飛ぶ向き（足元を中心にバニラと同じく Rx(90° + 視線の上下) で倒す）で、体の長い軸のまわりに 15° ずつ 1 周回して 24 コマ描く
      * （`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`。ゲームでは 1 tick に 75° 回る）。右手のトライデントは Mod と同じく、手の座標 · アバターの大きさに直す倍率 ·
-     * 持ち直し（ItemAnchors.thrust。柄の端から 2 ピクセルの所を握り、真ん中の穂先を腕の先へ）· trident_in_hand の thirdperson_righthand · scale(1, −1, −1) で TridentModel の箱を置く。
+     * 持ち直し（ItemAnchors.thrust。柄の端から 2 ピクセルの所を握り、真ん中の穂先を体の芯に平行に）· trident_in_hand の thirdperson_righthand · scale(1, −1, −1) で TridentModel の箱を置く。
      * `riptide-side-00.png`〜（横から）・`riptide-front-00.png`〜（進む先の斜め前から）・`riptide-back-00.png`〜（後ろの斜め上から）と、体に寄った
      * `riptide-near-side-00.png`〜・`riptide-near-back-00.png`〜（トライデントは画面の外へはみ出す）を出す。回す軸を縦に立てた向きで、形を見るための
      * `riptide-pose-front.png`・`riptide-pose-side.png`・`riptide-pose-quarter.png`・`riptide-pose-back.png` も出す
@@ -612,7 +612,8 @@ class FirstPersonArmSheetTest {
         fun held(at: Placement): List<Stage.Solid> {
             val solids = ArrayList<Stage.Solid>()
             if (!driver.anchors.hand(driver.skinned.skinner, true, grip)) return solids
-            val thrust = driver.anchors.thrust(driver.skinned.skinner, true, k, item.apply(0f, 25f / 16f, 0f), item.apply(0f, -4f / 16f, 0f))!!
+            val axis = driver.anchors.bodyAxis(driver.skinned.skinner)!!
+            val thrust = driver.anchors.thrust(driver.skinned.skinner, true, k, item.apply(0f, 25f / 16f, 0f), item.apply(0f, -4f / 16f, 0f), axis)!!
             val frame = M4(floatArrayOf(grip[3], grip[6], grip[9], grip[0], grip[4], grip[7], grip[10], grip[1], grip[5], grip[8], grip[11], grip[2], 0f, 0f, 0f, 1f))
             val m = M4(rows(Mat4.fromTRS(Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat()), at.rotation, Vec3(stage.s, stage.s, stage.s)))).mul(frame.m).scale(k).mul(rows(thrust)).mul(item.m)
             heldItem("trident", m, emptyMap(), solids, ArrayList())
