@@ -946,8 +946,8 @@ class FirstPersonArmSheetTest {
      * 揺れものの揺れ方を、歩いて急に止まり、その場で振り向く動きで描く（`-Dkeshin.check=<.keshin> -Dkeshin.poseOut=<フォルダー>`）。
      * 60 fps で進め、4 フレームごと（15 fps）に右から（`sway-side-000.png`～）と後ろから（`sway-back-000.png`～）描く。カメラはアバターに付いて動く。
      * 0～1 秒は立ったまま、1～2.5 秒は南（+Z）へ 4.3 m/s で歩き（バニラの歩き）、2.5 秒で急に止まり、3～3.4 秒でその場で 180° 振り向いて、4.5 秒まで立ったまま。
-     * VRM の揺れもの（vrmSprings）の鎖ごとに、最初の関節から鎖の先（最後の関節。tail があればその仮の先）への向きが 1 秒の時点からどれだけずれたか（度）の平均と最大を、
-     * 描くたびに書き出す。最後に鎖ごとのずれも書き出す
+     * VRM の揺れもの（vrmSprings）の鎖ごとに、最初の関節から鎖の先（最後の関節。tail があればその仮の先）への向き（最初の関節の親の向きから見たもの）が、
+     * 歩き出す前からどれだけずれたか（度）の平均と最大を、描くたびに書き出す。最後に鎖ごとのずれも書き出す
      */
     @Test
     fun drawsSpringSway() {
@@ -961,7 +961,10 @@ class FirstPersonArmSheetTest {
         fun directions() = chains.map { s ->
             val last = s.joints.last()
             val end = last.tail?.let { globals[last.node].transformPoint(it) } ?: globals[last.node].translation()
-            (end - globals[s.joints.first().node].translation()).normalized()
+            val first = s.joints.first().node
+            val parent = stage.a.nodes[first].parent
+            val back = if (parent >= 0) globals[parent].rotation().conjugate() else Quat.IDENTITY
+            back.rotate(end - globals[first].translation()).normalized()
         }
         fun angles(base: List<Vec3>) = directions().zip(base) { now, then -> Math.toDegrees(kotlin.math.acos(now.dot(then).coerceIn(-1f, 1f)).toDouble()) }
         var settled: List<Vec3>? = null
@@ -980,8 +983,8 @@ class FirstPersonArmSheetTest {
             if (t >= 3f && t < 3.4f) yaw += 180f / 0.4f * dt
             val at = stage.place(Vec3(0f, 0f, z), Quat.axisAngle(yAxis, yaw * PI.toFloat() / 180f))
             val input = if (walking) MotionInput(onGround = true, limbSwing = swing, limbSwingAmount = 0.86f, forwardSpeed = 4.3f) else MotionInput(onGround = true)
+            if (settled == null && walking) settled = directions()
             driver.update(input, BuiltinInput(isLocal = true, grounded = true), dt, at)
-            if (settled == null && t >= 1f - 1e-4f) settled = directions()
             if (f % 4 != 0) continue
             val meshes = stage.meshes(driver, at)
             val pos = Vec3(0f, 0f, z)
