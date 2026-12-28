@@ -194,7 +194,7 @@ class AvatarScreen : Screen(Component.translatable("screen.keshin.avatars")) {
         out += tr("screen.keshin.avatars.polygons", count(a.triangleCount)) to GRAY
         out += tr("screen.keshin.avatars.vertices", count(a.vertexCount)) to GRAY
         out += tr("screen.keshin.avatars.materials", a.materials.size, a.images.size) to GRAY
-        out += tr("screen.keshin.avatars.springs", a.springs.springs.size, a.springs.colliders.size) to GRAY
+        out += tr("screen.keshin.avatars.springs", a.springs.springs.size + a.springs.vrmSprings.size, a.springs.colliders.size + a.springs.vrmColliders.size) to GRAY
         out += tr("screen.keshin.avatars.constraints", a.constraints.list.size) to GRAY
         out += tr("screen.keshin.avatars.motions", a.motions.motions.size) to GRAY
         out += tr("screen.keshin.avatars.params", a.gimmick.parameters.size) to GRAY

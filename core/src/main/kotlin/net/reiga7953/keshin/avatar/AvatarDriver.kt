@@ -17,6 +17,7 @@ import net.reiga7953.keshin.skin.BodyParts
 import net.reiga7953.keshin.skin.SkinnedAvatar
 import net.reiga7953.keshin.spring.Placement
 import net.reiga7953.keshin.spring.SpringSimulator
+import net.reiga7953.keshin.spring.VrmSpringSimulator
 
 /**
  * VRChat が自動で入れるパラメーターのうち、こちらで用意できるもの。
@@ -69,8 +70,12 @@ class AvatarDriver(val avatar: Avatar) {
         it.colliderEnabled = gimmicks::colliderEnabled
         it.allowCollision = gimmicks::springCollision
     }
+
+    /** VRM のスプリングボーン。PhysBone の揺れものの後に動かす */
+    val vrmSprings = VrmSpringSimulator(avatar, skinned.skinner)
+
     /** 揺れものの動かすノードに付いて動くコンストレイントは、揺れものの後だけで解く */
-    val constraints = ConstraintSolver(avatar, skinned.skinner).also { it.dependOnSprings(springs::moves) }
+    val constraints = ConstraintSolver(avatar, skinned.skinner).also { it.dependOnSprings { n -> springs.moves(n) || vrmSprings.moves(n) } }
 
     /** 揺れもの（springs.json の番号）を動かすか。部品が有効で、部品を持つノードとその祖先が表示中のとき */
     private val springActive: (Int) -> Boolean = { i -> gimmicks.springEnabled(i) && gimmicks.nodeShown(avatar.springs.springs[i].owner) }
@@ -139,14 +144,16 @@ class AvatarDriver(val avatar: Avatar) {
         hands.apply(skinned.skinner)
         g.applyBones(skinned.skinner)
 
-        val physics = !springs.isEmpty
+        val physBones = !springs.isEmpty
+        val vrm = !vrmSprings.isEmpty
+        val physics = physBones || vrm
         val constrained = !constraints.isEmpty
         if (physics || constrained) skinned.skinner.update()
         if (constrained) {
             g.constraintWeights(constraints.weights, constraints.sourceWeights)
             constraints.solveBeforeSprings(dt, placement, constraintActive)
         }
-        if (physics) {
+        if (physBones) {
             springs.update(placement, dt, springActive)
             springs.forEachParameter { i, grabbed, posed, angle, stretch, squish ->
                 val ix = springParams[i] ?: return@forEachParameter
@@ -156,6 +163,11 @@ class AvatarDriver(val avatar: Avatar) {
                 g.setParam(ix[3], stretch, local = true)
                 g.setParam(ix[4], squish, local = true)
             }
+        }
+        if (vrm) {
+            // PhysBone の揺れものが書いた骨を、VRM の揺れものの根元と center の姿勢に入れる
+            if (physBones) skinned.skinner.update()
+            vrmSprings.update(placement, dt)
         }
         if (physics && constrained) {
             skinned.skinner.update()
