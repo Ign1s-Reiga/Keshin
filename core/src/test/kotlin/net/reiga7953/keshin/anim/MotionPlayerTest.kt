@@ -126,6 +126,39 @@ class MotionPlayerTest {
     }
 
     /**
+     * しゃがんで止まったまま弓を引くと片膝立ちになる（弓を持つ手の側の足を的の向きへ出して足の裏を地面に着け、反対の膝を地面につく）。
+     * 弓を放しても [MotionPlayer.KNEEL_HOLD] 秒のあいだは膝をついたままで、そのあと元のしゃがみに戻る。しゃがみ歩きのあいだは片膝立ちにしない
+     */
+    @Test
+    fun crouchingToDrawABowKneelsOnTheDrawingSideKnee() {
+        for (right in listOf(true, false)) {
+            val r = Rigged(TestAvatars.humanoid())
+            val leg = r.rig.legLength
+            val (frontKnee, frontFoot, backKnee) = if (right) Triple(HumanBone.RIGHT_LOWER_LEG, HumanBone.RIGHT_FOOT, HumanBone.LEFT_LOWER_LEG) else Triple(HumanBone.LEFT_LOWER_LEG, HumanBone.LEFT_FOOT, HumanBone.RIGHT_LOWER_LEG)
+            fun step(use: ArmUse?, ticks: Int, walking: Boolean = false) {
+                repeat(ticks) { t -> r.step(MotionInput(crouching = true, use = use, useRight = right, useTicks = t.toFloat(), itemScale = ITEM_SCALE), swingPerTick = if (walking) 0.26f else 0f, dt = 1f / 20f) }
+            }
+            fun kneeling(): Boolean = r.pos(backKnee).y < 0.12f * leg && r.pos(frontKnee).y > 0.45f * leg
+            step(null, 20)
+            assertFalse(kneeling(), "しゃがんだだけでは膝をつかない")
+            step(ArmUse.BOW, 20)
+            assertTrue(kneeling(), "${r.pos(backKnee)} ${r.pos(frontKnee)}")
+            // 立てる足は足の裏を地面に着け、的（前）の向きへ出す。つく膝は腰より後ろ
+            assertTrue(r.pos(frontFoot).y < 0.12f * leg && r.pos(frontFoot).z > 0.3f * leg, "${r.pos(frontFoot)}")
+            assertTrue(r.pos(backKnee).z < r.pos(HumanBone.HIPS).z, "${r.pos(backKnee)}")
+            // アバターの脚の長さに合わせて着け直す（KneelGrounding）: つく膝の関節は地面から脚の長さの KNEE_UP、立てる足の足首は T ポーズと同じ高さ
+            assertEquals(KneelGrounding.KNEE_UP * leg, r.pos(backKnee).y, 0.01f * leg)
+            assertEquals(r.rig.tposePosition(frontFoot)!!.y, r.pos(frontFoot).y, 0.01f * leg)
+            step(null, (MotionPlayer.KNEEL_HOLD * 20f).toInt() / 2)
+            assertTrue(kneeling(), "弓を放してもしばらくは膝をついたまま")
+            step(null, (MotionPlayer.KNEEL_HOLD * 20f).toInt() + 20)
+            assertFalse(kneeling(), "しばらくたつと元のしゃがみに戻る")
+            step(ArmUse.BOW, 20, walking = true)
+            assertFalse(kneeling(), "しゃがみ歩きのあいだは膝をつかない")
+        }
+    }
+
+    /**
      * 食べると、食べ物の絵の真ん中を口の前（[ItemUsePose.MOUTH] と [ItemUsePose.EAT_FOOD]）に置き、使い始めから 6.4 tick たつと 4 tick ごとに上下に揺らす
      */
     @Test

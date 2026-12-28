@@ -588,6 +588,137 @@ def crouch_walk_upper(p):
     return b, [0.008 * math.sin(2 * math.pi * (p + 0.05)), 0.0, -CROUCH_FEET]
 
 
+# ---- しゃがんで弓を引く（片膝立ち） ----------------------------------------------------------------
+
+# しゃがんで止まったまま弓を引くあいだと、引き終えてしばらくの片膝立ち（設計書「物を使う腕」）。猟や伝統弓・ライフルの膝撃ちの形に合わせ、引く手の側の膝を地面につき、
+# 弓を持つ手の側の足を前へ出してすねを立て、足の裏を地面に着ける。
+# 立って弓を引くときは ItemUsePose が腰ごと体を BOW_STANCE だけ引く手の側へ回して横向きにする。片膝立ちではこのモーションが腰を同じだけ回し（頭は首と頭で戻して前へ向ける）、
+# ItemUsePose は腰を回さずに胸だけをひねる（弓を放したあとも横向きのまま膝をついていられるように）。
+# 脚の向きは、回したあとの的を +Z とした向きで決め、腰の空間へ直して置く。右手で弓を持つとき、回したあとの体の前は +X の側:
+# - 立てる脚（弓を持つ手の側）: 膝を的から体の前の側へ KNEEL_FRONT_OUT 度向け、すねを鉛直に立てて、足を地面に平らに置く（太ももはほぼ水平になる）
+# - つく脚（引く手の側）: 膝を的から体の前の側へ KNEEL_BACK_OUT 度向け、太ももを鉛直から KNEEL_BACK_THIGH 度後ろへ倒して膝を地面につく。
+#   すねは膝から後ろへ、足首が KNEEL_ANKLE の高さになるよう少し上げ、つま先を立てて（つま先の関節を KNEEL_TOES 度反らせ、母指球を地面に着けてかかとを上げる）置く
+# 腰の高さは、つく脚の膝の関節が地面から KNEEL_KNEE_UP の高さに来るように決める（膝の皿の厚みの分）。ここで膝と足が地面に合うのは標準の体つきのときだけなので、
+# Keshin は描くときにアバターの脚の長さに合わせて膝と足を地面に着け直す（KneelGrounding。KNEE_UP はこの KNEEL_KNEE_UP と同じ値）
+BOW_STANCE = 60.0
+KNEEL_FRONT_OUT = 15.0
+KNEEL_BACK_OUT = 40.0
+KNEEL_BACK_THIGH = 10.0
+KNEEL_KNEE_UP = 0.035
+KNEEL_ANKLE = 0.17
+KNEEL_TOES = 60.0
+
+
+def kneel_hip_y():
+    """片膝立ちの股関節の高さ（地面を 0、立ったときの股関節の高さを 1 とする）"""
+    return KNEEL_KNEE_UP + THIGH * math.cos(math.radians(KNEEL_BACK_THIGH))
+
+
+def knee_world(b, off, side):
+    """脚の骨の角度から、膝の関節のモデル空間の位置（leg_world と同じ測り方）"""
+    sign = 1.0 if side == "left" else -1.0
+    r_hips = euler(b["hips"])
+    joint = add([off[0], 1.0 + off[1], off[2]], apply(r_hips, [sign * HIP_HALF, 0.0, 0.0]))
+    return add(joint, apply(mul(r_hips, euler(b[side + "UpperLeg"])), [0.0, -THIGH, 0.0]))
+
+
+def kneel_bow_right(t):
+    """しゃがんで右手の弓を引く片膝立ち（左の膝をつき、右の足を前へ出す）。4 秒で 1 回息をする"""
+    b = empty()
+    breath = math.sin(2 * math.pi * t / 4)
+    b["hips"] = [0.0, BOW_STANCE, 0.0]
+    b["spine"] = [3.0, 0.0, 0.0]
+    b["chest"] = [-breath, 0.0, 0.0]
+    head_level(b)
+    hip_y = kneel_hip_y()
+    up = [0.0, 1.0, 0.0]
+    undo = mat_y(-BOW_STANCE)
+
+    def flat(deg):
+        """的（+Z）から体の前（+X）の側へ deg 度回した水平の向き"""
+        return [math.sin(math.radians(deg)), 0.0, math.cos(math.radians(deg))]
+
+    def lin(a, u, c, v):
+        return [a * u[i] + c * v[i] for i in range(3)]
+
+    # 立てる脚（右）: すねを鉛直に立てると膝は足首の高さ＋すねの長さに来るので、太ももをその高さへ向ける
+    front = flat(KNEEL_FRONT_OUT)
+    rise = math.asin(min(max((ANKLE + SHIN - hip_y) / THIGH, -1.0), 1.0))
+    thigh_r = lin(math.cos(rise), front, math.sin(rise), up)
+    shin_r = [0.0, -1.0, 0.0]
+    # つく脚（左）: 太ももを膝の向きと反対へ少し倒して下ろし、すねを膝から後ろへ、足首が KNEEL_ANKLE の高さになるよう上げる
+    knee_dir = flat(KNEEL_BACK_OUT)
+    lean = math.radians(KNEEL_BACK_THIGH)
+    thigh_l = lin(-math.sin(lean), knee_dir, -math.cos(lean), up)
+    lift = math.asin((KNEEL_ANKLE - KNEEL_KNEE_UP) / SHIN)
+    shin_l = lin(-math.cos(lift), knee_dir, math.sin(lift), up)
+    # 腰の空間（腰を BOW_STANCE 回した向き）へ直して置く。bend_leg は左の値で書くので、右の脚は左右を反転して渡す
+    for side, thigh, shin in (("right", thigh_r, shin_r), ("left", thigh_l, shin_l)):
+        t_dir = apply(undo, thigh)
+        s_dir = apply(undo, shin)
+        if side == "right":
+            t_dir, s_dir = [-t_dir[0], t_dir[1], t_dir[2]], [-s_dir[0], s_dir[1], s_dir[2]]
+        bend_leg(b, side, t_dir, s_dir)
+    # つく脚の足: つま先を立て、母指球がちょうど地面に着く足首の曲げを探す（かかとは上がる）
+    off = [0.0, hip_y - 1.0, 0.0]
+    best = None
+    for k in range(-900, 901):
+        b["leftFoot"] = [k / 10.0, 0.0, 0.0]
+        _, heel, ball = leg_world(b, off, "left")
+        if heel[1] > ball[1] and (best is None or abs(ball[1]) < best[0]):
+            best = (abs(ball[1]), k / 10.0)
+    b["leftFoot"] = [best[1], 0.0, 0.0]
+    b["leftToes"] = [-KNEEL_TOES, 0.0, 0.0]
+    for side in ("left", "right"):
+        set_arm(b, side, -35, 75, 20 + breath)
+    return b, off
+
+
+def mirror_pose(b, off):
+    """姿勢の左右を入れ替える（左の骨と右の骨を入れ替えて、どの骨も (x, -y, -z) にする）"""
+    out = {}
+    for bone, v in b.items():
+        if bone.startswith("left"):
+            out["right" + bone[4:]] = mirror(v)
+        elif bone.startswith("right"):
+            out["left" + bone[5:]] = mirror(v)
+        else:
+            out[bone] = mirror(v)
+    return out, [-off[0], off[1], off[2]]
+
+
+def kneel_bow_left(t):
+    """しゃがんで左手の弓を引く片膝立ち（kneel_bow_right の左右を入れ替えたもの）"""
+    return mirror_pose(*kneel_bow_right(t))
+
+
+def kneel_check(name, poses, hips, back):
+    """片膝立ちで、つく脚（[back]）の膝と母指球・立てる脚のかかとと母指球が地面に合い、ほかの点が地面より下に出ないこと"""
+    front = "right" if back == "left" else "left"
+    worst = 0.0
+    for (b, _), h in zip(poses, hips):
+        knee = knee_world(b, h, back)[1] - KNEEL_KNEE_UP
+        _, heel_b, ball_b = leg_world(b, h, back)
+        _, heel_f, ball_f = leg_world(b, h, front)
+        worst = max(worst, abs(knee), abs(ball_b[1]), abs(heel_f[1]), abs(ball_f[1]))
+        if heel_b[1] < -0.005 or knee_world(b, h, front)[1] < 0.0:
+            raise SystemExit(f"{name}: 足が地面にめり込みます")
+    if worst > 0.01:
+        raise SystemExit(f"{name}: 膝や足が地面から {worst:.4f} ずれます")
+    b, h = poses[0][0], hips[0]
+    print(f"{name:12s} 腰の高さ {1.0 + h[1]:.3f}  つく膝 {knee_world(b, h, back)[1]:+.3f}  立てる膝 {knee_world(b, h, front)[1]:+.3f}  ずれ {worst:.4f}")
+
+
+def build_kneel(name, fn, back):
+    """片膝立ちのモーションを作る（腰のずれは fn が決める。地面との合い方は kneel_check で確かめる）"""
+    times = [k * 0.5 for k in range(8)]
+    poses = [fn(t) for t in times]
+    hips = [list(off) for _, off in poses]
+    kneel_check(name, poses, hips, back)
+    doc = {"format": "keshin-motion", "version": 1, "name": name, "length": 4.0, "loop": True}
+    return finish(doc, times, [b for b, _ in poses], hips)
+
+
 # ---- 立つ ----------------------------------------------------------------------------------------
 
 def idle(t):
@@ -1209,6 +1340,8 @@ def main():
         build_gait("run", RUN, run_upper, cadence=0.7),
         build("crouch-idle", crouch_idle, [k * 0.5 for k in range(8)], "ground", length=4.0, loop=True),
         build_gait("crouch-walk", CROUCH_WALK, crouch_walk_upper, cadence=1.8),
+        build_kneel("crouch-bow-right", kneel_bow_right, "left"),
+        build_kneel("crouch-bow-left", kneel_bow_left, "right"),
         build("jump", jump, [0.0], "above", length=1.0),
         build("fall", fall, [0.0], "above", length=1.0),
         build("sit", sit, [k * 0.5 for k in range(8)], "keep", length=4.0, loop=True),

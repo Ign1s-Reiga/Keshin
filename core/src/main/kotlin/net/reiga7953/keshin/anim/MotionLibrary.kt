@@ -81,6 +81,15 @@ enum class MotionSlot(
 
     /** [RIPTIDE_RIGHT] の左右を入れ替えたもの（左手でトライデントを持つ） */
     RIPTIDE_LEFT("riptide-left", null),
+
+    /**
+     * しゃがんで止まったまま右手の弓を引く片膝立ち（左の膝をつき、右の足を前へ出してすねを立てる）。VRChat には無い状態なので、いつも同梱のものを使う。
+     * 腰を右手の側が前へ出るよう 60° 回して横向きにし、頭は前へ向けたまま。弓を放したあとも少しのあいだ使う（[MotionPlayer] の KNEEL_HOLD）
+     */
+    CROUCH_BOW_RIGHT("crouch-bow-right", null),
+
+    /** [CROUCH_BOW_RIGHT] の左右を入れ替えたもの（左手で弓を持つ） */
+    CROUCH_BOW_LEFT("crouch-bow-left", null),
 }
 
 /**

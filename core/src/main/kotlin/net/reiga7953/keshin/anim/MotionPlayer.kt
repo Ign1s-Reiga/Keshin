@@ -161,6 +161,15 @@ class MotionPlayer(
     private var useTicks = 0f
     private var lastDt = 0f
 
+    /**
+     * しゃがんで止まったまま弓を引くあいだの片膝立ちの度合い（時定数 [KNEEL_TIME] で 0..1 を行き来する。[MotionSlot.CROUCH_BOW_RIGHT]・[MotionSlot.CROUCH_BOW_LEFT]）と、
+     * 膝を立てる側（弓を持つのが右手か）、弓を放してからも膝をついている残りの時間（秒。[KNEEL_HOLD]）
+     */
+    private var kneel = 0f
+    private var kneelRight = true
+    private var kneelHold = 0f
+    private val kneelGrounding = KneelGrounding(rig)
+
     private val local = Array(HumanBone.entries.size) { Quat.IDENTITY }
     private val world = Array(HumanBone.entries.size) { Quat.IDENTITY }
     private val sample = FloatArray(3)
@@ -180,6 +189,7 @@ class MotionPlayer(
         waterTime = if (input.inWater && !input.onGround) waterTime + dt.coerceAtLeast(0f) else 0f
         glideTurn = if (input.gliding > 0f) glideTurn + (input.glideTurn.coerceIn(-1f, 1f) - glideTurn) * (1f - exp(-dt.coerceAtLeast(0f) / GLIDE_TURN_TIME)) else 0f
         updateUse(input, dt)
+        updateKneel(input, dt)
         chooseTargets(input)
         blendWeights(dt)
         advance(input, dt)
@@ -198,6 +208,24 @@ class MotionPlayer(
         val k = 1f - exp(-dt.coerceAtLeast(0f) / USE_TIME)
         useWeight += ((if (now != null) 1f else 0f) - useWeight) * k
         if (now == null && useWeight < MIN_WEIGHT) use = null
+    }
+
+    /**
+     * しゃがんで弓を引いているあいだと、弓を放してから [KNEEL_HOLD] 秒のあいだは片膝立ちへ、それ以外は元のしゃがみへ、時定数 [KNEEL_TIME] で寄せる
+     * （続けて射るたびに立ち上がらないように）。しゃがむのをやめるか、歩き出すと待たずに戻す。歩いているあいだの形は [chooseTargets] が混ぜる
+     */
+    private fun updateKneel(input: MotionInput, dt: Float) {
+        val d = dt.coerceAtLeast(0f)
+        val bowing = input.use == ArmUse.BOW && !input.sleeping
+        if (bowing) {
+            kneelRight = input.useRight
+            kneelHold = KNEEL_HOLD
+        } else {
+            kneelHold = (kneelHold - d).coerceAtLeast(0f)
+        }
+        if (!input.crouching || input.limbSwingAmount >= CROUCH_WALK_FULL * 0.5f) kneelHold = 0f
+        val target = if (input.crouching && (bowing || kneelHold > 0f)) 1f else 0f
+        kneel += (target - kneel) * (1f - exp(-d / KNEEL_TIME))
     }
 
     /**
@@ -257,7 +285,9 @@ class MotionPlayer(
             input.crouching -> {
                 val walk = (amount / CROUCH_WALK_FULL).coerceIn(0f, 1f)
                 targets[MotionSlot.CROUCH_WALK.ordinal] = walk
-                targets[MotionSlot.CROUCH_IDLE.ordinal] = 1f - walk
+                // 止まっている分は、片膝立ちの度合いで片膝立ちと混ぜる
+                targets[(if (kneelRight) MotionSlot.CROUCH_BOW_RIGHT else MotionSlot.CROUCH_BOW_LEFT).ordinal] = (1f - walk) * kneel
+                targets[MotionSlot.CROUCH_IDLE.ordinal] = (1f - walk) * (1f - kneel)
             }
             else -> {
                 val walk = (amount / WALK_FULL).coerceIn(0f, 1f)
@@ -404,10 +434,13 @@ class MotionPlayer(
             }
             world[bone.ordinal] = w.normalized()
         }
-        val hips = if (total > MIN_WEIGHT) Vec3(hx, hy, hz) * (rig.legLength / total) else Vec3.ZERO
+        val blended = if (total > MIN_WEIGHT) Vec3(hx, hy, hz) * (rig.legLength / total) else Vec3.ZERO
+        // 片膝立ちは、膝と足をアバターの脚の長さに合わせて地面に着け直す（膝をつくのは引く手の側）
+        val kneeling = weights[MotionSlot.CROUCH_BOW_RIGHT.ordinal] + weights[MotionSlot.CROUCH_BOW_LEFT.ordinal]
+        val hips = if (kneeling > MIN_WEIGHT) kneelGrounding.apply(world, blended, backLeft = kneelRight, weight = kneeling) else blended
         val u = use
         if (usePose != null && u != null && useWeight > MIN_WEIGHT) {
-            // 弓で横向きに立つのは、足を止めて立つ・しゃがむモーションの分だけ（歩く・泳ぐ・乗るあいだは胸だけひねる）
+            // 弓で横向きに立つのは、足を止めて立つ・しゃがむモーションの分だけ（歩く・泳ぐ・乗るあいだは胸だけひねる）。片膝立ちのモーションは自分で腰を回すので入れない
             val stance = weights[MotionSlot.IDLE.ordinal] + weights[MotionSlot.CROUCH_IDLE.ordinal]
             usePose.apply(world, local, hips, u, useRight, useTicks, input.headYawDeg, input.headPitchDeg, input.itemScale, useWeight, stance, lastDt)
         }
@@ -425,7 +458,7 @@ class MotionPlayer(
         else -> null
     }
 
-    private companion object {
+    internal companion object {
         val X = Vec3(1f, 0f, 0f)
         val Y = Vec3(0f, 1f, 0f)
         val TO_RAD = (PI / 180.0).toFloat()
@@ -453,6 +486,10 @@ class MotionPlayer(
 
         /** 物を使う腕の形へ寄せる・戻す時定数（秒） */
         const val USE_TIME = 0.05f
+
+        /** 片膝立ちへ寄せる・戻す時定数（秒。0.36 秒で 95%）と、弓を放してからも膝をついている時間（秒） */
+        const val KNEEL_TIME = 0.12f
+        const val KNEEL_HOLD = 1f
 
         /** 歩きの強さがこの値で、歩く・走るのモーションだけになる */
         const val WALK_FULL = 0.6f
