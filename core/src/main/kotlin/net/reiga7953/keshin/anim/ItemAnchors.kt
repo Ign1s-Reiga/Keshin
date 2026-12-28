@@ -125,19 +125,30 @@ class ItemAnchors(private val avatar: Avatar, rig: HumanoidRig) {
     }
 
     /**
-     * 柄の長い持ち物を腕の先の向きへ突き出す持ち直し（激流で回るときのトライデント）。持ち物の [grip] の点を拳の穴の真ん中（[fist]）へ移し、
-     * [grip] から [tip] への向きを指の向き（手首から中指の付け根へ。手の座標の −z）へ倒す。倒し方は、その 2 つの向きを重ねるいちばん小さい回転。
+     * 柄の長い持ち物を決めた向きへ突き出す持ち直し（激流で回るときのトライデント）。持ち物の [grip] の点を拳の穴の真ん中（[fist]）へ移し、
+     * [grip] から [tip] への向きを [along]（モデル空間。激流では体の芯の向き [bodyAxis]）へ倒す。倒し方は、その 2 つの向きを重ねるいちばん小さい回転。
      * [grip]・[tip] と返す変換は、手の座標（[hand]）を [scale] 倍した空間のもの（描く側は、その空間で持ち物の置き方より先にこれを掛ける）。手の骨が無ければ null
      */
-    fun thrust(skinner: Skinner, rightHand: Boolean, scale: Float, grip: Vec3, tip: Vec3): Mat4? {
+    fun thrust(skinner: Skinner, rightHand: Boolean, scale: Float, grip: Vec3, tip: Vec3, along: Vec3): Mat4? {
         val h = (if (rightHand) right else left) ?: return null
         val center = fist(skinner, rightHand) ?: return null
         val g = skinner.globals[h.node]
         val r = g.rotation()
+        val x = r.rotate(h.x)
+        val y = r.rotate(h.y)
+        val z = r.rotate(h.z)
         val d = center - g.transformPoint(h.origin)
-        val target = Vec3(d.dot(r.rotate(h.x)), d.dot(r.rotate(h.y)), d.dot(r.rotate(h.z))) * (1f / scale)
-        val turn = Quat.fromTo((tip - grip).normalized(), Vec3(0f, 0f, -1f))
+        val target = Vec3(d.dot(x), d.dot(y), d.dot(z)) * (1f / scale)
+        val turn = Quat.fromTo((tip - grip).normalized(), Vec3(along.dot(x), along.dot(y), along.dot(z)))
         return Mat4.fromTRS(target - turn.rotate(grip), turn, Vec3(1f, 1f, 1f))
+    }
+
+    /** [skinner] の今の姿勢での体の芯の向き（腰の骨から頭の骨へ。頭が無ければ首・胸。モデル空間、長さ 1）。骨が無ければ null */
+    fun bodyAxis(skinner: Skinner): Vec3? {
+        val hips = avatar.humanoid[HumanBone.HIPS].takeIf { it >= 0 } ?: return null
+        val top = listOf(HumanBone.HEAD, HumanBone.NECK, HumanBone.UPPER_CHEST, HumanBone.CHEST).firstNotNullOfOrNull { b -> avatar.humanoid[b].takeIf { it >= 0 } } ?: return null
+        val d = skinner.globals[top].translation() - skinner.globals[hips].translation()
+        return if (d.length() < EPS) null else d.normalized()
     }
 
     /**

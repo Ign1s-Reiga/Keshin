@@ -333,7 +333,7 @@ object AvatarRenderHook {
 
     /**
      * 激流で回るときに突き出すトライデントの持ち直し（手の座標を [k] 倍した空間で、持ち物の置き方より先に掛ける）。TridentModel の柄の端から 2 ピクセルの所を拳で握り、
-     * 真ん中の穂先の向きを腕の先の向きへ倒す（[net.reiga7953.keshin.anim.ItemAnchors.thrust]）。2 つの点は、バニラと同じ置き方（その場面の display と、
+     * 真ん中の穂先の向きを体の芯（腰から頭へ。回す軸と同じ向き）に平行にする（[net.reiga7953.keshin.anim.ItemAnchors.thrust]）。2 つの点は、バニラと同じ置き方（その場面の display と、
      * items の定義の変換。トライデントは scale(1, −1, −1)）で手の座標へ移してから渡す。描き方がトライデントのモデルでなければ（資源パックで変わっていれば）null
      */
     private fun tridentThrust(avatar: LoadedAvatar, item: ItemStackRenderState, context: ItemDisplayContext, right: Boolean, k: Float): Matrix4f? {
@@ -347,7 +347,9 @@ object AvatarRenderHook {
         val m = pose.pose().mul(layer.`keshin$localTransform`())
         val gripAt = m.transformPosition(Vector3f(0f, TRIDENT_GRIP, 0f))
         val tipAt = m.transformPosition(Vector3f(0f, TRIDENT_TIP, 0f))
-        val thrust = avatar.driver.anchors.thrust(avatar.driver.skinned.skinner, right, k, Vec3(gripAt.x, gripAt.y, gripAt.z), Vec3(tipAt.x, tipAt.y, tipAt.z)) ?: return null
+        val skinner = avatar.driver.skinned.skinner
+        val axis = avatar.driver.anchors.bodyAxis(skinner) ?: return null
+        val thrust = avatar.driver.anchors.thrust(skinner, right, k, Vec3(gripAt.x, gripAt.y, gripAt.z), Vec3(tipAt.x, tipAt.y, tipAt.z), axis) ?: return null
         return Matrix4f().set(thrust.m)
     }
 

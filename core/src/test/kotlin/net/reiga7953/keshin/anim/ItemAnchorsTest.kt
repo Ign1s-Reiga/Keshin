@@ -235,11 +235,11 @@ class ItemAnchorsTest {
     }
 
     /**
-     * 突き出す持ち直しでは、持ち物の握る点が拳の穴の真ん中へ来て、握る点から先への向きが指の向き（T ポーズの右手なら −X、左手なら +X）になる。
+     * 突き出す持ち直しでは、持ち物の握る点が拳の穴の真ん中へ来て、握る点から先への向きが渡した向き（体の芯の向きと、T ポーズの指の向き）になる。
      * 持ち物の点は、手の座標を倍率で大きくした空間で持ち直しを掛け、手の座標からモデル空間へ戻して確かめる
      */
     @Test
-    fun aThrustItemPointsAlongTheFingersFromTheFist() {
+    fun aThrustItemPointsTheGivenWayFromTheFist() {
         val a = withFingers()
         val skinner = Skinner(a)
         val anchors = ItemAnchors(a, HumanoidRig(a, skinner))
@@ -247,16 +247,27 @@ class ItemAnchorsTest {
         val grip = Vec3(0.1f, -1.6f, 0.2f)
         val tip = Vec3(0.3f, 0.4f, -0.1f)
         val scale = 0.8f
-        for ((right, fingers) in listOf(true to Vec3(-1f, 0f, 0f), false to Vec3(1f, 0f, 0f))) {
+        val up = anchors.bodyAxis(skinner)!!
+        for ((right, along) in listOf(true to up, false to up, true to Vec3(-1f, 0f, 0f), false to Vec3(1f, 0f, 0f))) {
             val out = FloatArray(12)
             assertTrue(anchors.hand(skinner, right, out))
-            val thrust = anchors.thrust(skinner, right, scale, grip, tip)!!
+            val thrust = anchors.thrust(skinner, right, scale, grip, tip, along)!!
             fun model(p: Vec3): Vec3 {
                 val q = thrust.transformPoint(p) * scale
                 return Vec3(out[0] + out[3] * q.x + out[6] * q.y + out[9] * q.z, out[1] + out[4] * q.x + out[7] * q.y + out[10] * q.z, out[2] + out[5] * q.x + out[8] * q.y + out[11] * q.z)
             }
             assertNear(anchors.fist(skinner, right)!!, model(grip))
-            assertNear(fingers, (model(tip) - model(grip)).normalized())
+            assertNear(along, (model(tip) - model(grip)).normalized())
         }
+    }
+
+    /** 体の芯の向きは腰の骨から頭の骨へ（この骨組みには頭と首が無いので胸へ。T ポーズなら真上） */
+    @Test
+    fun theBodyAxisRunsFromTheHipsToTheHead() {
+        val a = withFingers()
+        val skinner = Skinner(a)
+        val anchors = ItemAnchors(a, HumanoidRig(a, skinner))
+        skinner.update()
+        assertNear(Vec3(0f, 1f, 0f), anchors.bodyAxis(skinner))
     }
 }
