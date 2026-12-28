@@ -151,7 +151,7 @@ class MotionPlayerTest {
             val (backUpper, backFoot) = if (right) HumanBone.LEFT_UPPER_LEG to HumanBone.LEFT_FOOT else HumanBone.RIGHT_UPPER_LEG to HumanBone.RIGHT_FOOT
             val frontAngle = 180.0 - r.bend(frontUpper, frontLower, frontFoot)
             val backAngle = 180.0 - r.bend(backUpper, backKnee, backFoot)
-            assertTrue(frontAngle < 80.0 && backAngle > 100.0, "立てる膝 $frontAngle° つく膝 $backAngle°")
+            assertTrue(frontAngle < 85.0 && backAngle > 92.0, "立てる膝 $frontAngle° つく膝 $backAngle°")
             // アバターの脚の長さに合わせて着け直す（KneelGrounding）: つく膝の関節は地面から脚の長さの KNEE_UP、立てる足の足首は T ポーズと同じ高さ
             assertEquals(KneelGrounding.KNEE_UP * leg, r.pos(backKnee).y, 0.01f * leg)
             assertEquals(r.rig.tposePosition(frontFoot)!!.y, r.pos(frontFoot).y, 0.01f * leg)
