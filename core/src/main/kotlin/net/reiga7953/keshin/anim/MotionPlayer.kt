@@ -177,12 +177,12 @@ class MotionPlayer(
     fun weight(slot: MotionSlot): Float = weights[slot.ordinal]
 
     /**
-     * 弓を引く・盾を構えるあいだ、[right] の手（弓・盾を持つ手）の持ち物に掛ける変換（手の座標を持ち物の 1 ブロックの長さ倍した空間で、持ち物の置き方より先に掛ける。
-     * 弓は大きくして矢が拳の上を通るようずらし、盾は手首を前腕に揃えた手の中でバニラの向きに戻す。[ItemUsePose.heldItem]）。
-     * その手で弓を引いても盾を構えてもいなければ null。[update] の後に読む
+     * 物を使うあいだ、[right] の手（使っている持ち物を持つ手）の持ち物に掛ける変換（手の座標を持ち物の 1 ブロックの長さ倍した空間で、持ち物の置き方より先に掛ける。
+     * 弓は大きくして矢が拳の上を通るようずらし、盾は手首を前腕に揃えた手の中でバニラの向きに戻し、食べ物は絵の表を前へ向けて斜めに持つ。[ItemUsePose.heldItem]）。
+     * その手で物を使っていなければ null。[update] の後に読む
      */
     fun heldItemTransform(right: Boolean): Mat4? =
-        if (usePose != null && (use == ArmUse.BOW || use == ArmUse.BLOCK) && useRight == right && useWeight > MIN_WEIGHT) usePose.heldItem() else null
+        if (usePose != null && use != null && useRight == right && useWeight > MIN_WEIGHT) usePose.heldItem() else null
 
     fun update(input: MotionInput, dt: Float) {
         lastDt = dt.coerceAtLeast(0f)

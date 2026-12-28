@@ -21,7 +21,7 @@ enum class ArmUse {
     /** 弓を引く（バニラの BOW_AND_ARROW）。弓を持つ腕を視線の向きへ伸ばし、反対の手で弦を引く */
     BOW,
 
-    /** 食べる・飲む（バニラは三人称の腕の形を持たない）。持つ手を口へ運び、小刻みに揺らす */
+    /** 食べる・飲む（バニラは三人称の腕の形を持たない）。持つ手を口へ運び、かじる */
     EAT,
 }
 
@@ -43,8 +43,10 @@ enum class ArmUse {
  *   矢が拳のすぐ上を通るようずらす。
  *   引く手は、使い始めから弓の絵が引ききる（18 tick）まで、絵の弦の位置に合わせて下げる。肘は肩の高さで外へ張り、手首は前腕にまっすぐ揃える。
  *   持ち物の向きはバニラの BOW_AND_ARROW の弓の腕のもの（しゃがんだ分は入れない）を、矢がちょうど視線の向きになるよう少し回したもの
- * - 食べる: 食べ物の真ん中を口の前に置く。食べ物の絵は縦にして体の前後に向け（正面からは縁だけが見え、顔を隠さない）、手の甲を前へ向けて持つ。
- *   使い始めから [EAT_BOB_DELAY] tick たつと、バニラの一人称と同じ周期（4 tick）で小刻みに上下させる
+ * - 食べる: 食べ物の絵の表を前へ向けて上の端を顔の側へ少し倒し、牛肉の絵の長い向きを縦から体の内へ倒して斜めに持ち、上の端（先）を口の前に置く。
+ *   拳は下の端の近くを持つ（手は指を体の内へ向けて前腕にまっすぐ揃え、食べ物はそのぶん手の中で回す。[heldItem]）。
+ *   使い始めから [EAT_BOB_DELAY] tick たつと、バニラの一人称と同じ周期（4 tick）で先を口へ寄せては離す（かじる）。
+ *   絵を体の前後へ向けると、細い縁を顔へ向けて縦に持っているように見えた
  *
  * 位置は、腕の骨の長さと、モーションで置いた姿勢での肩・頭・目の骨の位置（[HumanoidRig.posedPositions]）から決めるので、体つきの違うアバターでも同じ形になる。
  * 持ち物の大きさはバニラと同じ（アバターの大きさに合わせない）なので、持ち物の点（弓の矢筈・食べ物の真ん中）は、持ち物の 1 ブロックの長さ（[MotionInput.itemScale]）で直す
@@ -126,6 +128,7 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
     /**
      * 物を使うあいだ、持ち物を持つ手の持ち物に掛ける変換（手の座標を持ち物の 1 ブロックの長さ倍した空間で、持ち物の置き方より先に掛ける）。
      * 弓は [bow] で決めた倍率にし、矢が拳のすぐ上を通るよう親指の向きへずらす。盾は、手首を前腕に揃えて回した手の中で逆に回し、バニラの向きに戻す。
+     * 食べ物は、絵の表を前へ向けて斜めに持つよう手の中で回し、拳が下の端の近くを持つようずらす。
      * 腕の形の重みが小さいほど、元の大きさと置き方に近づく
      */
     fun heldItem(): Mat4 = itemFix
@@ -227,13 +230,25 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
     private fun eat(arm: Arm, ticks: Float, k: Float, world: Array<Quat>, local: Array<Quat>, w: Float) {
         val s = pos[arm.upper.ordinal] ?: return
         val face = face(world, k) ?: return
-        // 指を体の内へ向け、親指を上（顔の側へ少し倒す）へ向けて、食べ物の絵を縦に体の前後へ向ける
         val inward = face.turn.rotate(-arm.out)
-        val thumb = face.turn.rotate(Vec3(0f, cos(EAT_TILT), -sin(EAT_TILT)))
-        val frame = ItemAnchors.basis(inward.cross(thumb), thumb, -inward)
-        val bob = if (ticks >= EAT_BOB_DELAY) abs(cos(ticks * PI.toFloat() / 4f)) * EAT_BOB * k else 0f
-        val food = face.at(MOUTH.y, MOUTH.z, 0f) + face.turn.rotate(Vec3(0f, EAT_FOOD.y + bob, EAT_FOOD.z) * k)
-        val fist = food - frame.rotate(FOOD_CENTER) * k
+        // 食べ物の絵の表を前へ向けて上の端を顔の側へ [EAT_FACE] 倒し、牛肉の絵の長い向き（[BEEF_AXIS]）を縦から体の内へ [EAT_LEAN] 倒す
+        val front = face.turn.rotate(Vec3(0f, sin(EAT_FACE), cos(EAT_FACE)))
+        val up = face.turn.rotate(Vec3(0f, cos(EAT_FACE), -sin(EAT_FACE)))
+        val long = up * cos(EAT_LEAN) + inward * sin(EAT_LEAN)
+        // 手は指を体の内へ向け（前腕にまっすぐ）、親指を食べ物の上の向きへ向ける
+        val frame = ItemAnchors.basis(inward.cross(up), up, -inward)
+        // 食べ物は手の中で回し、真ん中を拳から長い向きへ [EAT_GRIP] の所に置く（拳が牛肉の下の端の近くを持つ）
+        val inv = frame.conjugate()
+        val along = inv.rotate(long)
+        val shown = inv.rotate(front)
+        val spin = Quat.slerp(Quat.IDENTITY, (ItemAnchors.basis(along, shown.cross(along), shown) * BEEF_FRAME.conjugate()).normalized(), w).normalized()
+        val center = FOOD_CENTER + (along * EAT_GRIP - FOOD_CENTER) * w
+        itemFix = Mat4.fromTRS(center - spin.rotate(FOOD_CENTER), spin, Vec3(1f, 1f, 1f))
+        // 牛肉の先を口の前に置いて、かじる: 口へ寄せては離す。口へいちばん寄ったところで向きを返す（1 － |sin|）
+        val bite = if (ticks >= EAT_BOB_DELAY) (1f - abs(sin(ticks * PI.toFloat() / 4f))) * EAT_BITE else 0f
+        val tip = face.at(MOUTH.y, MOUTH.z, 0f) + face.turn.rotate(Vec3(0f, 0f, EAT_TIP - bite) * k)
+        val food = tip - long * (BEEF_HALF * k)
+        val fist = food - frame.rotate(center) * k
         val hint = face.turn.rotate(arm.out * EAT_ELBOW.x + Vec3(0f, 0f, EAT_ELBOW.z)) + Vec3(0f, EAT_ELBOW.y, 0f)
         place(arm, s, fist, frame, hint, world, local, w)
     }
@@ -444,17 +459,32 @@ class ItemUsePose(private val rig: HumanoidRig, anchors: ItemAnchors) {
         /** 食べ物の絵の真ん中の、手の持ち物の座標での位置（ブロック。item/generated の thirdperson_righthand の置き方を通したもの） */
         val FOOD_CENTER = Vec3(0f, 0.1875f, 0.0625f)
 
-        /** 食べ物の真ん中の、口からの位置（ブロック。y は顔の上、z は前）。絵の上の後ろの角が口に来る */
-        val EAT_FOOD = Vec3(0f, -0.16f, 0.24f)
+        /** 牛肉の絵の長い向き（(2, 12) ピクセルから (14, 4) ピクセルへ。手の持ち物の座標で、絵の u は x、v は －y） */
+        val BEEF_AXIS = Vec3(12f, 8f, 0f).normalized()
 
-        /** 食べ物を持つ手の親指を、上から顔の側へ倒す角度（ラジアン） */
-        val EAT_TILT = (35.0 * PI / 180.0).toFloat()
+        /** 牛肉の絵の真ん中から先（(14, 4) ピクセル）までの長さ（ブロック。item/generated の thirdperson_righthand の置き方の大きさ 0.55 を掛けたもの） */
+        val BEEF_HALF = Vec3(6f, 4f, 0f).length() / 16f * 0.55f
 
-        /** 食べる手を揺らし始める、使い始めからの tick（バニラの一人称と同じく、32 tick の 2 割） */
+        /** 牛肉の絵の、長い向き・それに直交する絵の面の向き・絵の表（+z）を軸にした回転（手の持ち物の座標） */
+        val BEEF_FRAME: Quat = ItemAnchors.basis(BEEF_AXIS, Z.cross(BEEF_AXIS), Z)
+
+        /** 前へ向けた食べ物の絵の上の端を、縦から顔の側へ倒す角度（ラジアン） */
+        val EAT_FACE = (15.0 * PI / 180.0).toFloat()
+
+        /** 牛肉の絵の長い向きを、縦から体の内へ倒す角度（ラジアン）。腕の側の下の端を拳で持ち、上の端を口へ向ける */
+        val EAT_LEAN = (40.0 * PI / 180.0).toFloat()
+
+        /** 拳から食べ物の絵の真ん中までの、牛肉の絵の長い向きに沿った長さ（ブロック）。拳が下の端の近くを持つ */
+        const val EAT_GRIP = 0.15f
+
+        /** 牛肉の絵の先（上の端）を置く、口からの前への長さ（ブロック） */
+        const val EAT_TIP = 0.08f
+
+        /** かじり始める、使い始めからの tick（バニラの一人称が揺らし始めるのと同じく、32 tick の 2 割） */
         const val EAT_BOB_DELAY = 6.4f
 
-        /** 食べる手を揺らす高さ（ブロック） */
-        const val EAT_BOB = 0.07f
+        /** かじるときに食べ物の先を口へ寄せる長さ（ブロック） */
+        const val EAT_BITE = 0.05f
 
         /** 食べる腕の肘を出す向き（x は外、y は上、z は前） */
         val EAT_ELBOW = Vec3(0.7f, -1f, -0.3f)

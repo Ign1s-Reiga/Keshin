@@ -171,26 +171,45 @@ class MotionPlayerTest {
     }
 
     /**
-     * 食べると、食べ物の絵の真ん中を口の前（[ItemUsePose.MOUTH] と [ItemUsePose.EAT_FOOD]）に置き、使い始めから 6.4 tick たつと 4 tick ごとに上下に揺らす
+     * 食べると、牛肉の絵の表を前へ向けて上の端を顔の側へ [ItemUsePose.EAT_FACE] 倒し、長い向きを縦から体の内へ [ItemUsePose.EAT_LEAN] 倒して持ち、
+     * 先（絵の真ん中から長い向きへ [ItemUsePose.BEEF_HALF]）を口（[ItemUsePose.MOUTH]）の [ItemUsePose.EAT_TIP] 前に置く。拳は真ん中より下で持つ。
+     * 使い始めから 6.4 tick たつと、4 tick ごとに先を口へ [ItemUsePose.EAT_BITE] だけ寄せては離す（かじる）
      */
     @Test
     fun eatingBringsTheFoodToTheMouthAndBobsIt() {
         val r = Rigged(TestAvatars.humanoid(eyes = true))
-        fun food(t: Int): Vec3 {
+        var axis = Vec3.ZERO
+        var front = Vec3.ZERO
+        var low = 0f
+        fun tip(t: Int): Vec3 {
             r.step(MotionInput(use = ArmUse.EAT, useRight = true, useTicks = t.toFloat(), itemScale = ITEM_SCALE), dt = 1f / 20f)
             val (fist, x, y, z) = r.hand(right = true)
-            return fist + (x * ItemUsePose.FOOD_CENTER.x + y * ItemUsePose.FOOD_CENTER.y + z * ItemUsePose.FOOD_CENTER.z) * ITEM_SCALE
+            fun inHand(v: Vec3) = x * v.x + y * v.y + z * v.z
+            // 牛肉の絵の真ん中・長い向き・表の向き（手の中で回した後）
+            val fix = r.player.heldItemTransform(right = true)!!
+            val center = fist + inHand(fix.transformPoint(ItemUsePose.FOOD_CENTER)) * ITEM_SCALE
+            axis = inHand(fix.rotation().rotate(ItemUsePose.BEEF_AXIS)).normalized()
+            front = inHand(fix.rotation().rotate(Vec3(0f, 0f, 1f))).normalized()
+            low = center.y - fist.y
+            return center + axis * (ItemUsePose.BEEF_HALF * ITEM_SCALE)
         }
-        for (t in 0..5) food(t)
+        for (t in 0..5) tip(t)
         val head = r.pos(HumanBone.HEAD)
         val h = (r.pos(HumanBone.LEFT_EYE).y + r.pos(HumanBone.RIGHT_EYE).y) / 2f - head.y
         val mouth = head + Vec3(0f, ItemUsePose.MOUTH.y * h, ItemUsePose.MOUTH.z * h)
-        assertNear(mouth + Vec3(0f, ItemUsePose.EAT_FOOD.y, ItemUsePose.EAT_FOOD.z) * ITEM_SCALE, food(6), 1e-2f)
-        food(7)
-        val up = food(8)
-        food(9)
-        val down = food(10)
-        assertEquals(ItemUsePose.EAT_BOB * ITEM_SCALE, up.y - down.y, 1e-2f)
+        assertNear(mouth + Vec3(0f, 0f, ItemUsePose.EAT_TIP) * ITEM_SCALE, tip(6), 1e-2f)
+        // 右手なので体の内は +X（アバターの左）
+        val lean = ItemUsePose.EAT_LEAN
+        val tilt = ItemUsePose.EAT_FACE
+        assertNear(Vec3(kotlin.math.sin(lean), kotlin.math.cos(lean) * kotlin.math.cos(tilt), -kotlin.math.cos(lean) * kotlin.math.sin(tilt)), axis, 0.02f)
+        assertNear(Vec3(0f, kotlin.math.sin(tilt), kotlin.math.cos(tilt)), front, 0.02f)
+        assertTrue(low > 0.05f * ITEM_SCALE, "拳は食べ物の真ん中より下: $low")
+        tip(7)
+        val near = tip(8)
+        tip(9)
+        val far = tip(10)
+        assertNear(mouth + Vec3(0f, 0f, ItemUsePose.EAT_TIP) * ITEM_SCALE, far, 1e-2f)
+        assertNear(mouth + Vec3(0f, 0f, ItemUsePose.EAT_TIP - ItemUsePose.EAT_BITE) * ITEM_SCALE, near, 1e-2f)
     }
 
     /**
