@@ -103,6 +103,7 @@ public sealed class GltfImporter
         Meshes();
         if (vrm?.Version == 0) TurnAround();
         Humanoid();
+        VrmSprings();
         if (options.Springs != null)
         {
             // 骨が見つからないか、いくつも当てはまるものは入れない（SpringsImport が警告する）
@@ -665,6 +666,176 @@ public sealed class GltfImporter
             }
         }
         worlds = null;
+    }
+
+    // ------------------------------------------------------------ 揺れもの（VRM のスプリングボーン）
+
+    /// <summary>VRM 0.x の末端に足す仮の先の長さ（m。UniVRM 0.x と同じ）</summary>
+    private const float VirtualTail = 0.07f;
+
+    /// <summary>VRM のスプリングボーンの 1 つの鎖に入れられる関節の数（仕様の上限）</summary>
+    private const int MaxVrmJoints = 256;
+
+    /// <summary>
+    /// VRM のスプリングボーンを、ノードを Keshin の番号に直して入れる（設計書「VRM の揺れもの（スプリングボーン）の計算」）。0.x は向きを回したので、コライダーの位置と重力の向きも回す。
+    /// 0.x の鎖は UniVRM 0.x と同じく、根元の骨から下のすべての骨を関節にし、先は最初の子（無ければ、親からの向きに 7 cm 伸ばした仮の先）。
+    /// 2 番目からの子はそこから新しい鎖にする。決まりに合わない鎖（関節が子孫の順に並んでいない・ほかの関節と重なる・多すぎる）は入れずに警告する
+    /// </summary>
+    private void VrmSprings()
+    {
+        if (vrm == null || vrm.Springs.Count == 0) return;
+        var turn = vrm.Version == 0;
+        Vector3 Turn(Vector3 p) => turn ? new Vector3(-p.X, p.Y, -p.Z) : p;
+        int Map(int gltf) => gltf >= 0 && nodeMap.TryGetValue(gltf, out var k) ? k : -1;
+
+        var colliderMap = new int[vrm.SpringColliders.Count];
+        for (var i = 0; i < vrm.SpringColliders.Count; i++)
+        {
+            var c = vrm.SpringColliders[i];
+            var node = Map(c.Node);
+            colliderMap[i] = -1;
+            if (node < 0)
+            {
+                Warn($"VRM の揺れもののコライダー {i} 番は、形かノードが読めないので入れません");
+                continue;
+            }
+            colliderMap[i] = avatar.Springs.VrmColliders.Count;
+            avatar.Springs.VrmColliders.Add(new K.VrmCollider(node, c.Capsule ? K.VrmColliderShape.Capsule : K.VrmColliderShape.Sphere)
+            {
+                Offset = Turn(c.Offset),
+                Tail = Turn(c.Tail),
+                Radius = MathF.Max(c.Radius, 0f),
+            });
+        }
+        List<int> CollidersOf(Vrm.SpringChain s)
+        {
+            var list = new List<int>();
+            foreach (var g in s.ColliderGroups)
+            {
+                if (g < 0 || g >= vrm.SpringColliderGroups.Count) continue;
+                foreach (var c in vrm.SpringColliderGroups[g])
+                {
+                    if (c >= 0 && c < colliderMap.Length && colliderMap[c] >= 0 && !list.Contains(colliderMap[c])) list.Add(colliderMap[c]);
+                }
+            }
+            return list;
+        }
+        bool Below(int ancestor, int node)
+        {
+            for (var n = parents[node]; n >= 0; n = parents[n]) if (n == ancestor) return true;
+            return false;
+        }
+        K.VrmJoint JointOf(int node, Vrm.SpringJoint j) => new K.VrmJoint(node)
+        {
+            HitRadius = MathF.Max(j.HitRadius, 0f),
+            Stiffness = MathF.Max(j.Stiffness, 0f),
+            GravityPower = MathF.Max(j.GravityPower, 0f),
+            GravityDir = Turn(j.GravityDir),
+            DragForce = Math.Clamp(j.DragForce, 0f, 1f),
+        };
+        var used = new HashSet<int>();
+        void Add(string name, int center, List<K.VrmJoint> joints, List<int> colliders)
+        {
+            var label = name.Length > 0 ? $"「{name}」" : $"{avatar.Springs.VrmSprings.Count} 番";
+            if (joints.Count == 0 || (joints.Count == 1 && joints[0].Tail == null))
+            {
+                Warn($"VRM の揺れもの{label}は、回る関節が無いので入れません");
+                return;
+            }
+            if (joints.Count > MaxVrmJoints)
+            {
+                Warn($"VRM の揺れもの{label}は、関節が多すぎるので入れません（{joints.Count} 個。{MaxVrmJoints} 個まで）");
+                return;
+            }
+            for (var k = 1; k < joints.Count; k++)
+            {
+                if (Below(joints[k - 1].Node, joints[k].Node)) continue;
+                Warn($"VRM の揺れもの{label}は、関節が親から子の順に並んでいないので入れません");
+                return;
+            }
+            if (joints.Any(j => used.Contains(j.Node)) || joints.Select(j => j.Node).Distinct().Count() != joints.Count)
+            {
+                Warn($"VRM の揺れもの{label}は、関節がほかの関節と重なるので入れません");
+                return;
+            }
+            if (center >= 0 && center != joints[0].Node && !Below(center, joints[0].Node))
+            {
+                Warn($"VRM の揺れもの{label}の center が最初の関節かその祖先ではないので、center を使いません");
+                center = -1;
+            }
+            foreach (var j in joints) used.Add(j.Node);
+            var spring = new K.VrmSpring(name) { Center = center };
+            spring.Joints.AddRange(joints);
+            spring.Colliders.AddRange(colliders);
+            avatar.Springs.VrmSprings.Add(spring);
+        }
+
+        foreach (var s in vrm.Springs)
+        {
+            var center = Map(s.Center);
+            if (s.Center >= 0 && center < 0) Warn($"VRM の揺れもの「{s.Name}」の center のノードが無いので、center を使いません");
+            var colliders = CollidersOf(s);
+            if (vrm.Version == 1)
+            {
+                var joints = new List<K.VrmJoint>();
+                foreach (var j in s.Joints)
+                {
+                    var node = Map(j.Node);
+                    if (node < 0) break;
+                    joints.Add(JointOf(node, j));
+                }
+                if (joints.Count != s.Joints.Count)
+                {
+                    Warn($"VRM の揺れもの「{s.Name}」は、関節のノードが無いので入れません");
+                    continue;
+                }
+                Add(s.Name, center, joints, colliders);
+                continue;
+            }
+            // 0.x: 根元から最初の子をたどって 1 本の鎖にし、2 番目からの子は新しい鎖にする。
+            // UniVRM 0.x の行きがけ順と同じく、深いところの枝から、同じ骨の枝は子の順に
+            foreach (var r in s.Roots)
+            {
+                var root = Map(r);
+                if (root < 0)
+                {
+                    Warn($"VRM の揺れもの「{s.Name}」の根元の骨（glTF のノード {r} 番）が無いので、その鎖を入れません");
+                    continue;
+                }
+                var starts = new Stack<int>();
+                starts.Push(root);
+                while (starts.Count > 0)
+                {
+                    var n = starts.Pop();
+                    var joints = new List<K.VrmJoint>();
+                    var branches = new List<List<int>>();
+                    while (true)
+                    {
+                        joints.Add(JointOf(n, s.Template));
+                        var kids = avatar.Nodes[n].Children;
+                        if (kids.Count == 0) break;
+                        branches.Add(kids.Skip(1).ToList());
+                        n = kids[0];
+                    }
+                    // 末端の仮の先: 親から末端への向きに 7 cm（世界の長さ）伸ばした所を、末端のノードの局所の位置にする
+                    var leaf = joints[^1].Node;
+                    if (parents[leaf] >= 0)
+                    {
+                        var at = World(leaf).Translation;
+                        var dir = at - World(parents[leaf]).Translation;
+                        if (dir.LengthSquared() > 1e-12f && Matrix4x4.Invert(World(leaf), out var inverse))
+                        {
+                            joints[^1].Tail = Vector3.Transform(at + Vector3.Normalize(dir) * VirtualTail, inverse);
+                        }
+                    }
+                    Add((s.Name.Length > 0 ? s.Name : "secondary") + "/" + avatar.Nodes[joints[0].Node].Name, center, joints, colliders);
+                    foreach (var b in branches)
+                    {
+                        for (var k = b.Count - 1; k >= 0; k--) starts.Push(b[k]);
+                    }
+                }
+            }
+        }
     }
 
     // ------------------------------------------------------------ Humanoid と身長

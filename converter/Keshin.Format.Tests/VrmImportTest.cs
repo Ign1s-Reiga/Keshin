@@ -256,4 +256,147 @@ public class VrmImportTest
         Assert.True(File.Exists(Path.Combine(dir, "avatar.keshin")));
         Assert.Contains("VRM 1.0 の利用条件", output.ToString());
     }
+
+    /// <summary>
+    /// HumanoidAvatar の Head（2 番。(0, 1, 0)）の下に髪の骨を足す: 16 Hair1（(0, 0.1, 0.05)）の下に 17 Hair2（(0, －0.1, 0)）→ 18 Hair3（(0, －0.1, 0)）、
+    /// Hair1 の 2 番目の子に 19 HairB（(0.05, －0.1, 0)）
+    /// </summary>
+    private static void AddHair(TestGltf g)
+    {
+        var nodes = (JsonArray)g.Json["nodes"]!;
+        nodes.Add(new JsonObject { ["name"] = "Hair1", ["translation"] = TestGltf.Numbers(0, 0.1f, 0.05f), ["children"] = TestGltf.Ints(17, 19) });
+        nodes.Add(new JsonObject { ["name"] = "Hair2", ["translation"] = TestGltf.Numbers(0, -0.1f, 0), ["children"] = TestGltf.Ints(18) });
+        nodes.Add(new JsonObject { ["name"] = "Hair3", ["translation"] = TestGltf.Numbers(0, -0.1f, 0) });
+        nodes.Add(new JsonObject { ["name"] = "HairB", ["translation"] = TestGltf.Numbers(0.05f, -0.1f, 0) });
+        ((JsonObject)nodes[2]!)["children"] = TestGltf.Ints(16);
+    }
+
+    /// <summary>VRM 1.0 の揺れものは値をそのまま入れ、決まりに合わない鎖は入れない。内向きのコライダーの拡張は、もとの形のほうを使う</summary>
+    [Fact]
+    public void Vrm1SpringBonesAreReadAsTheyAre()
+    {
+        var g = Vrm1();
+        AddHair(g);
+        ((JsonArray)g.Json["extensionsUsed"]!).Add("VRMC_springBone");
+        ((JsonArray)g.Json["extensionsUsed"]!).Add("VRMC_springBone_extended_collider");
+        ((JsonObject)g.Json["extensions"]!)["VRMC_springBone"] = new JsonObject
+        {
+            ["specVersion"] = "1.0",
+            ["colliders"] = new JsonArray(
+                new JsonObject { ["node"] = 2, ["shape"] = new JsonObject { ["sphere"] = new JsonObject { ["offset"] = TestGltf.Numbers(0, 0.1f, 0), ["radius"] = 0.08f } } },
+                new JsonObject
+                {
+                    ["node"] = 1,
+                    ["shape"] = new JsonObject { ["capsule"] = new JsonObject { ["offset"] = TestGltf.Numbers(0, 0, 0), ["tail"] = TestGltf.Numbers(0, 0.2f, 0), ["radius"] = 0.1f } },
+                    ["extensions"] = new JsonObject { ["VRMC_springBone_extended_collider"] = new JsonObject() },
+                }),
+            ["colliderGroups"] = new JsonArray(new JsonObject { ["colliders"] = TestGltf.Ints(0) }, new JsonObject { ["colliders"] = TestGltf.Ints(1, 0) }),
+            ["springs"] = new JsonArray(
+                new JsonObject
+                {
+                    ["name"] = "Hair",
+                    ["center"] = 0,
+                    ["colliderGroups"] = TestGltf.Ints(0, 1),
+                    ["joints"] = new JsonArray(
+                        new JsonObject { ["node"] = 16, ["hitRadius"] = 0.02f, ["stiffness"] = 2f, ["gravityPower"] = 0.1f, ["gravityDir"] = TestGltf.Numbers(0, -1, 0), ["dragForce"] = 0.4f },
+                        new JsonObject { ["node"] = 17 },
+                        new JsonObject { ["node"] = 18 }),
+                },
+                new JsonObject { ["name"] = "Bad", ["joints"] = new JsonArray(new JsonObject { ["node"] = 19 }, new JsonObject { ["node"] = 18 }) }),
+        };
+        var (a, warnings) = Import(g);
+        var hair = Assert.Single(a.Springs.VrmSprings);
+        Assert.Equal("Hair", hair.Name);
+        Assert.Equal(0, hair.Center);
+        Assert.Equal(new[] { 16, 17, 18 }, hair.Joints.Select(j => j.Node));
+        var first = hair.Joints[0];
+        Close(0.02f, first.HitRadius);
+        Close(2f, first.Stiffness);
+        Close(0.1f, first.GravityPower);
+        Close(new Vector3(0, -1, 0), first.GravityDir);
+        Close(0.4f, first.DragForce);
+        // 省いた値は VRM の既定値
+        Close(1f, hair.Joints[1].Stiffness);
+        Close(0.5f, hair.Joints[1].DragForce);
+        Assert.Null(hair.Joints[2].Tail);
+        Assert.Equal(new[] { 0, 1 }, hair.Colliders);
+        var sphere = a.Springs.VrmColliders[0];
+        Assert.Equal(VrmColliderShape.Sphere, sphere.Shape);
+        Close(new Vector3(0, 0.1f, 0), sphere.Offset);
+        Close(0.08f, sphere.Radius);
+        var capsule = a.Springs.VrmColliders[1];
+        Assert.Equal(VrmColliderShape.Capsule, capsule.Shape);
+        Close(new Vector3(0, 0.2f, 0), capsule.Tail);
+        Assert.Contains(warnings, w => w.Contains("VRM の揺れもの「Bad」は、関節が親から子の順に並んでいないので入れません"));
+        Assert.Contains(warnings, w => w.Contains("内向きのコライダーと平面"));
+    }
+
+    /// <summary>
+    /// VRM 0.x の揺れものは、UniVRM 0.x と同じく根元から下のすべての骨を関節にする。最初の子をたどった鎖と、2 番目からの子の鎖に分け、末端には親からの向きに 7 cm の仮の先を付ける。
+    /// 値はすべての関節に boneGroup のものを入れ、向きを回したのでコライダーの位置と重力の向きの X・Z の符号も変える
+    /// </summary>
+    [Fact]
+    public void Vrm0SpringBonesAreSplitLikeUniVrm()
+    {
+        var g = TestGltf.HumanoidAvatar();
+        AddHair(g);
+        g.Json["extensionsUsed"] = new JsonArray("VRM");
+        g.Json["extensions"] = new JsonObject
+        {
+            ["VRM"] = new JsonObject
+            {
+                ["meta"] = new JsonObject { ["title"] = "Old" },
+                ["humanoid"] = new JsonObject
+                {
+                    ["humanBones"] = new JsonArray(TestGltf.HumanoidNames.Select((n, i) => (JsonNode?)new JsonObject { ["bone"] = char.ToLowerInvariant(n[0]) + n.Substring(1), ["node"] = i }).ToArray()),
+                },
+                ["secondaryAnimation"] = new JsonObject
+                {
+                    ["colliderGroups"] = new JsonArray(new JsonObject
+                    {
+                        ["node"] = 2,
+                        ["colliders"] = new JsonArray(new JsonObject { ["offset"] = new JsonObject { ["x"] = 0.01f, ["y"] = 0.1f, ["z"] = 0.02f }, ["radius"] = 0.08f }),
+                    }),
+                    ["boneGroups"] = new JsonArray(new JsonObject
+                    {
+                        ["comment"] = "Hair",
+                        ["stiffiness"] = 1.5f,
+                        ["gravityPower"] = 0.2f,
+                        ["gravityDir"] = new JsonObject { ["x"] = 0.6f, ["y"] = -0.8f, ["z"] = 0f },
+                        ["dragForce"] = 0.4f,
+                        ["center"] = -1,
+                        ["hitRadius"] = 0.02f,
+                        ["bones"] = TestGltf.Ints(16),
+                        ["colliderGroups"] = TestGltf.Ints(0),
+                    }),
+                },
+            },
+        };
+        var (a, _) = Import(g);
+        Assert.Equal(2, a.Springs.VrmSprings.Count);
+        var (main, branch) = (a.Springs.VrmSprings[0], a.Springs.VrmSprings[1]);
+        Assert.Equal("Hair/Hair1", main.Name);
+        Assert.Equal(new[] { 16, 17, 18 }, main.Joints.Select(j => j.Node));
+        Assert.Equal("Hair/HairB", branch.Name);
+        Assert.Equal(new[] { 19 }, branch.Joints.Select(j => j.Node));
+        Assert.Equal(-1, main.Center);
+        foreach (var j in main.Joints.Concat(branch.Joints))
+        {
+            Close(0.02f, j.HitRadius);
+            Close(1.5f, j.Stiffness);
+            Close(0.2f, j.GravityPower);
+            Close(new Vector3(-0.6f, -0.8f, 0), j.GravityDir);
+            Close(0.4f, j.DragForce);
+        }
+        Assert.Null(main.Joints[0].Tail);
+        // Hair3 は Hair2 から真下にあるので、仮の先も真下へ 7 cm。HairB は Hair1 から (－0.05, －0.1, 0)（向きを回したもの）の向きへ 7 cm
+        Close(new Vector3(0, -0.07f, 0), main.Joints[2].Tail!.Value);
+        Close(Vector3.Normalize(new Vector3(-0.05f, -0.1f, 0)) * 0.07f, branch.Joints[0].Tail!.Value);
+        Assert.Equal(new[] { 0 }, main.Colliders);
+        Assert.Equal(new[] { 0 }, branch.Colliders);
+        var sphere = Assert.Single(a.Springs.VrmColliders);
+        Assert.Equal(2, sphere.Node);
+        Close(new Vector3(-0.01f, 0.1f, -0.02f), sphere.Offset);
+        Close(0.08f, sphere.Radius);
+    }
 }

@@ -5,7 +5,8 @@ namespace Keshin.Cli;
 
 /// <summary>
 /// VRM の拡張（設計書「CLI の読み込み（glTF・VRM）」）。glTF の JSON から、1.0 は VRMC_vrm と VRMC_materials_mtoon、0.x は VRM を読む。
-/// 取り出すのは Humanoid の骨の対応・名前と作者・利用条件・MToon の影。表情・揺れもの・コンストレイントは読まない（<see cref="Skipped"/> に名前だけ残す）
+/// 取り出すのは Humanoid の骨の対応・名前と作者・利用条件・MToon の影と、揺れもの（スプリングボーン。1.0 は VRMC_springBone）。
+/// 表情・コンストレイントは読まない（<see cref="Skipped"/> に名前だけ残す）
 /// </summary>
 public sealed class Vrm
 {
@@ -34,6 +35,53 @@ public sealed class Vrm
 
     /// <summary>読めなかった値</summary>
     public List<string> Warnings { get; } = new List<string>();
+
+    /// <summary>揺れもの（スプリングボーン）の鎖。ノードは glTF の番号、向きは VRM のまま</summary>
+    public List<SpringChain> Springs { get; } = new List<SpringChain>();
+
+    /// <summary>揺れもののコライダー。0.x はコライダーのグループの球を並べたもの</summary>
+    public List<SpringCollider> SpringColliders { get; } = new List<SpringCollider>();
+
+    /// <summary>揺れもののコライダーのグループ（<see cref="SpringColliders"/> の番号）</summary>
+    public List<List<int>> SpringColliderGroups { get; } = new List<List<int>>();
+
+    /// <summary>揺れものの関節の値（VRM 1.0 の joint。既定値は仕様のもの）</summary>
+    public sealed class SpringJoint
+    {
+        public int Node { get; set; } = -1;
+        public float HitRadius { get; set; }
+        public float Stiffness { get; set; } = 1f;
+        public float GravityPower { get; set; }
+        public Vector3 GravityDir { get; set; } = new Vector3(0f, -1f, 0f);
+        public float DragForce { get; set; } = 0.5f;
+    }
+
+    /// <summary>
+    /// 揺れものの鎖。1.0 は spring 1 つで、<see cref="Joints"/> に関節が並ぶ。0.x は boneGroup 1 つで、<see cref="Roots"/> に根元の骨が並び、
+    /// 値はすべての関節で <see cref="Template"/> のもの（関節の並べ方は読み込む側が UniVRM 0.x と同じに決める）
+    /// </summary>
+    public sealed class SpringChain
+    {
+        public string Name { get; set; } = "";
+
+        /// <summary>慣性を測る基準のノード。無ければ -1</summary>
+        public int Center { get; set; } = -1;
+
+        public List<SpringJoint> Joints { get; } = new List<SpringJoint>();
+        public List<int> Roots { get; } = new List<int>();
+        public SpringJoint Template { get; } = new SpringJoint();
+        public List<int> ColliderGroups { get; } = new List<int>();
+    }
+
+    /// <summary>揺れもののコライダー（球かカプセル。位置はノードの局所の座標）</summary>
+    public sealed class SpringCollider
+    {
+        public int Node { get; set; } = -1;
+        public bool Capsule { get; set; }
+        public Vector3 Offset { get; set; }
+        public Vector3 Tail { get; set; }
+        public float Radius { get; set; }
+    }
 
     /// <summary>
     /// MToon の影を Keshin の影（lilToon と同じ式。光の当たり具合 v = dot(N, L) × 0.5 + 0.5 の上で、境目 ± ぼかし/2 の間で影から光へ変わる）に直したもの
@@ -103,7 +151,7 @@ public sealed class Vrm
             }.Concat(Text(meta, "otherLicenseUrl") is string other && other.Length > 0 ? new[] { $"その他の条件 {other}" } : Array.Empty<string>()));
         }
         if (Obj(vrm, "expressions") != null) v.Skipped.Add("表情");
-        if (ext.TryGetProperty("VRMC_springBone", out _)) v.Skipped.Add("揺れもの（スプリングボーン）");
+        if (Obj(ext, "VRMC_springBone") is JsonElement springBone) ReadSprings1(v, springBone);
         if (Used(root, "VRMC_node_constraint")) v.Skipped.Add("コンストレイント");
 
         if (root.TryGetProperty("materials", out var materials) && materials.ValueKind == JsonValueKind.Array)
@@ -124,6 +172,71 @@ public sealed class Vrm
             }
         }
         return v;
+    }
+
+    /// <summary>VRMC_springBone の colliders・colliderGroups・springs。内向きのコライダーと平面（VRMC_springBone_extended_collider）は、もとの形のほうを使う</summary>
+    private static void ReadSprings1(Vrm v, JsonElement sb)
+    {
+        var extended = false;
+        if (sb.TryGetProperty("colliders", out var colliders) && colliders.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var c in colliders.EnumerateArray())
+            {
+                var collider = new SpringCollider { Node = c.ValueKind == JsonValueKind.Object ? Int(c, "node") ?? -1 : -1 };
+                v.SpringColliders.Add(collider);
+                if (c.ValueKind != JsonValueKind.Object || Obj(c, "shape") is not JsonElement shape)
+                {
+                    collider.Node = -1;
+                    continue;
+                }
+                if (Obj(c, "extensions") is JsonElement cext && cext.TryGetProperty("VRMC_springBone_extended_collider", out _)) extended = true;
+                if (Obj(shape, "sphere") is JsonElement sphere)
+                {
+                    collider.Offset = Vector(sphere, "offset") ?? Vector3.Zero;
+                    collider.Radius = Float(sphere, "radius") ?? 0f;
+                }
+                else if (Obj(shape, "capsule") is JsonElement capsule)
+                {
+                    collider.Capsule = true;
+                    collider.Offset = Vector(capsule, "offset") ?? Vector3.Zero;
+                    collider.Tail = Vector(capsule, "tail") ?? Vector3.Zero;
+                    collider.Radius = Float(capsule, "radius") ?? 0f;
+                }
+                else
+                {
+                    collider.Node = -1;
+                }
+            }
+        }
+        if (extended) v.Skipped.Add("内向きのコライダーと平面（もとの球とカプセルにします）");
+        if (sb.TryGetProperty("colliderGroups", out var groups) && groups.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var g in groups.EnumerateArray()) v.SpringColliderGroups.Add(Ints(g, "colliders"));
+        }
+        if (!sb.TryGetProperty("springs", out var springs) || springs.ValueKind != JsonValueKind.Array) return;
+        foreach (var s in springs.EnumerateArray())
+        {
+            if (s.ValueKind != JsonValueKind.Object) continue;
+            var chain = new SpringChain { Name = Text(s, "name") ?? "", Center = Int(s, "center") ?? -1 };
+            chain.ColliderGroups.AddRange(Ints(s, "colliderGroups"));
+            if (s.TryGetProperty("joints", out var joints) && joints.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var j in joints.EnumerateArray())
+                {
+                    if (j.ValueKind != JsonValueKind.Object) continue;
+                    chain.Joints.Add(new SpringJoint
+                    {
+                        Node = Int(j, "node") ?? -1,
+                        HitRadius = Float(j, "hitRadius") ?? 0f,
+                        Stiffness = Float(j, "stiffness") ?? 1f,
+                        GravityPower = Float(j, "gravityPower") ?? 0f,
+                        GravityDir = Vector(j, "gravityDir") ?? new Vector3(0f, -1f, 0f),
+                        DragForce = Float(j, "dragForce") ?? 0.5f,
+                    });
+                }
+            }
+            v.Springs.Add(chain);
+        }
     }
 
     // ------------------------------------------------------------ VRM 0.x
@@ -175,7 +288,7 @@ public sealed class Vrm
             v.License = "VRM 0.x の利用条件: " + string.Join("、", parts);
         }
         if (Obj(vrm, "blendShapeMaster") is JsonElement blend && blend.TryGetProperty("blendShapeGroups", out var groups) && groups.ValueKind == JsonValueKind.Array && groups.GetArrayLength() > 0) v.Skipped.Add("表情");
-        if (Obj(vrm, "secondaryAnimation") is JsonElement secondary && secondary.TryGetProperty("boneGroups", out var springs) && springs.ValueKind == JsonValueKind.Array && springs.GetArrayLength() > 0) v.Skipped.Add("揺れもの（スプリングボーン）");
+        if (Obj(vrm, "secondaryAnimation") is JsonElement secondary) ReadSprings0(v, secondary);
 
         if (vrm.TryGetProperty("materialProperties", out var props) && props.ValueKind == JsonValueKind.Array)
         {
@@ -212,6 +325,43 @@ public sealed class Vrm
             }
         }
         return v;
+    }
+
+    /// <summary>secondaryAnimation の colliderGroups（ノードと球の並び）と boneGroups（値と根元の骨）。0.x の綴りは stiffiness</summary>
+    private static void ReadSprings0(Vrm v, JsonElement secondary)
+    {
+        if (secondary.TryGetProperty("colliderGroups", out var groups) && groups.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var g in groups.EnumerateArray())
+            {
+                var members = new List<int>();
+                var node = g.ValueKind == JsonValueKind.Object ? Int(g, "node") ?? -1 : -1;
+                if (g.ValueKind == JsonValueKind.Object && g.TryGetProperty("colliders", out var spheres) && spheres.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var c in spheres.EnumerateArray())
+                    {
+                        if (c.ValueKind != JsonValueKind.Object) continue;
+                        members.Add(v.SpringColliders.Count);
+                        v.SpringColliders.Add(new SpringCollider { Node = node, Offset = Xyz(c, "offset") ?? Vector3.Zero, Radius = Float(c, "radius") ?? 0f });
+                    }
+                }
+                v.SpringColliderGroups.Add(members);
+            }
+        }
+        if (!secondary.TryGetProperty("boneGroups", out var bones) || bones.ValueKind != JsonValueKind.Array) return;
+        foreach (var b in bones.EnumerateArray())
+        {
+            if (b.ValueKind != JsonValueKind.Object) continue;
+            var chain = new SpringChain { Name = Text(b, "comment") ?? "", Center = Int(b, "center") ?? -1 };
+            chain.Roots.AddRange(Ints(b, "bones"));
+            chain.ColliderGroups.AddRange(Ints(b, "colliderGroups"));
+            chain.Template.HitRadius = Float(b, "hitRadius") ?? 0f;
+            chain.Template.Stiffness = Float(b, "stiffiness") ?? 1f;
+            chain.Template.GravityPower = Float(b, "gravityPower") ?? 0f;
+            chain.Template.GravityDir = Xyz(b, "gravityDir") ?? new Vector3(0f, -1f, 0f);
+            chain.Template.DragForce = Float(b, "dragForce") ?? 0.5f;
+            v.Springs.Add(chain);
+        }
     }
 
     // ------------------------------------------------------------ 値の読み方と、利用条件の言葉
@@ -292,6 +442,28 @@ public sealed class Vrm
             if (v[k].ValueKind != JsonValueKind.Number || !v[k].TryGetSingle(out c[k]) || !float.IsFinite(c[k])) return null;
         }
         return new Vector3(c[0], c[1], c[2]);
+    }
+
+    /// <summary>0.x の {x, y, z}</summary>
+    private static Vector3? Xyz(JsonElement e, string name)
+    {
+        if (Obj(e, name) is not JsonElement o) return null;
+        var x = Float(o, "x");
+        var y = Float(o, "y");
+        var z = Float(o, "z");
+        return x != null && y != null && z != null ? new Vector3(x.Value, y.Value, z.Value) : null;
+    }
+
+    /// <summary>整数の配列（整数でない要素は飛ばす）</summary>
+    private static List<int> Ints(JsonElement e, string name)
+    {
+        var list = new List<int>();
+        if (e.ValueKind != JsonValueKind.Object || !e.TryGetProperty(name, out var a) || a.ValueKind != JsonValueKind.Array) return list;
+        foreach (var x in a.EnumerateArray())
+        {
+            if (x.ValueKind == JsonValueKind.Number && x.TryGetInt32(out var i)) list.Add(i);
+        }
+        return list;
     }
 
     /// <summary>テクスチャ（glTF の textures の番号）の画像の番号。無ければ -1</summary>
