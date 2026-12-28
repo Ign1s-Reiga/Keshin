@@ -752,8 +752,8 @@ class FirstPersonArmSheetTest {
                         )
                     }
                     for ((view, eye) in views) stage.draw(meshes, held, 0f, eye, target, yAxis, "$name-$view-$label-%02d.png".format(f), heldQuads)
-                    // 弓は、引ききったところの胸から上を近くから描く（`$name-close-<front|quarter|left|right|back|top>-<before|after>.png`。腕の形が弓に隠れないよう、弓を描かないものも `-noitem` で出す）
-                    if (use == "bow" && f == 11) {
+                    // 最後のコマ（弓は引ききったところ）の胸から上を近くから描く（`$name-close-<front|quarter|left|right|back|top>-<before|after>.png`。腕の形が持ち物に隠れないよう、持ち物を描かないものも `-noitem` で出す）
+                    if (f == 11) {
                         val head = stage.boneAt(driver, at, HumanBone.HEAD)!!
                         val chest = stage.boneAt(driver, at, HumanBone.UPPER_CHEST) ?: stage.boneAt(driver, at, HumanBone.CHEST)!!
                         val mid = (head + chest) * 0.5f + Vec3(0f, 0.05f, 0.25f)
