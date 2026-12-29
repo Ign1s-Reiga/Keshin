@@ -949,7 +949,9 @@ class FirstPersonArmSheetTest {
      * VRM の揺れもの（vrmSprings）の鎖ごとに、最初の関節から鎖の先（最後の関節。tail があればその仮の先）への向き（最初の関節の親の向きから見たもの）が、
      * 歩き出す前からどれだけずれたか（度）の平均と最大を、描くたびに書き出す。最後に鎖ごとのずれも書き出す
      * 揺れものが前から受ける風の割合は `-Dkeshin.springHeadwind=<0～1>`（指定がなければ [net.reiga7953.keshin.spring.SpringSimulator.HEADWIND]）、
-     * 描く向きは `-Dkeshin.swayViews=side,back` で変えられる
+     * 描く向きは `-Dkeshin.swayViews=side,back` で変えられる（`none` なら描かずに測るだけ）。
+     * 揺れもの（PhysBone と VRM）が回す骨ごとの、子への向き（骨の親の向きから見たもの）の歩き出す前からのずれの、骨の平均を、場面ごとにまとめて書き出す。
+     * PhysBone の揺れものごとの、根元の点から最後の点への向き（根元の親の向きから見たもの）のずれも、場面ごとに `spring` で始まる行（タブ区切り）に書き出す
      */
     @Test
     fun drawsSpringSway() {
@@ -975,6 +977,30 @@ class FirstPersonArmSheetTest {
         }
         fun angles(base: List<Vec3>) = directions().zip(base) { now, then -> Math.toDegrees(kotlin.math.acos(now.dot(then).coerceIn(-1f, 1f)).toDouble()) }
         var settled: List<Vec3>? = null
+        val bones = stage.a.nodes.indices.filter { (driver.springs.moves(it) || driver.vrmSprings.moves(it)) && stage.a.nodes[it].children.isNotEmpty() }
+        fun boneDirs() = bones.map { n ->
+            val p = stage.a.nodes[n].parent
+            val back = if (p >= 0) globals[p].rotation().conjugate() else Quat.IDENTITY
+            back.rotate(globals[stage.a.nodes[n].children[0]].translation() - globals[n].translation()).normalized()
+        }
+        var boneBase: List<Vec3>? = null
+        val springs = stage.a.springs.springs
+        fun springDirs() = springs.indices.map { i ->
+            val points = ArrayList<Vec3>()
+            driver.springs.forEachPoint(i) { p, _ -> points += p }
+            if (points.size < 2) null else {
+                val p = stage.a.nodes[springs[i].root].parent
+                val back = if (p >= 0) globals[p].rotation().conjugate() else Quat.IDENTITY
+                back.rotate(points.last() - points.first()).normalized()
+            }
+        }
+        var springBase: List<Vec3?>? = null
+        // 場面（名前・始まり・終わり・最大を取るか）と、フレームごとの骨の平均のずれ
+        class Phase(val label: String, val from: Float, val to: Float, val peak: Boolean, val values: ArrayList<Double> = ArrayList(), val perSpring: Array<ArrayList<Double>> = Array(springs.size) { ArrayList() })
+        val phases = listOf(
+            Phase("歩いているあいだ（1.5～2.5 秒）の平均", 1.5f, 2.5f, false), Phase("止まったあと（2.5～3 秒）の最大", 2.5f, 3f, true),
+            Phase("振り向くとき（3～3.6 秒）の最大", 3f, 3.6f, true), Phase("最後（4～4.5 秒）の平均", 4f, 4.5f, false),
+        )
         var z = 0f
         var yaw = 0f
         var swing = 0f
@@ -991,7 +1017,21 @@ class FirstPersonArmSheetTest {
             val at = stage.place(Vec3(0f, 0f, z), Quat.axisAngle(yAxis, yaw * PI.toFloat() / 180f))
             val input = if (walking) MotionInput(onGround = true, limbSwing = swing, limbSwingAmount = 0.86f, forwardSpeed = 4.3f) else MotionInput(onGround = true)
             if (settled == null && walking) settled = directions()
+            if (boneBase == null && walking) boneBase = boneDirs()
+            if (springBase == null && walking) springBase = springDirs()
             driver.update(input, BuiltinInput(isLocal = true, grounded = true), dt, at)
+            boneBase?.let { base ->
+                val mean = boneDirs().zip(base) { now, then -> Math.toDegrees(kotlin.math.acos(now.dot(then).coerceIn(-1f, 1f)).toDouble()) }.average()
+                for (ph in phases) if (t >= ph.from && t < ph.to) ph.values += mean
+            }
+            springBase?.let { base ->
+                val now = springDirs()
+                for (ph in phases) if (t >= ph.from && t < ph.to) for (i in springs.indices) {
+                    val a = base[i] ?: continue
+                    val b = now[i] ?: continue
+                    ph.perSpring[i] += Math.toDegrees(kotlin.math.acos(a.dot(b).coerceIn(-1f, 1f)).toDouble())
+                }
+            }
             if (f % 4 != 0) continue
             val meshes = stage.meshes(driver, at)
             val pos = Vec3(0f, 0f, z)
@@ -1006,6 +1046,14 @@ class FirstPersonArmSheetTest {
             shot++
         }
         settled?.let { base -> for ((s, a) in chains.zip(angles(base))) println("  %-40s 関節 %2d  ずれ %5.1f°".format(s.name, s.joints.size, a)) }
+        println("揺れものが回す骨 ${bones.size} 本の、歩き出す前からのずれ（骨の平均）")
+        for (ph in phases) println("  %-28s %5.1f°".format(ph.label, if (ph.peak) ph.values.max() else ph.values.average()))
+        for (i in springs.indices) {
+            if (phases.any { it.perSpring[i].isEmpty() }) continue
+            var points = 0
+            driver.springs.forEachPoint(i) { _, _ -> points++ }
+            println("spring\t$i\t${springs[i].name}\t${stage.a.nodes[springs[i].root].name}\t$points\t" + phases.joinToString("\t") { ph -> "%.1f".format(if (ph.peak) ph.perSpring[i].max() else ph.perSpring[i].average()) })
+        }
         println("VRM の揺れもの ${chains.size} 本。揺れ方の絵: ${out.absolutePath}")
     }
 
