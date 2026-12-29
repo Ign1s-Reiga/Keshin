@@ -45,10 +45,10 @@ class VrmSpringSimulatorTest {
         )
     }
 
-    /** アニメーションの代わりに毎フレーム初期姿勢へ戻してから、1/60 秒ずつ進める。[headwind] は dragForce を掛ける速さに進む速さを残す割合（VRM の決まりを確かめるので、既定は 1） */
-    private fun run(a: Avatar, frames: Int, where: (Int) -> Placement = { Placement.ORIGIN }, headwind: Float = 1f, after: (Int, Skinner) -> Unit = { _, _ -> }): Skinner {
+    /** アニメーションの代わりに毎フレーム初期姿勢へ戻してから、1/60 秒ずつ進める */
+    private fun run(a: Avatar, frames: Int, where: (Int) -> Placement = { Placement.ORIGIN }, after: (Int, Skinner) -> Unit = { _, _ -> }): Skinner {
         val skinner = Skinner(a)
-        val sim = VrmSpringSimulator(a, skinner).also { it.headwind = headwind }
+        val sim = VrmSpringSimulator(a, skinner)
         for (f in 0 until frames) {
             skinner.resetToRest()
             skinner.update()
@@ -133,27 +133,6 @@ class VrmSpringSimulatorTest {
         // center が Hips なら、Hips と一緒に動いた分は慣性にならない
         val carried = run(avatar(down, listOf(strand(stiffness = 0.5f, drag = 0.2f, center = 0))), 30, where = moving)
         close(Vec3(0f, 1.3f, 0f), carried.at(3), 1e-4f)
-    }
-
-    @Test
-    fun steadyWalkingDoesNotBlowTheStrandBack() {
-        // headwind 0 は、進む動きを点ごとアバターと一緒に動かすので、同じ速さで進み続けると元の姿勢に戻る。headwind 1（VRM の決まり）は遅れたまま
-        val moving = { f: Int -> Placement(f * 0.05, 0.0, 0.0, Quat.IDENTITY, 1f) }
-        val a = avatar(down, listOf(strand(stiffness = 0.5f, drag = 0.2f)))
-        close(Vec3(0f, 1.3f, 0f), run(a, 120, where = moving, headwind = 0f).at(3), 1e-3f)
-        assertTrue(run(a, 120, where = moving).at(3).x < -0.01f)
-        assertEquals(SpringSimulator.HEADWIND, VrmSpringSimulator(a, Skinner(a)).headwind)
-        // center のある鎖は、もともと進む動きを受けない
-        close(Vec3(0f, 1.3f, 0f), run(avatar(down, listOf(strand(stiffness = 0.5f, drag = 0.2f, center = 0))), 120, where = moving, headwind = 0f).at(3), 1e-4f)
-    }
-
-    @Test
-    fun stoppingStillSwingsTheStrandForward() {
-        // 速さの変わり目の慣性は残る。歩いて止まると、歩いた向き（+X）へ振れる
-        val walkThenStop = { f: Int -> Placement(minOf(f, 60) * 0.05, 0.0, 0.0, Quat.IDENTITY, 1f) }
-        var swing = 0f
-        run(avatar(down, listOf(strand(stiffness = 0.5f, drag = 0.2f))), 100, where = walkThenStop, headwind = 0f) { f, s -> if (f > 60) swing = maxOf(swing, s.at(3).x) }
-        assertTrue(swing > 0.02f, "$swing")
     }
 
     @Test

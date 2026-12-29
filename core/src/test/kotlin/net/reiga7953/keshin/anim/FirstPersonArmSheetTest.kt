@@ -948,7 +948,6 @@ class FirstPersonArmSheetTest {
      * 0～1 秒は立ったまま、1～2.5 秒は南（+Z）へ 4.3 m/s で歩き（バニラの歩き）、2.5 秒で急に止まり、3～3.4 秒でその場で 180° 振り向いて、4.5 秒まで立ったまま。
      * VRM の揺れもの（vrmSprings）の鎖ごとに、最初の関節から鎖の先（最後の関節。tail があればその仮の先）への向き（最初の関節の親の向きから見たもの）が、
      * 歩き出す前からどれだけずれたか（度）の平均と最大を、描くたびに書き出す。最後に鎖ごとのずれも書き出す
-     * 揺れものが前から受ける風の割合は `-Dkeshin.springHeadwind=<0～1>`（指定がなければ [net.reiga7953.keshin.spring.SpringSimulator.HEADWIND]）、
      * 描く向きは `-Dkeshin.swayViews=side,back` で変えられる（`none` なら描かずに測るだけ）。
      * 揺れもの（PhysBone と VRM）が回す骨ごとの、子への向き（骨の親の向きから見たもの）の歩き出す前からのずれの、骨の平均を、場面ごとにまとめて書き出す。
      * PhysBone の揺れものごとの、根元の点から最後の点への向き（根元の親の向きから見たもの）のずれも、場面ごとに `spring` で始まる行（タブ区切り）に書き出す
@@ -959,10 +958,6 @@ class FirstPersonArmSheetTest {
         val stage = Stage.load(out) ?: return
         val yAxis = Vec3(0f, 1f, 0f)
         val driver = stage.driver()
-        System.getProperty("keshin.springHeadwind")?.toFloatOrNull()?.let {
-            driver.springs.headwind = it
-            driver.vrmSprings.headwind = it
-        }
         val views = System.getProperty("keshin.swayViews")?.split(',')?.map { it.trim() } ?: listOf("side", "back")
         val globals = driver.skinned.skinner.globals
         val dt = 1f / 60f
