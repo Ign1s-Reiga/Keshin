@@ -948,6 +948,8 @@ class FirstPersonArmSheetTest {
      * 0～1 秒は立ったまま、1～2.5 秒は南（+Z）へ 4.3 m/s で歩き（バニラの歩き）、2.5 秒で急に止まり、3～3.4 秒でその場で 180° 振り向いて、4.5 秒まで立ったまま。
      * VRM の揺れもの（vrmSprings）の鎖ごとに、最初の関節から鎖の先（最後の関節。tail があればその仮の先）への向き（最初の関節の親の向きから見たもの）が、
      * 歩き出す前からどれだけずれたか（度）の平均と最大を、描くたびに書き出す。最後に鎖ごとのずれも書き出す
+     * 揺れものが前から受ける風の割合は `-Dkeshin.springHeadwind=<0～1>`（指定がなければ [net.reiga7953.keshin.spring.SpringSimulator.HEADWIND]）、
+     * 描く向きは `-Dkeshin.swayViews=side,back` で変えられる
      */
     @Test
     fun drawsSpringSway() {
@@ -955,6 +957,11 @@ class FirstPersonArmSheetTest {
         val stage = Stage.load(out) ?: return
         val yAxis = Vec3(0f, 1f, 0f)
         val driver = stage.driver()
+        System.getProperty("keshin.springHeadwind")?.toFloatOrNull()?.let {
+            driver.springs.headwind = it
+            driver.vrmSprings.headwind = it
+        }
+        val views = System.getProperty("keshin.swayViews")?.split(',')?.map { it.trim() } ?: listOf("side", "back")
         val globals = driver.skinned.skinner.globals
         val dt = 1f / 60f
         val chains = stage.a.springs.vrmSprings
@@ -989,8 +996,8 @@ class FirstPersonArmSheetTest {
             val meshes = stage.meshes(driver, at)
             val pos = Vec3(0f, 0f, z)
             val target = pos + Vec3(0f, 0.9f, 0f)
-            stage.draw(meshes, emptyList(), 0f, pos + Vec3(2.8f, 1.1f, 0f), target, yAxis, "sway-side-%03d.png".format(shot))
-            stage.draw(meshes, emptyList(), 0f, pos + Vec3(0f, 1.2f, -2.8f), target, yAxis, "sway-back-%03d.png".format(shot))
+            if ("side" in views) stage.draw(meshes, emptyList(), 0f, pos + Vec3(2.8f, 1.1f, 0f), target, yAxis, "sway-side-%03d.png".format(shot))
+            if ("back" in views) stage.draw(meshes, emptyList(), 0f, pos + Vec3(0f, 1.2f, -2.8f), target, yAxis, "sway-back-%03d.png".format(shot))
             val base = settled
             if (base != null && chains.isNotEmpty()) {
                 val a = angles(base)
