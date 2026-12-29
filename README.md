@@ -103,3 +103,12 @@ Mod の処理はできるだけ `core` に寄せてあり、`core` はテスト�
 | `textures/gui/action_menu/icon_*.png` | ActionMenu のアイコン（アバター・身長・表情・エモート・ギミック・ミラー・カメラ・設定・閉じる、メニュー項目の種類、体のエモート 6 種） |
 | `textures/gui/action_menu/on.png` | オンになっているトグルの印 |
 | `keshin_logo.png` | Mod 一覧のロゴ |
+
+## ライセンス
+
+MIT ライセンス（[LICENSE](LICENSE)）。Unity アドオンの `.unitypackage` にも同じ文書（`converter/Keshin.Unity/LICENSE.md`）が入る。
+
+ほかの人が作ったもの:
+
+- スタンプの絵は Microsoft の [Fluent Emoji](https://github.com/microsoft/fluentui-emoji)（MIT ライセンス。文書は `tools/textures/fluent-emoji/LICENSE.txt` と、Mod に入る `mod/src/main/resources/assets/keshin/textures/stamp/fluent-emoji-LICENSE.txt`）
+- `gradlew`・`gradlew.bat`・`gradle/wrapper/` は Gradle のもの（Apache License 2.0）

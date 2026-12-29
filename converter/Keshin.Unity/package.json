@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "unity": "2022.3",
   "description": "VRChat のアバターを、Minecraft Mod「Keshin」のアバター（.keshin）に書き出す。メニュー「ConvertVRCAtoKeshin / 書き出し」",
+  "license": "MIT",
   "author": {
     "name": "re1ga",
     "url": "https://github.com/Ign1s-Reiga"
