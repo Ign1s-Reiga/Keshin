@@ -109,7 +109,9 @@ class SpringGrabTest {
 
     private class Run(a: Avatar, drivesGimmick: (Int) -> Boolean = { false }) {
         val skinner = Skinner(a)
-        val sim = SpringSimulator(a, skinner, drivesGimmick)
+
+        /** VRChat で測った決まりを確かめるので、抵抗は世界に対する速さに掛ける（元の計算） */
+        val sim = SpringSimulator(a, skinner, drivesGimmick).also { it.headwind = 1f }
 
         /** 1 フレーム = 1 刻み */
         fun frame(where: Placement = Placement.ORIGIN) {

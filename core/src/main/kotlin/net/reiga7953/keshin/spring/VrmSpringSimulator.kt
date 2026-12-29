@@ -24,12 +24,23 @@ import kotlin.math.max
  * - 計算はモデル空間で行う。center の無い鎖の点は世界に止まっているものとして、アバターが世界の中で動いた分を逆に動かす（これが慣性になる）。
  *   center のある鎖の点はそのノードの空間で持つので、center と一緒に動いた分は慣性にならない
  * - 重力の向きは世界の向き。stiffness と重力は世界の長さなので、アバターの拡大率で割ってモデル空間にする。骨の長さと半径はノードの拡大率に合わせる
+ * - VRM の決まりと違うのは 1 つだけ: アバターが世界の中で進む動きは、[headwind] の割合だけ世界に止めた点として慣性にし、残りは点ごとアバターと一緒に動かして、
+ *   進む速さの変わり目（歩き出す・止まる・跳ぶ）だけを慣性として点の速さに足す（[SpringSimulator] と同じ）。同じ速さで歩くあいだは前から風を受けたようになびかない
  */
 class VrmSpringSimulator(private val avatar: Avatar, private val skinner: Skinner) {
     private val chains: List<Chain>
     private val movedNodes = BitSet()
     private var placement: Placement? = null
     private var accumulator = 0f
+
+    /** アバターが世界の中で進む動きのうち、点を世界に止めて慣性にする割合。1 なら VRM の決まりどおり */
+    var headwind: Float = SpringSimulator.HEADWIND
+
+    /** 前のフレームの、1 刻みにアバターが進む距離（モデル空間）。置き直したあとは null */
+    private var lastStep: Vec3? = null
+
+    /** 進む速さの変わり目のうち、まだ刻みで点の速さに足していない分（モデル空間） */
+    private var kick = Vec3.ZERO
 
     /** この刻みに動かした骨のモデル空間の姿勢。次の骨の根元と、下の鎖・コライダーの位置に使う */
     private val moved = HashMap<Int, Mat4>()
@@ -77,6 +88,7 @@ class VrmSpringSimulator(private val avatar: Avatar, private val skinner: Skinne
         val last = placement
         placement = where
         var free: Mat4? = null
+        var travel = Vec3.ZERO
         if (last != null) {
             val dx = (last.x - where.x).toFloat()
             val dy = (last.y - where.y).toFloat()
@@ -85,13 +97,23 @@ class VrmSpringSimulator(private val avatar: Avatar, private val skinner: Skinne
             if (dx * dx + dy * dy + dz * dz <= TELEPORT * TELEPORT && ratio in 0.5f..2f) {
                 // 前のフレームのモデル空間の点を、世界に止めたまま今のモデル空間へ
                 val back = Mat4.fromTRS(Vec3.ZERO, where.rotation.conjugate(), uniform(1f / where.scale))
-                free = back * Mat4.fromTRS(Vec3(dx, dy, dz), last.rotation, uniform(last.scale))
+                free = back * Mat4.fromTRS(Vec3(dx, dy, dz) * headwind, last.rotation, uniform(last.scale))
+                // このフレームにアバターが進んだ距離（今のモデル空間）
+                travel = where.rotation.conjugate().rotate(Vec3(-dx, -dy, -dz)) * (1f / where.scale)
             }
         }
         if (free == null) {
             accumulator = 0f
+            lastStep = null
+            kick = Vec3.ZERO
             pass(simulate = false, init = true, write = true)
             return
+        }
+        // 世界に止めなかった分の進む動きは、1 刻みに進む距離が前のフレームから変わった分だけを慣性にする
+        if (dt > 0f) {
+            val step = travel * (STEP / dt)
+            lastStep?.let { kick += (it - step) * (1f - headwind) }
+            lastStep = step
         }
         for (c in chains) c.carry(free)
         accumulator += max(dt, 0f)
@@ -104,13 +126,14 @@ class VrmSpringSimulator(private val avatar: Avatar, private val skinner: Skinne
         // 重力の向き（世界）をモデル空間へ。力は世界の長さなので拡大率で割る
         val toModel = where.rotation.conjugate()
         val force = STEP / max(where.scale, 1e-6f)
-        for (c in chains) c.prepare(toModel, force)
+        for (c in chains) c.prepare(toModel, force, kick)
         if (steps == 0) {
             // 刻みが来ないフレームも、骨はアニメーションの姿勢に戻っているので、今の点へ向け直す
             pass(simulate = false, init = false, write = true)
             return
         }
         for (s in 0 until steps) pass(simulate = true, init = false, write = s == steps - 1)
+        kick = Vec3.ZERO
     }
 
     /**
@@ -163,6 +186,9 @@ class VrmSpringSimulator(private val avatar: Avatar, private val skinner: Skinne
         private val gravity: Array<Vec3>
         private var force = 0f
 
+        /** 次の刻みで点の速さに足す、進む速さの変わり目。center のある鎖は進む動きを受けないので 0 */
+        private var kick = Vec3.ZERO
+
         /** 骨の先の今の点と前の点。center があればそのノードの空間、無ければモデル空間 */
         private val tail: Array<Vec3>
         private val prev: Array<Vec3>
@@ -208,9 +234,10 @@ class VrmSpringSimulator(private val avatar: Avatar, private val skinner: Skinne
             }
         }
 
-        fun prepare(toModel: Quat, force: Float) {
+        fun prepare(toModel: Quat, force: Float, kick: Vec3) {
             for (k in 0 until size) gravity[k] = toModel.rotate(gravityDir[k]).normalized()
             this.force = force
+            this.kick = if (center >= 0) Vec3.ZERO else kick
         }
 
         fun pass(simulate: Boolean, init: Boolean, write: Boolean) {
@@ -237,7 +264,7 @@ class VrmSpringSimulator(private val avatar: Avatar, private val skinner: Skinne
                     val cur = space?.transformPoint(tail[k]) ?: tail[k]
                     if (simulate) {
                         val before = space?.transformPoint(prev[k]) ?: prev[k]
-                        val moving = cur + (cur - before) * (1f - drag[k]) + dir * (stiffness[k] * force) + gravity[k] * (gravityPower[k] * force)
+                        val moving = cur + (cur - before + kick) * (1f - drag[k]) + dir * (stiffness[k] * force) + gravity[k] * (gravityPower[k] * force)
                         val s = headWorld.scale()
                         val hit = hitRadius[k] * (s.x + s.y + s.z) / 3f
                         next = collide(head + along(moving - head, dir) * length, head, length, hit, dir)
@@ -252,6 +279,8 @@ class VrmSpringSimulator(private val avatar: Avatar, private val skinner: Skinne
                 moved[n] = Mat4.fromTRS(head, rot, headWorld.scale())
                 if (write) skinner.pose[n] = Transform(pose.t, (parentRot.conjugate() * rot).normalized(), pose.s)
             }
+            // 速さの変わり目は最初の刻みで 1 回だけ足す
+            if (simulate) kick = Vec3.ZERO
         }
 
         /** コライダーのモデル空間の形。球は colA = colB */

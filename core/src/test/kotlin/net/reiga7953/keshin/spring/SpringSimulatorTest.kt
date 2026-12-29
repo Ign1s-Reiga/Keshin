@@ -82,15 +82,22 @@ class SpringSimulatorTest {
         )
     }
 
-    /** アニメーションの代わりに毎フレーム初期姿勢へ戻してから進める */
-    private fun run(a: Avatar, frames: Int, active: (Int) -> Boolean = SpringSimulator.ALL, where: (Int) -> Placement = { Placement.ORIGIN }): Skinner {
+    /**
+     * アニメーションの代わりに毎フレーム初期姿勢へ戻してから進める。[headwind] は抵抗を掛ける速さに進む速さを残す割合（計算そのものを確かめるので、既定は 1）。
+     * [after] はフレームごとに、進めたあとの姿勢で呼ぶ
+     */
+    private fun run(
+        a: Avatar, frames: Int, active: (Int) -> Boolean = SpringSimulator.ALL, headwind: Float = 1f, after: (Int, Skinner) -> Unit = { _, _ -> },
+        where: (Int) -> Placement = { Placement.ORIGIN },
+    ): Skinner {
         val skinner = Skinner(a)
-        val sim = SpringSimulator(a, skinner)
+        val sim = SpringSimulator(a, skinner).also { it.headwind = headwind }
         for (f in 0 until frames) {
             skinner.resetToRest()
             skinner.update()
             sim.update(where(f), 0.02f, active)
             skinner.update()
+            after(f, skinner)
         }
         return skinner
     }
@@ -150,6 +157,27 @@ class SpringSimulatorTest {
         // world は移動だけを打ち消す
         val world = run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f, immobile = 1f, immobileType = ImmobileType.WORLD))), 30, where = moving)
         close(Vec3(0f, 1.3f, 0f), world.at(3), 1e-3f)
+    }
+
+    @Test
+    fun steadyWalkingDoesNotBlowTheStrandBack() {
+        // headwind 0 は、進む動きを点ごとアバターと一緒に動かすので、同じ速さで進み続けると元の姿勢に戻る（pull の強さによらない）。
+        // headwind 1（元の計算）は前から風を受けたように遅れたまま
+        val moving = { f: Int -> Placement(f * 0.05, 0.0, 0.0, Quat.IDENTITY, 1f) }
+        val a = avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f)))
+        close(Vec3(0f, 1.3f, 0f), run(a, 120, headwind = 0f, where = moving).at(3), 1e-3f)
+        close(Vec3(0f, 1.3f, 0f), run(avatar(down, listOf(spring(1, pull = 0.5f, keep = 0.2f))), 120, headwind = 0f, where = moving).at(3), 1e-3f)
+        assertTrue(run(a, 120, where = moving).at(3).x < -0.03f)
+        assertEquals(SpringSimulator.HEADWIND, SpringSimulator(a, Skinner(a)).headwind)
+    }
+
+    @Test
+    fun stoppingStillSwingsTheStrandForward() {
+        // 速さの変わり目の慣性は残る。歩いて止まると、歩いた向き（+X）へ振れる
+        val walkThenStop = { f: Int -> Placement(minOf(f, 60) * 0.05, 0.0, 0.0, Quat.IDENTITY, 1f) }
+        var swing = 0f
+        run(avatar(down, listOf(spring(1, pull = 0.1f, keep = 0.8f))), 100, headwind = 0f, after = { f, s -> if (f > 60) swing = maxOf(swing, s.at(3).x) }, where = walkThenStop)
+        assertTrue(swing > 0.02f, "$swing")
     }
 
     @Test

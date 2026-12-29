@@ -57,6 +57,10 @@ class SpringCapsule(val a: Vec3, val b: Vec3, val radius: Float)
  *
  * - 骨の位置を点として、60 Hz の固定の刻みで進める。点は「元の姿勢の向き」へ pull で引かれ、前の動きを spring（momentum）の割合で残す
  * - 計算はモデル空間で行う。アバターが世界の中で動いた分は、[Placement] の差から点を逆に動かして慣性にし、immobile の割合だけ打ち消す
+ * - アバターが世界の中で進む動きは、[headwind] の割合だけ世界に止めた点として慣性にし、残りは点ごとアバターと一緒に動かす。
+ *   一緒に動かした分は、進む速さが変わったとき（歩き出す・止まる・跳ぶ）だけ、その変わり目を慣性として点の速さに足す。
+ *   同じ速さで歩くあいだは前から風を受けたようになびかない（元の計算は抵抗を世界に対する速さに掛けるので、歩く速さに比例した向かい風になる）。
+ *   headwind が 1 なら元の計算。回る動きはいつも世界に止めた点として扱う
  * - 1 フレームの終わりに、点へ向くように骨の回転を決めて [Skinner.pose] に書く（骨の長さは変えない）
  *
  * 根元が別の揺れものの中にあるときは、外側を先に計算し、その結果の上に内側を載せる。
@@ -102,6 +106,15 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
      * 次の [update] から、allowCollision がほかの人のものを許す揺れものに当たる
      */
     var others: List<SpringCapsule> = emptyList()
+
+    /** アバターが世界の中で進む動きのうち、点を世界に止めて慣性にする割合（[HEADWIND]）。1 なら前から風を受けるように遅れる（元の計算） */
+    var headwind: Float = HEADWIND
+
+    /** 前のフレームの、1 刻みにアバターが進む距離（モデル空間）。置き直したあとは null */
+    private var lastStep: Vec3? = null
+
+    /** 進む速さの変わり目のうち、まだ刻みで点の速さに足していない分（モデル空間） */
+    private var kick = Vec3.ZERO
 
     /** このアバター自身の手と指・global のコライダー（[update] の初めに、アニメーションを当てた姿勢で作る） */
     private val selfCapsules = ArrayList<SpringCapsule>()
@@ -177,6 +190,7 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         if (anyTouchSelf) collectGlobals(selfCapsules, where.scale, lagged = true)
         var free: Mat4? = null
         var turn: Mat4? = null
+        var travel = Vec3.ZERO
         if (last != null) {
             val dx = (last.x - where.x).toFloat()
             val dy = (last.y - where.y).toFloat()
@@ -185,9 +199,20 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
             if (dx * dx + dy * dy + dz * dz <= TELEPORT * TELEPORT && ratio in 0.5f..2f) {
                 // 前のフレームのモデル空間の点を、今のモデル空間へ。free は世界に止まっている点、turn はアバターの移動にだけ付いてくる点
                 val back = Mat4.fromTRS(Vec3.ZERO, where.rotation.conjugate(), uniform(1f / where.scale))
-                free = back * Mat4.fromTRS(Vec3(dx, dy, dz), last.rotation, uniform(last.scale))
+                free = back * Mat4.fromTRS(Vec3(dx, dy, dz) * headwind, last.rotation, uniform(last.scale))
                 turn = back * Mat4.fromTRS(Vec3.ZERO, last.rotation, uniform(last.scale))
+                // このフレームにアバターが進んだ距離（今のモデル空間）
+                travel = where.rotation.conjugate().rotate(Vec3(-dx, -dy, -dz)) * (1f / where.scale)
             }
+        }
+        // 世界に止めなかった分の進む動きは、1 刻みに進む距離が前のフレームから変わった分だけを慣性にする
+        if (free == null) {
+            lastStep = null
+            kick = Vec3.ZERO
+        } else if (dt > 0f) {
+            val step = travel * (STEP / dt)
+            lastStep?.let { kick += (it - step) * (1f - headwind) }
+            lastStep = step
         }
         var steps = 0
         if (free == null) {
@@ -209,8 +234,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
                 c.sleep()
                 continue
             }
-            c.update(free, turn, down, steps)
+            c.update(free, turn, down, steps, kick)
         }
+        if (steps > 0) kick = Vec3.ZERO
     }
 
     /**
@@ -400,6 +426,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         private val gravity: FloatArray
         private val falloff: FloatArray
         private val immobile: FloatArray
+
+        /** この [update] の最初の刻みで点の速さに足す、進む速さの変わり目（モデル空間） */
+        private var kick = Vec3.ZERO
         private val radius: FloatArray
         private val stretch: FloatArray
         private val squish: FloatArray
@@ -735,7 +764,9 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
         }
 
         /** [free] が null なら点を置き直す */
-        fun update(free: Mat4?, turn: Mat4?, down: Vec3, steps: Int) {
+        /** [kick] は進む速さの変わり目（モデル空間）。最初の刻みで、immobile で打ち消した残りを点の速さに足す */
+        fun update(free: Mat4?, turn: Mat4?, down: Vec3, steps: Int, kick: Vec3) {
+            this.kick = kick
             val parentWorld = if (rootParent < 0) Mat4.identity() else worldOf(rootParent)
             parentRot = parentWorld.rotation()
             prepare(parentWorld)
@@ -769,7 +800,10 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
             pos[0] = anim[0]
             prev[0] = anim[0]
             shapes()
-            repeat(steps) { step(down) }
+            repeat(steps) {
+                step(down)
+                this.kick = Vec3.ZERO
+            }
             settle()
             write()
         }
@@ -867,7 +901,8 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
                 // 1.1 の重力は、向かう先を下（負なら上）へ g の割合だけ倒す。1.0 は力として足す
                 val targetDir = if (v11 && g != 0f) towards(restDir, if (g > 0f) down else -down, abs(g)) else restDir
                 val target = bp + targetDir * rest
-                var next = cur + (cur - prev[k]) * keep[k] + (target - cur) * pull[k]
+                // 進む速さの変わり目は、immobile で打ち消した残りを点の速さに足す
+                var next = cur + (cur - prev[k] + kick * (1f - immobile[k])) * keep[k] + (target - cur) * pull[k]
                 if (!v11 && g != 0f) next += down * (g * len)
                 // stiffness: 前の刻みの骨の向き（親が回っても回さない）を保つ（動きを抑える）。動かした位置と前の向きの位置を 1 : stiffness で混ぜる（Unity で測った決まり）
                 if (stiffness[k] > 0f) next = lerp(next, bp + held[k] * rest, stiffness[k] / (1f + stiffness[k]))
@@ -1131,6 +1166,13 @@ class SpringSimulator(private val avatar: Avatar, private val skinner: Skinner, 
 
         /** これより遠くへ 1 フレームで動いたら、瞬間移動として点を置き直す（ブロック） */
         const val TELEPORT = 8f
+
+        /**
+         * アバターが進む動きのうち、点を世界に止めて慣性にする割合の既定値。0 なら同じ速さで歩くあいだは風を受けない。
+         * Minecraft は歩く速さ（4.317 m/s）が人の歩く速さ（約 1.4 m/s）の約 3 倍あり、元の計算のままだと、遅れが根元から積み重なる長い鎖ほど
+         * 前から強い風を受けたようになびく。0.1 は、歩くあいだ少しだけなびく強さ（0・0.1・0.2・0.25 を絵で比べて選んだ）
+         */
+        const val HEADWIND = 0.1f
 
         /** これより短い骨（m）は向きが決まらないので計算しない */
         const val MIN_LENGTH = 1e-4f
