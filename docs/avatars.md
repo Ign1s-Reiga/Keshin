@@ -65,7 +65,7 @@ VRChat の Avatars SDK が入った Unity 2022.3 のプロジェクトで使い�
 
 窓の項目とコマンドからの書き出し方は、`.unitypackage` に入る説明（`Assets/ConvertVRCAtoKeshin/README.md`。リポジトリでは [converter/Keshin.Unity/README.md](../converter/Keshin.Unity/README.md)）に書いています。
 
-書き出すもの: メッシュとマテリアル、Humanoid の骨、表情メニューとパラメーター、FX レイヤーのギミック、PhysBone とコライダー、コンストレイント、音（AudioSource）、lilToon のマテリアルを変換したシェーダー（選んだとき）、状態（立つ・歩く・走る・しゃがむ・跳ぶ・落ちる・座る）ごとの代表のモーション。
+書き出すもの: メッシュとマテリアル、Humanoid の骨、表情メニューとパラメーター、FX レイヤーのギミック、PhysBone とコライダー、コンストレイント、音（AudioSource）、パーティクル（ParticleSystem）、lilToon のマテリアルを変換したシェーダー（選んだとき）、状態（立つ・歩く・走る・しゃがむ・跳ぶ・落ちる・座る）ごとの代表のモーション。
 
 マテリアルの発光は、色と発光の画像を書き出します（lilToon は強さも掛けます）。画像の UV が基本の画像と違うときと、lilToon で範囲を絞るマスクがあるときは、全体が光らないように発光を入れずに知らせます。lilToon の点滅・グラデーション・2 つ目の発光は再現しません。
 
@@ -80,6 +80,20 @@ AudioSource は、Unity と同じく、持つ物体が表示されて部品が�
 - ほかのプレイヤーが画面の外にいても、そのアバターのギミックを進めて音を鳴らします（そのときは、プレイヤーの目の高さから鳴らします）
 - Minecraft の音量の「プレイヤー」が掛かります。大きさと、同時に鳴らす数の上限は[クライアント設定](configuration.md#クライアント設定)で変えられます
 
+### パーティクル
+
+ParticleSystem は、Unity と同じく、持つ物体が表示されたときに始めから再生し、隠れると粒をすべて消して止まります（Play On Awake）。FX のクリップで物体を出し入れしたり、
+Emission や ParticleSystemRenderer を有効・無効にしたりするパーティクルのギミックがそのまま動きます。粒の出方と動き方は、Unity 2022.3 で確かめた動きをなぞります（[tools/unity-probe](../tools/unity-probe/README.md)）。
+
+- 書き出すのは、Play On Awake で、物体が表示中か FX で出せて、ParticleSystemRenderer と Emission が有効か FX で有効にできる ParticleSystem です。入れなかったものは、書き出しのときに理由ごとに知らせます
+- 写すのは、メイン（Duration・Looping・Start Delay・Start Lifetime・Start Speed・Start Size・Start Color・Gravity Modifier・Simulation Space・Simulation Speed・Scaling Mode・Max Particles）、
+  Emission（Rate over Time とバースト）、Shape（Cone・円錐の中・Sphere・Hemisphere・Box・箱の面・Circle と、その位置・回転・拡縮・厚み）、Color over Lifetime、Size over Lifetime、
+  Renderer のマテリアルの画像・混ぜ方（足すか、透明度で混ぜるか）・色です。値が曲線のものは始めの値にします
+- ほかのモジュール（Noise・Collision・Sub Emitters・Texture Sheet Animation・Trails・Velocity over Lifetime など）・開始の回転・Prewarm・形の Arc は写しません。書き出しのときに、使っていたものを知らせます
+- 粒はカメラに向けた板で、光を受けずに描きます。Stretched Billboard や Mesh の描き方も板で描きます
+- 粒はアバターを描いているあいだだけ動きます（画面の外にいるあいだは止まります。Unity が見えないパーティクルを止めるのと同じ）。一人称では自分のパーティクルは出ません（鏡・前から見る視点・VRChat 風カメラには映ります）
+- アバター 1 体が同時に出しておく粒の数の上限は[クライアント設定](configuration.md#クライアント設定)で変えられます
+
 ## ギミックで再生しないもの
 
 FX レイヤーの状態機械は、サブステートマシン、入口と出口、遷移の割り込み、終了時刻、オフセット、速さのパラメーター、トリガー型のパラメーター、
@@ -90,7 +104,7 @@ FX レイヤーの状態機械は、サブステートマシン、入口と出�
 - パラメーター駆動（VRCAvatarParameterDriver）と同期レイヤー。トリガー型のパラメーターは遷移で使われると戻りますが、いまはトリガーを動かすものがありません
 - Base・Gesture・Action レイヤー（体の動きは Mod のモーション。状態ごとの代表のモーションは取り込める）
 - 状態のモーションの、向きや速さでの混ぜ合わせ（ブレンドツリー）と左右の反転
-- パーティクル
+- パーティクルの Emission と描画の有効・無効のほかの欄（1 秒あたりの数など）を動かす曲線
 - 音の大きさ・ピッチなど、AudioSource の有効・無効のほかの欄を動かす曲線
 - ステートから音を鳴らすもの（VRC Animator Play Audio）と、Play On Awake の切れた AudioSource
 
