@@ -39,7 +39,7 @@ data class BuiltinInput(
  * 1. 体のモーション（状態に合わせて同梱のモーションを混ぜ、頭の向きと腕振りを重ねる。ベッドで寝ているときは右を下にした横向き）。しゃがんでいて寝姿勢があれば、体全体を寝姿勢にする
  * 2. 体のエモート（手を振るなど）で一部のボーンを上書き
  * 3. 手の形（ジェスチャーと持ち物に合わせて指の骨を上書き。手の形を持つアバターだけ）
- * 4. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決める
+ * 4. ギミック（FX レイヤー）の評価。ノードの表示・シェイプキー・マテリアル・ノードの姿勢を決め、音を鳴らすかを決める（[sounds]）
  * 5. コンストレイント（1 回目。部品が無効なものと、部品を持つノードかその祖先が隠れているものは解かない。weight と source の重みはギミックの値）
  * 6. 揺れもの（ここまでの姿勢を元の姿勢として動かす。部品が無効か、部品を持つ物体が隠れているものは止める）
  *    PhysBone のパラメーター（`<parameter>_IsGrabbed` など）は揺れものを動かしたあとに書くので、ギミックには次のフレームに出る（VRChat と同じ）。
@@ -59,6 +59,9 @@ class AvatarDriver(val avatar: Avatar) {
     val hands = HandShapes(avatar, rig, library[MotionSlot.IDLE])
     val poses = LyingPoses(avatar)
     val gimmicks = GimmickRuntime(avatar)
+
+    /** 音を鳴らすか。ギミックを進めるたびに決め直す */
+    val sounds = SoundPlayback(avatar)
 
     /** 揺れものごとの PhysBone のパラメーター（[SPRING_SUFFIXES] の順）のギミックの番号。名前の頭が無いか、どれもギミックに無ければ null */
     private val springParams: Array<IntArray?> = Array(avatar.springs.springs.size) { i ->
@@ -119,11 +122,8 @@ class AvatarDriver(val avatar: Avatar) {
         BodyEmote.byId(id)?.let { emotes.play(it) }
     }
 
-    /**
-     * [placement] はアバターの世界での置き場所。揺れものが、アバターが動いた分だけ遅れてついてくるのと、
-     * Freeze To World のコンストレイントが世界の同じところにとどまるのに使う
-     */
-    fun update(motion: MotionInput, builtins: BuiltinInput, dt: Float, placement: Placement = Placement.ORIGIN) {
+    /** VRChat が自動で入れるパラメーターを入れる */
+    private fun setBuiltins(builtins: BuiltinInput) {
         val g = gimmicks
         g.setParam(IS_LOCAL, if (builtins.isLocal) 1f else 0f)
         g.setParam(GROUNDED, if (builtins.grounded) 1f else 0f)
@@ -133,7 +133,27 @@ class AvatarDriver(val avatar: Avatar) {
         g.setParam(VELOCITY_Y, builtins.velocityY)
         g.setParam(VELOCITY_Z, builtins.velocityZ)
         g.setParam(UPRIGHT, 1f)
+    }
+
+    /**
+     * 姿勢は作らずに、ギミックと音だけを進める。描かれていない（画面の外にいる）アバターの音が、ギミックに合わせて鳴ったり止まったりするように、
+     * 鳴らす側（Mod）が描いていないあいだ呼ぶ
+     */
+    fun updateGimmicks(builtins: BuiltinInput, dt: Float) {
+        setBuiltins(builtins)
+        gimmicks.update(dt)
+        sounds.update(gimmicks)
+    }
+
+    /**
+     * [placement] はアバターの世界での置き場所。揺れものが、アバターが動いた分だけ遅れてついてくるのと、
+     * Freeze To World のコンストレイントが世界の同じところにとどまるのに使う
+     */
+    fun update(motion: MotionInput, builtins: BuiltinInput, dt: Float, placement: Placement = Placement.ORIGIN) {
+        val g = gimmicks
+        setBuiltins(builtins)
         g.update(dt)
+        sounds.update(g)
 
         motions.update(motion, dt)
         poses.select(motion.crouching, g.params)
