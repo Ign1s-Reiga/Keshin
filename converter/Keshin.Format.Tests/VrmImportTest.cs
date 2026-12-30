@@ -478,6 +478,53 @@ public class VrmImportTest
     }
 
     /// <summary>
+    /// VRM 1.0 の VRMC_node_constraint（LeftHand を LeftLowerArm の X のねじれで回す roll、RightHand の −Y を RightLowerArm へ向ける aim、
+    /// Head が Spine の回転を写す rotation、読めない roll）を、VRM の計算で解くコンストレイントにする
+    /// </summary>
+    private static TestGltf Vrm1WithConstraints()
+    {
+        var g = Vrm1();
+        ((JsonArray)g.Json["extensionsUsed"]!).Add("VRMC_node_constraint");
+        var nodes = (JsonArray)g.Json["nodes"]!;
+        void Put(int node, JsonObject constraint) =>
+            ((JsonObject)nodes[node]!)["extensions"] = new JsonObject { ["VRMC_node_constraint"] = new JsonObject { ["specVersion"] = "1.0", ["constraint"] = constraint } };
+        Put(5, new JsonObject { ["roll"] = new JsonObject { ["source"] = 4, ["rollAxis"] = "X", ["weight"] = 0.5f } });
+        Put(8, new JsonObject { ["aim"] = new JsonObject { ["source"] = 7, ["aimAxis"] = "NegativeY" } });
+        Put(2, new JsonObject { ["rotation"] = new JsonObject { ["source"] = 1 } });
+        Put(3, new JsonObject { ["roll"] = new JsonObject { ["source"] = 1 } });
+        return g;
+    }
+
+    [Fact]
+    public void Vrm1NodeConstraintsAreSolvedTheVrmWay()
+    {
+        var (a, warnings) = Import(Vrm1WithConstraints());
+        var list = a.Constraints.Constraints;
+        Assert.Equal(3, list.Count);
+        var (roll, aim, copy) = (list.Single(c => c.Node == 5), list.Single(c => c.Node == 8), list.Single(c => c.Node == 2));
+        Assert.Equal(ConstraintType.VrmRoll, roll.Type);
+        Assert.Equal(Vector3.UnitX, roll.VrmAxis);
+        Close(0.5f, roll.Weight);
+        Assert.Equal(4, Assert.Single(roll.Sources).Node);
+        Assert.Equal(ConstraintType.VrmAim, aim.Type);
+        Assert.Equal(-Vector3.UnitY, aim.VrmAxis);
+        Close(1f, aim.Weight);
+        Assert.Equal(ConstraintType.VrmRotation, copy.Type);
+        Assert.Equal(1, Assert.Single(copy.Sources).Node);
+        Assert.Contains(warnings, w => w.Contains("ノード 3 番の VRM のコンストレイントが読めないので使いません"));
+        Assert.DoesNotContain(warnings, w => w.Contains("コンストレイントは入れません"));
+
+        // 書き出せる（検査を通る）
+        var dir = Directory.CreateTempSubdirectory("keshin-cli-").FullName;
+        var input = Path.Combine(dir, "avatar.vrm");
+        File.WriteAllBytes(input, Vrm1WithConstraints().Build());
+        var output = new StringWriter();
+        var error = new StringWriter();
+        Assert.True(Program.Run(new[] { input }, output, error) == 0, error.ToString());
+        Assert.Contains("コンストレイント 3", output.ToString());
+    }
+
+    /// <summary>
     /// VRM 0.x の揺れものは、UniVRM 0.x と同じく根元から下のすべての骨を関節にする。最初の子をたどった鎖と、2 番目からの子の鎖に分け、末端には親からの向きに 7 cm の仮の先を付ける。
     /// 値はすべての関節に boneGroup のものを入れ、向きを回したのでコライダーの位置と重力の向きの X・Z の符号も変える
     /// </summary>

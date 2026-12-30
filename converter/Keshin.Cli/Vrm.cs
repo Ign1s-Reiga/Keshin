@@ -6,7 +6,7 @@ namespace Keshin.Cli;
 /// <summary>
 /// VRM の拡張（設計書「CLI の読み込み（glTF・VRM）」）。glTF の JSON から、1.0 は VRMC_vrm と VRMC_materials_mtoon、0.x は VRM を読む。
 /// 取り出すのは Humanoid の骨の対応・名前と作者・利用条件・MToon の影と、揺れもの（スプリングボーン。1.0 は VRMC_springBone）。
-/// 表情はシェイプキーの組み合わせだけを読む。コンストレイントは読まない（<see cref="Skipped"/> に名前だけ残す）
+/// 表情はシェイプキーの組み合わせだけを読む。1.0 のコンストレイント（VRMC_node_constraint）も読む
 /// </summary>
 public sealed class Vrm
 {
@@ -47,6 +47,36 @@ public sealed class Vrm
 
     /// <summary>表情（1.0 はプリセットのあとにカスタム、0.x は blendShapeGroups の順）</summary>
     public List<Expression> Expressions { get; } = new List<Expression>();
+
+    /// <summary>コンストレイント（1.0 の VRMC_node_constraint。ノードの順）</summary>
+    public List<NodeConstraint> Constraints { get; } = new List<NodeConstraint>();
+
+    /// <summary>VRM のコンストレイント 1 つ。ノードは glTF の番号</summary>
+    public sealed class NodeConstraint
+    {
+        public NodeConstraint(int node, string kind, int source, Vector3 axis, float weight)
+        {
+            Node = node;
+            Kind = kind;
+            Source = source;
+            Axis = axis;
+            Weight = weight;
+        }
+
+        /// <summary>動かすノード</summary>
+        public int Node { get; }
+
+        /// <summary>roll・aim・rotation</summary>
+        public string Kind { get; }
+
+        public int Source { get; }
+
+        /// <summary>roll はねじれを写す軸（+X・+Y・+Z）、aim は source へ向ける軸（±X・±Y・±Z）。rotation は使わない</summary>
+        public Vector3 Axis { get; }
+
+        /// <summary>0～1</summary>
+        public float Weight { get; }
+    }
 
     /// <summary>VRM の表情 1 つ。Keshin に入れるのはシェイプキーの組み合わせだけ</summary>
     public sealed class Expression
@@ -180,7 +210,7 @@ public sealed class Vrm
         }
         if (Obj(vrm, "expressions") is JsonElement expressions) ReadExpressions1(v, expressions);
         if (Obj(ext, "VRMC_springBone") is JsonElement springBone) ReadSprings1(v, springBone);
-        if (Used(root, "VRMC_node_constraint")) v.Skipped.Add("コンストレイント");
+        ReadConstraints1(v, root);
 
         if (root.TryGetProperty("materials", out var materials) && materials.ValueKind == JsonValueKind.Array)
         {
@@ -326,6 +356,46 @@ public sealed class Vrm
     /// <summary>配列の要素の数（配列でなければ 0）</summary>
     private static int Count(JsonElement e, string name) =>
         e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array ? a.GetArrayLength() : 0;
+
+    private static readonly Dictionary<string, Vector3> RollAxes = new Dictionary<string, Vector3>(StringComparer.Ordinal)
+    {
+        ["X"] = Vector3.UnitX,
+        ["Y"] = Vector3.UnitY,
+        ["Z"] = Vector3.UnitZ,
+    };
+
+    private static readonly Dictionary<string, Vector3> AimAxes = new Dictionary<string, Vector3>(StringComparer.Ordinal)
+    {
+        ["PositiveX"] = Vector3.UnitX,
+        ["NegativeX"] = -Vector3.UnitX,
+        ["PositiveY"] = Vector3.UnitY,
+        ["NegativeY"] = -Vector3.UnitY,
+        ["PositiveZ"] = Vector3.UnitZ,
+        ["NegativeZ"] = -Vector3.UnitZ,
+    };
+
+    /// <summary>ノードの VRMC_node_constraint の constraint（roll・aim・rotation のどれか 1 つ）</summary>
+    private static void ReadConstraints1(Vrm v, JsonElement root)
+    {
+        if (!root.TryGetProperty("nodes", out var nodes) || nodes.ValueKind != JsonValueKind.Array) return;
+        var node = -1;
+        foreach (var n in nodes.EnumerateArray())
+        {
+            node++;
+            if (n.ValueKind != JsonValueKind.Object || Obj(n, "extensions") is not JsonElement ext || Obj(ext, "VRMC_node_constraint") is not JsonElement nc) continue;
+            NodeConstraint? x = null;
+            if (Obj(nc, "constraint") is JsonElement c)
+            {
+                NodeConstraint? Make(string kind, JsonElement e, Vector3? axis) =>
+                    Int(e, "source") is int source && axis != null ? new NodeConstraint(node, kind, source, axis.Value, Math.Clamp(Float(e, "weight") ?? 1f, 0f, 1f)) : null;
+                if (Obj(c, "roll") is JsonElement roll) x = Make("roll", roll, RollAxes.TryGetValue(Text(roll, "rollAxis") ?? "", out var r) ? r : null);
+                else if (Obj(c, "aim") is JsonElement aim) x = Make("aim", aim, AimAxes.TryGetValue(Text(aim, "aimAxis") ?? "", out var a) ? a : null);
+                else if (Obj(c, "rotation") is JsonElement rotation) x = Make("rotation", rotation, Vector3.UnitX);
+            }
+            if (x != null) v.Constraints.Add(x);
+            else v.Warnings.Add($"ノード {node} 番の VRM のコンストレイントが読めないので使いません");
+        }
+    }
 
     // ------------------------------------------------------------ VRM 0.x
 

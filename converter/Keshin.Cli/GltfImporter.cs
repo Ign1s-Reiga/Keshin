@@ -105,6 +105,7 @@ public sealed class GltfImporter
         Humanoid();
         VrmSprings();
         VrmExpressions();
+        VrmConstraints();
         if (options.Springs != null)
         {
             // 骨が見つからないか、いくつも当てはまるものは入れない（SpringsImport が警告する）
@@ -931,6 +932,39 @@ public sealed class GltfImporter
         if (empty.Count > 0) Warn($"VRM の表情（{string.Join("・", empty)}）は、シェイプキーを動かさないので入れません");
         var materials = vrm.Expressions.Where(e => e.MaterialBinds > 0).Select(e => e.Name).ToList();
         if (materials.Count > 0) Warn($"VRM の表情（{string.Join("・", materials)}）の色とテクスチャの変化は入れません（シェイプキーだけを入れます）");
+    }
+
+    // ------------------------------------------------------------ VRM のコンストレイント
+
+    /// <summary>
+    /// VRM 1.0 のコンストレイント（VRMC_node_constraint）を、VRM の計算のまま解くコンストレイント（vrmRoll・vrmAim・vrmRotation）にする。
+    /// 初期姿勢は Keshin のノードの初期姿勢（glTF のまま）を使うので、ここでは軸と weight と source だけを写す
+    /// </summary>
+    private void VrmConstraints()
+    {
+        if (vrm == null || vrm.Constraints.Count == 0) return;
+        foreach (var c in vrm.Constraints)
+        {
+            if (!nodeMap.TryGetValue(c.Node, out var node) || !nodeMap.TryGetValue(c.Source, out var source))
+            {
+                Warn($"VRM のコンストレイント（ノード {c.Node} 番）は、ノードか source がシーンから辿れないので入れません");
+                continue;
+            }
+            if (node == source)
+            {
+                Warn($"VRM のコンストレイント（ノード「{avatar.Nodes[node].Name}」）は、source が自分自身なので入れません");
+                continue;
+            }
+            var type = c.Kind switch
+            {
+                "roll" => K.ConstraintType.VrmRoll,
+                "aim" => K.ConstraintType.VrmAim,
+                _ => K.ConstraintType.VrmRotation,
+            };
+            var k = new K.Constraint($"VRM {c.Kind} {avatar.Nodes[node].Name}", type, node) { Weight = c.Weight, VrmAxis = c.Axis };
+            k.Sources.Add(new K.ConstraintSource(source, 1f));
+            avatar.Constraints.Constraints.Add(k);
+        }
     }
 
     // ------------------------------------------------------------ Humanoid と身長
