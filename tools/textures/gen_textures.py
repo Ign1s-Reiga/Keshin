@@ -178,7 +178,7 @@ def pen_line() -> Image.Image:
 def save_blur_meta(rel: str) -> None:
     """なめらかに拡大縮小する（リニア）設定。端は繰り返さない"""
     path = OUT / (rel + ".mcmeta")
-    path.write_text(json.dumps({"texture": {"blur": True, "clamp": True}}, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps({"texture": {"blur": True, "clamp": True}}, indent=2) + "\n", encoding="utf-8", newline="\n")
     print("wrote", path.relative_to(ROOT))
 
 
