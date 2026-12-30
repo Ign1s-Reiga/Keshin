@@ -213,9 +213,9 @@ internal static class TestAvatars
         g.Layers.Add(hat);
 
         var face = new AnimLayer("Face") { Weight = 0.5f };
-        var blend = new Blend1DMotion(1);
-        blend.Children.Add(new BlendChild(0f, 1));
-        blend.Children.Add(new BlendChild(1f, 2));
+        var blend = new BlendTreeMotion(BlendType.Simple1D) { Parameter = 1 };
+        blend.Children.Add(new BlendChild(new ClipMotion(1)) { Threshold = 0f });
+        blend.Children.Add(new BlendChild(new ClipMotion(2)) { Threshold = 1f });
         face.States.Add(new AnimState("Blend") { Speed = 2f, WriteDefaults = false, TimeParameter = 1, Motion = blend });
         var any = new Transition { Destination = 0, Duration = 0.25f, HasExitTime = true, ExitTime = 0.75f };
         any.Conditions.Add(new Condition(2, ConditionMode.Greater, 1f));
@@ -453,9 +453,9 @@ internal static class TestAvatars
         g.Layers.Add(hat);
 
         var face = new AnimLayer("Face") { Weight = 0.5f };
-        var blend = new Blend1DMotion(2);
-        blend.Children.Add(new BlendChild(0f, 2));
-        blend.Children.Add(new BlendChild(1f, 2));
+        var blend = new BlendTreeMotion(BlendType.Simple1D) { Parameter = 2 };
+        blend.Children.Add(new BlendChild(new ClipMotion(2)) { Threshold = 0f });
+        blend.Children.Add(new BlendChild(new ClipMotion(2)) { Threshold = 1f });
         face.States.Add(new AnimState("Blink") { Motion = blend, Speed = 2f, WriteDefaults = false, TimeParameter = 2 });
         var reset = new Transition { Destination = 0, HasExitTime = true, ExitTime = 0.75f, Duration = 0.25f };
         reset.Conditions.Add(new Condition(1, ConditionMode.Greater, 0.5f));

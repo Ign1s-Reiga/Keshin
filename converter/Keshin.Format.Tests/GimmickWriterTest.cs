@@ -29,9 +29,9 @@ public class GimmickWriterTest
 
         var layer = new AnimLayer("Base") { Weight = 0.5f, DefaultState = 1 };
         layer.States.Add(new AnimState("Idle"));
-        var blend = new Blend1DMotion(1);
-        blend.Children.Add(new BlendChild(0f, 0));
-        blend.Children.Add(new BlendChild(1f, 0));
+        var blend = new BlendTreeMotion(BlendType.Simple1D) { Parameter = 1 };
+        blend.Children.Add(new BlendChild(new ClipMotion(0)) { Threshold = 0f });
+        blend.Children.Add(new BlendChild(new ClipMotion(0)) { Threshold = 1f });
         var run = new AnimState("Run") { Speed = 2f, WriteDefaults = false, TimeParameter = 1, Motion = blend };
         var back = new Transition { Destination = 0, HasExitTime = true, ExitTime = 0.75f, Duration = 0.25f };
         back.Conditions.Add(new Condition(0, ConditionMode.IfNot));
@@ -175,6 +175,31 @@ public class GimmickWriterTest
         g.Layers.Add(layer);
         Assert.Equal(
             """{"parameters":[{"name":"Go","type":"trigger"},{"name":"Level","type":"float","animatorType":"int"}],"layers":[{"name":"FX","entry":[{"destination":1,"conditions":[{"parameter":1,"mode":"equals","threshold":2}]}],"states":[{"name":"Idle","transitions":[{"duration":0.5,"durationRelative":true,"offset":0.25,"interruption":"destinationThenSource","orderedInterruption":true,"conditions":[{"parameter":0,"mode":"if"}],"branches":[{"destination":1,"conditions":[{"parameter":1,"mode":"greater","threshold":0.5}]}]}]},{"name":"S/Run"}],"anyState":[{"destination":0,"canTransitionToSelf":true,"conditions":[{"parameter":0,"mode":"if"}]}]}]}""",
+            Encoding.UTF8.GetString(GimmickWriter.Write(a)));
+    }
+
+    /// <summary>入れ子のブレンドツリー: ダイレクト（和で割る）の中に、2 次元と 1 次元。子の速さと周期のずれ</summary>
+    [Fact]
+    public void WritesBlendTrees()
+    {
+        var a = TestAvatars.TwoBone();
+        var g = a.Gimmick;
+        g.Parameters.Add(new AvatarParameter("X", ParamType.Float));
+        g.Parameters.Add(new AvatarParameter("Y", ParamType.Float));
+        var plane = new BlendTreeMotion(BlendType.FreeformCartesian2D) { Parameter = 0, ParameterY = 1 };
+        plane.Children.Add(new BlendChild(new ClipMotion(0)));
+        plane.Children.Add(new BlendChild(new ClipMotion(0)) { X = 1f, Y = 0.5f, CycleOffset = 0.25f });
+        var line = new BlendTreeMotion(BlendType.Simple1D) { Parameter = 1 };
+        line.Children.Add(new BlendChild(new ClipMotion(0)) { Threshold = -1f });
+        var direct = new BlendTreeMotion(BlendType.Direct) { Normalized = true };
+        direct.Children.Add(new BlendChild(new ClipMotion(0)) { Parameter = 0, TimeScale = 2f });
+        direct.Children.Add(new BlendChild(plane) { Parameter = 1 });
+        direct.Children.Add(new BlendChild(line) { Parameter = 0 });
+        var layer = new AnimLayer("FX");
+        layer.States.Add(new AnimState("Tree") { Motion = direct });
+        g.Layers.Add(layer);
+        Assert.Equal(
+            """{"parameters":[{"name":"X","type":"float"},{"name":"Y","type":"float"}],"layers":[{"name":"FX","states":[{"name":"Tree","motion":{"type":"direct","normalized":true,"children":[{"parameter":0,"clip":0,"timeScale":2},{"parameter":1,"motion":{"type":"blend2d","blend":"freeformCartesian","parameter":0,"parameterY":1,"children":[{"position":[0,0],"clip":0},{"position":[1,0.5],"clip":0,"cycleOffset":0.25}]}},{"parameter":0,"motion":{"type":"blend1d","parameter":1,"children":[{"threshold":-1,"clip":0}]}}]}}]}]}""",
             Encoding.UTF8.GetString(GimmickWriter.Write(a)));
     }
 }

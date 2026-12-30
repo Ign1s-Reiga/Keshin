@@ -638,29 +638,59 @@ namespace Keshin.Format.Writing
                         var sp = g.Parameters[state.SpeedParameter];
                         if ((sp.AnimatorType ?? sp.Type) != ParamType.Float) Problem($"{sw}の speedParameter {Label(state.SpeedParameter, sp.Name ?? "")}が FX で float ではありません");
                     }
-                    switch (state.Motion)
+                    if (state.Motion != null)
                     {
-                        case null:
-                            break;
-                        case ClipMotion c:
-                            Index($"{sw}の motion のアニメーション", c.Clip, g.Clips.Count, "アニメーション");
-                            break;
-                        case Blend1DMotion b:
-                            Index($"{sw}の motion のパラメーター", b.Parameter, g.Parameters.Count, "パラメーター");
-                            Count($"{sw}の motion の子", b.Children.Count, l.MaxBlendChildren, "個");
-                            for (var c = 0; c < b.Children.Count; c++)
-                            {
-                                Number($"{sw}の motion の子 {c} 番のしきい値", b.Children[c].Threshold);
-                                Index($"{sw}の motion の子 {c} 番のアニメーション", b.Children[c].Clip, g.Clips.Count, "アニメーション");
-                            }
-                            break;
-                        default:
-                            Problem($"{sw}の motion の種類 {state.Motion.GetType().Name} は書けません");
-                            break;
+                        var count = 0;
+                        Motion($"{sw}の motion", state.Motion, 0, ref count);
+                        Count($"{sw}の motion の中のアニメーションとブレンドツリー", count, l.MaxBlendMotions, "個");
                     }
                     Transitions($"{sw}の遷移", state.Transitions, layer.States.Count);
                 }
                 Transitions($"{what}の anyState", layer.AnyState, layer.States.Count);
+            }
+
+            /// <summary>状態で流すもの。ブレンドツリーは子へたどり、<paramref name="count"/> にアニメーションとブレンドツリーの数を足す</summary>
+            private void Motion(string what, Motion m, int depth, ref int count)
+            {
+                var g = a.Gimmick;
+                what = Sp(what);
+                count++;
+                switch (m)
+                {
+                    case ClipMotion c:
+                        Index($"{what}のアニメーション", c.Clip, g.Clips.Count, "アニメーション");
+                        break;
+                    case BlendTreeMotion b:
+                        if (depth + 1 > l.MaxBlendDepth)
+                        {
+                            OverLimit($"{what}のブレンドツリーの入れ子が深すぎます（{N(l.MaxBlendDepth)} 段まで）");
+                            return;
+                        }
+                        var plane = b.Type != BlendType.Simple1D && b.Type != BlendType.Direct;
+                        if (b.Type != BlendType.Direct) Index($"{what}のパラメーター", b.Parameter, g.Parameters.Count, "パラメーター");
+                        if (plane) Index($"{what}の縦のパラメーター", b.ParameterY, g.Parameters.Count, "パラメーター");
+                        Count($"{what}の子", b.Children.Count, l.MaxBlendChildren, "個");
+                        for (var c = 0; c < b.Children.Count; c++)
+                        {
+                            var child = b.Children[c];
+                            var cw = $"{what}の子 {c} 番";
+                            if (b.Type == BlendType.Simple1D) Number($"{cw}のしきい値", child.Threshold);
+                            if (plane)
+                            {
+                                Number($"{cw}の点の x", child.X);
+                                Number($"{cw}の点の y", child.Y);
+                            }
+                            if (b.Type == BlendType.Direct) Index($"{cw}のパラメーター", child.Parameter, g.Parameters.Count, "パラメーター");
+                            if (!(child.TimeScale >= BlendChild.MinTimeScale && child.TimeScale <= BlendChild.MaxTimeScale)) Problem($"{cw}の速さ {F(child.TimeScale)} が範囲外です（0.001～1000）");
+                            Range($"{cw}の周期のずれ", child.CycleOffset, -BlendChild.MaxCycleOffset, BlendChild.MaxCycleOffset);
+                            if (child.Motion == null) Problem($"{Sp(cw)}に motion がありません");
+                            else Motion(cw, child.Motion, depth + 1, ref count);
+                        }
+                        break;
+                    default:
+                        Problem($"{what}の種類 {m.GetType().Name} は書けません");
+                        break;
+                }
             }
 
             private void Transitions(string what, List<Transition> list, int stateCount)
