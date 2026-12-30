@@ -389,32 +389,136 @@ namespace Keshin.Unity
             _ => K.ConditionMode.NotEqual,
         };
 
+        /// <summary>
+        /// 状態で流すもの。ブレンドツリーは子へたどる（1 次元・2 次元・ダイレクト、入れ子も）。モーションの無い子は Unity でも無いものとして混ぜるので書かない。
+        /// 上限（子の数・入れ子の深さ・状態 1 つの中の数）を超えた分は捨てる
+        /// </summary>
         private K.Motion? Motion(UnityEngine.Motion? m)
+        {
+            var count = 0;
+            return Motion(m, 0, ref count);
+        }
+
+        private K.Motion? Motion(UnityEngine.Motion? m, int depth, ref int count)
+        {
+            if (m == null) return null;
+            if (count >= KeshinLimits.Default.MaxBlendMotions)
+            {
+                Drop("状態 1 つに多すぎるアニメーションとブレンドツリー");
+                return null;
+            }
+            switch (m)
+            {
+                case AnimationClip c:
+                    count++;
+                    return new K.ClipMotion(ClipIndex(c));
+                case BlendTree b:
+                    if (depth >= KeshinLimits.Default.MaxBlendDepth)
+                    {
+                        Drop("入れ子が深すぎるブレンドツリー");
+                        return null;
+                    }
+                    var type = BlendType(b.blendType);
+                    if (type == null)
+                    {
+                        Drop("混ぜ方の分からないブレンドツリー");
+                        return null;
+                    }
+                    var k = new K.BlendTreeMotion(type.Value);
+                    var plane = type != K.BlendType.Simple1D && type != K.BlendType.Direct;
+                    if (type != K.BlendType.Direct)
+                    {
+                        k.Parameter = Param(b.blendParameter);
+                        if (plane) k.ParameterY = Param(b.blendParameterY);
+                        if (k.Parameter < 0 || (plane && k.ParameterY < 0))
+                        {
+                            Drop("無いパラメーターで混ぜるブレンドツリー");
+                            return null;
+                        }
+                    }
+                    else
+                    {
+                        k.Normalized = new SerializedObject(b).FindProperty("m_NormalizedBlendValues")?.boolValue ?? false;
+                    }
+                    count++;
+                    foreach (var child in b.children)
+                    {
+                        if (child.motion == null) continue;
+                        if (k.Children.Count >= KeshinLimits.Default.MaxBlendChildren)
+                        {
+                            Drop("子の多すぎるブレンドツリーの子");
+                            break;
+                        }
+                        var parameter = -1;
+                        if (type == K.BlendType.Direct)
+                        {
+                            parameter = Param(child.directBlendParameter);
+                            if (parameter < 0)
+                            {
+                                // Unity でも重みが付かない
+                                Drop("無いパラメーターを重みにする、ダイレクトのブレンドツリーの子");
+                                continue;
+                            }
+                        }
+                        var motion = Motion(child.motion, depth + 1, ref count);
+                        if (motion == null) continue;
+                        var timeScale = child.timeScale;
+                        if (!(timeScale >= K.BlendChild.MinTimeScale && timeScale <= K.BlendChild.MaxTimeScale))
+                        {
+                            Drop("0 以下か大きすぎる、ブレンドツリーの子の速さ（1 として扱う）");
+                            timeScale = 1f;
+                        }
+                        k.Children.Add(new K.BlendChild(motion)
+                        {
+                            Threshold = child.threshold,
+                            X = child.position.x,
+                            Y = child.position.y,
+                            Parameter = parameter,
+                            TimeScale = timeScale,
+                            CycleOffset = Mathf.Clamp(child.cycleOffset, -K.BlendChild.MaxCycleOffset, K.BlendChild.MaxCycleOffset),
+                        });
+                    }
+                    return k.Children.Count > 0 ? k : null;
+                default:
+                    Drop("アニメーションでもブレンドツリーでもない motion");
+                    return null;
+            }
+        }
+
+        private static K.BlendType? BlendType(BlendTreeType t) => t switch
+        {
+            BlendTreeType.Simple1D => K.BlendType.Simple1D,
+            BlendTreeType.SimpleDirectional2D => K.BlendType.SimpleDirectional2D,
+            BlendTreeType.FreeformDirectional2D => K.BlendType.FreeformDirectional2D,
+            BlendTreeType.FreeformCartesian2D => K.BlendType.FreeformCartesian2D,
+            BlendTreeType.Direct => K.BlendType.Direct,
+            _ => null,
+        };
+
+        /// <summary>motion の中のアニメーションの番号（ブレンドツリーは子へたどる）</summary>
+        private static IEnumerable<K.ClipMotion> Clips(K.Motion? m)
         {
             switch (m)
             {
-                case null:
-                    return null;
-                case AnimationClip c:
-                    return new K.ClipMotion(ClipIndex(c));
-                case BlendTree b when b.blendType == BlendTreeType.Simple1D:
-                    var p = Param(b.blendParameter);
-                    if (p < 0)
-                    {
-                        Drop("無いパラメーターで混ぜるブレンドツリー");
-                        return null;
-                    }
-                    var blend = new K.Blend1DMotion(p);
-                    foreach (var child in b.children)
-                    {
-                        if (child.motion is AnimationClip cc) blend.Children.Add(new K.BlendChild(child.threshold, ClipIndex(cc)));
-                        else if (child.motion != null) Drop("ブレンドツリーの中のブレンドツリー");
-                    }
-                    return blend.Children.Count > 0 ? blend : null;
-                default:
-                    Drop("1 次元でないブレンドツリー");
-                    return null;
+                case K.ClipMotion c:
+                    yield return c;
+                    break;
+                case K.BlendTreeMotion b:
+                    foreach (var child in b.Children)
+                        foreach (var c in Clips(child.Motion))
+                            yield return c;
+                    break;
             }
+        }
+
+        /// <summary>motion の中のブレンドツリー（入れ子も）</summary>
+        private static IEnumerable<K.BlendTreeMotion> Trees(K.Motion? m)
+        {
+            if (!(m is K.BlendTreeMotion b)) yield break;
+            yield return b;
+            foreach (var child in b.Children)
+                foreach (var t in Trees(child.Motion))
+                    yield return t;
         }
 
         // ------------------------------------------------------------ アニメーション
@@ -911,7 +1015,7 @@ namespace Keshin.Unity
             bool Moves(K.Motion? m) => m switch
             {
                 K.ClipMotion c => g.Clips[c.Clip].Tracks.Count > 0,
-                K.Blend1DMotion b => b.Children.Any(ch => g.Clips[ch.Clip].Tracks.Count > 0),
+                K.BlendTreeMotion b => Clips(b).Any(c => g.Clips[c.Clip].Tracks.Count > 0),
                 _ => false,
             };
             g.Layers.RemoveAll(l => !l.States.Any(s => Moves(s.Motion)));
@@ -983,8 +1087,7 @@ namespace Keshin.Unity
             {
                 foreach (var s in l.States)
                 {
-                    if (s.Motion is K.ClipMotion c) clips.Add(c.Clip);
-                    if (s.Motion is K.Blend1DMotion b) foreach (var ch in b.Children) clips.Add(ch.Clip);
+                    foreach (var c in Clips(s.Motion)) clips.Add(c.Clip);
                 }
             }
             var clipMap = Compact(g.Clips, clips.Contains);
@@ -992,8 +1095,7 @@ namespace Keshin.Unity
             {
                 foreach (var s in l.States)
                 {
-                    if (s.Motion is K.ClipMotion c) c.Clip = clipMap[c.Clip];
-                    if (s.Motion is K.Blend1DMotion b) foreach (var ch in b.Children) ch.Clip = clipMap[ch.Clip];
+                    foreach (var c in Clips(s.Motion)) c.Clip = clipMap[c.Clip];
                 }
             }
         }
@@ -1016,7 +1118,12 @@ namespace Keshin.Unity
             {
                 s.TimeParameter = map(s.TimeParameter);
                 s.SpeedParameter = map(s.SpeedParameter);
-                if (s.Motion is K.Blend1DMotion b) b.Parameter = map(b.Parameter);
+                foreach (var b in Trees(s.Motion))
+                {
+                    b.Parameter = map(b.Parameter);
+                    b.ParameterY = map(b.ParameterY);
+                    foreach (var child in b.Children) child.Parameter = map(child.Parameter);
+                }
                 foreach (var t in s.Transitions) Transition(t);
             }
         }
