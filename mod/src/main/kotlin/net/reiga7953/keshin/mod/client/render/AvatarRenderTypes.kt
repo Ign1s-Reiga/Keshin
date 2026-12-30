@@ -14,7 +14,8 @@ import net.reiga7953.keshin.mod.KeshinMod
 
 /**
  * アバターの描き方（両面の切り抜き・片面の切り抜き・両面の半透明・片面の半透明）。設計書「自前のシェーダー」。
- * バニラの生き物の描き方（ENTITY_SNIPPET）に、自前のシェーダー keshin:core/avatar と、マテリアルの値のテクスチャ（KeshinMaterials）を足したもの。
+ * バニラの生き物の描き方（ENTITY_SNIPPET）に、自前のシェーダー keshin:core/avatar と、マテリアルの値のテクスチャ（KeshinMaterials）、
+ * 影のテクスチャ（KeshinShade）と発光のテクスチャ（KeshinEmissive）を足したもの。
  * 影はシェーダーが画素ごとに付け（lilToon の影・バニラの光・光らない、をマテリアルごとに選ぶ）、昼夜とブロックの明るさ（ライトマップ）と
  * ダメージの赤（オーバーレイ）はバニラと同じく効く。切り抜きのしきい値はバニラと同じ 0.1
  */
@@ -22,7 +23,13 @@ object AvatarRenderTypes {
     /** マテリアルの値（AvatarTextures.materials）を読むサンプラー */
     const val MATERIALS_SAMPLER = "KeshinMaterials"
 
-    private val MATERIALS_LAYOUT: BindGroupLayout = BindGroupLayout.builder().withSampler(MATERIALS_SAMPLER).build()
+    /** 影の側で基本のテクスチャの代わりに使うテクスチャ（無いマテリアルは白） */
+    const val SHADE_SAMPLER = "KeshinShade"
+
+    /** 発光のテクスチャ（無いマテリアルは白。マテリアルの発光の色に掛ける） */
+    const val EMISSIVE_SAMPLER = "KeshinEmissive"
+
+    private val MATERIALS_LAYOUT: BindGroupLayout = BindGroupLayout.builder().withSampler(MATERIALS_SAMPLER).withSampler(SHADE_SAMPLER).withSampler(EMISSIVE_SAMPLER).build()
 
     private fun pipeline(path: String, cull: Boolean, translucent: Boolean): RenderPipeline {
         var b = RenderPipeline.builder(RenderPipelines.ENTITY_SNIPPET)
@@ -57,13 +64,17 @@ object AvatarRenderTypes {
         TRANSLUCENT_CULL(AvatarRenderTypes.TRANSLUCENT_CULL, true),
     }
 
-    private val types = HashMap<Triple<Kind, Identifier, Identifier>, RenderType>()
+    private data class Key(val kind: Kind, val texture: Identifier, val shade: Identifier, val emissive: Identifier, val materials: Identifier)
 
-    /** [texture] を貼り、マテリアルの値を [materials] から読む描き方 */
-    fun of(kind: Kind, texture: Identifier, materials: Identifier): RenderType = types.getOrPut(Triple(kind, texture, materials)) {
+    private val types = HashMap<Key, RenderType>()
+
+    /** [texture] を貼り、影の側で [shade]、発光に [emissive] を使い、マテリアルの値を [materials] から読む描き方 */
+    fun of(kind: Kind, texture: Identifier, shade: Identifier, emissive: Identifier, materials: Identifier): RenderType = types.getOrPut(Key(kind, texture, shade, emissive, materials)) {
         var b = RenderSetup.builder(kind.pipeline)
             .withTexture("Sampler0", texture)
             .withTexture(MATERIALS_SAMPLER, materials)
+            .withTexture(SHADE_SAMPLER, shade)
+            .withTexture(EMISSIVE_SAMPLER, emissive)
             .useLightmap()
             .useOverlay()
             .affectsCrumbling()

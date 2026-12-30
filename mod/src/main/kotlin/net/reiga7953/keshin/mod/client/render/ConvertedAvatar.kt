@@ -106,7 +106,7 @@ class ConvertedAvatar(private val loaded: LoadedAvatar) {
     private fun releaseIdleModTextures() {
         if (draws == null) return
         val keep = HashSet<Int>()
-        for ((m, material) in avatar.materials.withIndex()) if (usable(m) == null && material.image >= 0) keep += material.image
+        for ((m, material) in avatar.materials.withIndex()) if (usable(m) == null) keep += material.usedImages
         AvatarTextures.releaseIdle(loaded.hash, IDLE_NANOS) { it !in keep }
     }
 

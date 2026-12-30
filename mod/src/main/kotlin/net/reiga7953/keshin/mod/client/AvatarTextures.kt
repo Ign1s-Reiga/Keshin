@@ -325,6 +325,9 @@ object AvatarTextures {
             }
             val base = m?.baseColor ?: floatArrayOf(1f, 1f, 1f, 1f)
             texel(0, base[0], base[1], base[2], base[3])
+            // 発光の色と、影のテクスチャがあるか（avatar.fsh の param(6)）
+            val emissive = m?.emissive ?: floatArrayOf(0f, 0f, 0f)
+            texel(6, emissive[0], emissive[1], emissive[2], if (m != null && m.shadeImage >= 0) 1f else 0f)
             val shadow = m?.shadow?.takeIf { m.shading == Shading.TOON }
             val mode = when {
                 m?.shading == Shading.UNLIT -> MODE_UNLIT

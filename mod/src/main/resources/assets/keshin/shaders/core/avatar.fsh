@@ -7,7 +7,10 @@
 //   3: 2 段目の影の色（線形 RGB）と強さ
 //   4: 2 段目の影の境目、ぼかし
 //   5: 影の境目の色（線形 RGB）
-// 色は線形で計算し（テクスチャの色を 2.2 乗する）、最後に 1/2.2 乗で戻す。ダメージの赤・昼夜とブロックの明るさ・霧はバニラの core/entity と同じに掛ける
+//   6: 発光の色（線形 RGB）と、影のテクスチャがあるか（1 ならある）
+// 色は線形で計算し（テクスチャの色を 2.2 乗する）、最後に 1/2.2 乗で戻す。ダメージの赤・昼夜とブロックの明るさ・霧はバニラの core/entity と同じに掛ける。
+// 影のテクスチャ（KeshinShade）があれば、影の色は「基本の色の係数 × 影の色 × 影のテクスチャ」（MToon の shadeMultiplyTexture）で、
+// 元の色に掛ける比はそれを基本の色で割ったもの（1 まで）。発光（発光の色 × KeshinEmissive）は昼夜とブロックの明るさのあとに足す
 
 #moj_import <minecraft:light.glsl>
 #moj_import <minecraft:fog.glsl>
@@ -15,6 +18,8 @@
 
 uniform sampler2D Sampler0;
 uniform sampler2D KeshinMaterials;
+uniform sampler2D KeshinShade;
+uniform sampler2D KeshinEmissive;
 
 in float sphericalVertexDistance;
 in float cylindricalVertexDistance;
@@ -38,8 +43,9 @@ float tooning(float v, float dv, float border, float blur, float range) {
     return clamp((v - lo) / max(clamp(hi - lo + dv, 0.0, 1.0), 0.0001), 0.0, 1.0);
 }
 
-// lilToon 2.4.1 の影（lil_common_frag.hlsl の lilGetShading。core の ToonShading と同じ式）。元の色に掛ける色（線形 RGB）
-vec3 toon(float v, float dv) {
+// lilToon 2.4.1 の影（lil_common_frag.hlsl の lilGetShading。core の ToonShading と同じ式）。元の色に掛ける色（線形 RGB）。
+// shadeColor は 1 段目の影の色（元の色に掛ける比）
+vec3 toon(float v, float dv, vec3 shadeColor) {
     vec4 shade1 = param(1);
     vec4 border1 = param(2);
     vec4 shade2 = param(3);
@@ -48,7 +54,7 @@ vec3 toon(float v, float dv) {
     float t1 = mix(1.0, tooning(v, dv, border1.x, border1.y, 0.0), shade1.a);
     float y = shade2.a - tooning(v, dv, border2.x, border2.y, 0.0) * shade2.a;
     float w = tooning(v, dv, border1.x, border1.y, border1.z);
-    vec3 shade = min(mix(shade1.rgb, shade2.rgb, y), vec3(1.0));
+    vec3 shade = min(mix(shadeColor, shade2.rgb, y), vec3(1.0));
     shade = mix(shade, vec3(1.0), w * borderColor);
     return mix(shade, vec3(1.0), t1);
 }
@@ -60,6 +66,9 @@ void main() {
     float dv = fwidth(v);
 
     vec4 tex = texture(Sampler0, texCoord0);
+    // 影と発光のテクスチャも、discard と分岐より前に読む（画面上の変わり方でミップマップを選ぶため）
+    vec3 shadeTex = texture(KeshinShade, texCoord0).rgb;
+    vec3 emissiveTex = texture(KeshinEmissive, texCoord0).rgb;
 #ifdef ALPHA_CUTOUT
     if (tex.a < ALPHA_CUTOUT) {
         discard;
@@ -67,10 +76,16 @@ void main() {
 #endif
 
     vec4 base = param(0);
+    vec4 extra = param(6);
     int mode = int(param(2).w + 0.5);
-    vec3 lin = pow(tex.rgb, vec3(2.2)) * base.rgb;
+    vec3 texLin = pow(tex.rgb, vec3(2.2));
+    vec3 lin = texLin * base.rgb;
     if (mode == 1) {
-        lin *= toon(v, dv);
+        vec3 shadeColor = param(1).rgb;
+        if (extra.a > 0.5) {
+            shadeColor = min(shadeColor * pow(shadeTex, vec3(2.2)) / max(texLin, vec3(0.0001)), vec3(1.0));
+        }
+        lin *= toon(v, dv, shadeColor);
     }
     vec4 color = vec4(pow(lin, vec3(1.0 / 2.2)), tex.a * base.a);
     if (mode == 0) {
@@ -82,5 +97,9 @@ void main() {
     color *= ColorModulator;
     color.rgb = mix(overlayColor.rgb, color.rgb, overlayColor.a);
     color *= lightMapColor;
+    vec3 emissive = extra.rgb * pow(emissiveTex, vec3(2.2));
+    if (emissive.r + emissive.g + emissive.b > 0.0) {
+        color.rgb = pow(pow(max(color.rgb, vec3(0.0)), vec3(2.2)) + emissive, vec3(1.0 / 2.2));
+    }
     fragColor = apply_fog(color, sphericalVertexDistance, cylindricalVertexDistance, FogEnvironmentalStart, FogEnvironmentalEnd, FogRenderDistanceStart, FogRenderDistanceEnd, FogColor);
 }
