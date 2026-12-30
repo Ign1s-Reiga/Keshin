@@ -15,6 +15,7 @@ import net.reiga7953.keshin.model.Motion
 import net.reiga7953.keshin.model.ParamType
 import net.reiga7953.keshin.model.Permission
 import net.reiga7953.keshin.model.SpringCollisionCode
+import net.reiga7953.keshin.model.Track
 import net.reiga7953.keshin.model.TrackKind
 import net.reiga7953.keshin.model.Transition
 import net.reiga7953.keshin.skin.Skinner
@@ -27,6 +28,9 @@ import kotlin.math.sqrt
 
 private const val PI_F = 3.1415927f
 private const val TWO_PI = 6.2831855f
+
+/** 位置・回転・拡縮の曲線（レイヤーのマスクが止めるもの） */
+private val TRANSFORM_KINDS = setOf(TrackKind.POSITION, TrackKind.ROTATION, TrackKind.EULER, TrackKind.SCALE)
 
 /**
  * アバターのギミック（FX レイヤー）を再生する。Unity の Animator の動きを、よく使われる範囲で真似る（動きは Unity で確かめたもの。tools/unity-probe）。
@@ -42,8 +46,9 @@ private const val TWO_PI = 6.2831855f
  * - 上のレイヤーから順に重ね、下のレイヤーほど優先される（Unity と同じ）
  *
  * - 状態はアニメーション 1 本か、ブレンドツリー（1 次元・2 次元・ダイレクト、入れ子も）を流す（[StateMotion]）
+ * - レイヤーのマスクは位置・回転・拡縮の曲線だけを止める。加算のレイヤーは、アニメーションの基準からの差を足す（[AnimLayer.additive]）
  *
- * 対応しないもの: レイヤーのマスクと加算合成。
+ * 対応しないもの: 加算のレイヤーの回転。
  *
  * 何人分も毎フレーム回すので、再生の途中では表を作らない。動かす値（[props]）に通し番号を振り、
  * レイヤーごとに「書く値の並び」と、状態ごとに「曲線 → 並びの中の位置」の表を最初に作っておく。
@@ -330,6 +335,18 @@ class GimmickRuntime(val avatar: Avatar) {
         }
     }
 
+    /**
+     * 加算の基準の値: アニメーション [ci] の曲線 [ti] と同じものを動かす、基準のアニメーションの曲線の基準の時刻の値。
+     * 基準が無ければ自分の最初のフレーム、基準のアニメーションがその値を動かさなければ 0（Unity で確かめた）
+     */
+    private fun reference(ci: Int, ti: Int): Float {
+        val clip = gimmick.clips[ci]
+        val t = clip.tracks[ti]
+        val r = clip.additiveReference ?: return Curves.evaluate(t.keys, 0f)
+        val same = gimmick.clips[r.clip].tracks.firstOrNull { it.kind == t.kind && it.target == t.target && it.component == t.component } ?: return 0f
+        return Curves.evaluate(same.keys, r.time)
+    }
+
     /** 節 [node] の子の重み [BlendNode.w] を、いまのパラメーターの値で求める */
     private fun weigh(node: BlendNode) {
         val b = node.blend
@@ -535,16 +552,35 @@ class GimmickRuntime(val avatar: Avatar) {
         /** このレイヤーのどれかの状態が書く値の番号 */
         val pids: IntArray
 
-        /** 状態 → 葉（[StateMotion.clips] の順）→ 曲線 → [pids] の中の位置 */
+        /** 状態 → 葉（[StateMotion.clips] の順）→ 曲線 → [pids] の中の位置。マスクで止めた曲線と、加算のレイヤーの回転は -1 */
         val slots: Array<Array<IntArray>>
 
+        /** 加算のレイヤーの、状態 → 葉 → 曲線の基準の値。加算でなければ null */
+        val refs: Array<Array<FloatArray>>?
+
         init {
+            val mask = layer.mask?.let { m -> BooleanArray(avatar.nodes.size).also { a -> for (n in m) a[n] = true } }
+            fun skip(t: Track): Boolean =
+                (mask != null && t.kind in TRANSFORM_KINDS && !mask[t.target]) || (layer.additive && (t.kind == TrackKind.ROTATION || t.kind == TrackKind.EULER))
             val local = LinkedHashMap<Int, Int>()
-            for (m in motions) if (m != null) for (c in m.clips) for (pid in clipProps[c]) local.getOrPut(pid) { local.size }
+            for (m in motions) {
+                if (m == null) continue
+                for (c in m.clips) {
+                    val tracks = gimmick.clips[c].tracks
+                    for (ti in tracks.indices) if (!skip(tracks[ti])) local.getOrPut(clipProps[c][ti]) { local.size }
+                }
+            }
             pids = local.keys.toIntArray()
             slots = Array(layer.states.size) { s ->
                 val clips = motions[s]?.clips ?: IntArray(0)
-                Array(clips.size) { k -> IntArray(clipProps[clips[k]].size) { local.getValue(clipProps[clips[k]][it]) } }
+                Array(clips.size) { k ->
+                    val tracks = gimmick.clips[clips[k]].tracks
+                    IntArray(tracks.size) { if (skip(tracks[it])) -1 else local.getValue(clipProps[clips[k]][it]) }
+                }
+            }
+            refs = if (!layer.additive) null else Array(layer.states.size) { s ->
+                val clips = motions[s]?.clips ?: IntArray(0)
+                Array(clips.size) { k -> FloatArray(gimmick.clips[clips[k]].tracks.size) { reference(clips[k], it) } }
             }
         }
 
@@ -811,6 +847,8 @@ class GimmickRuntime(val avatar: Avatar) {
         sm.evaluate()
         val state = ls.layer.states[s]
         val slots = ls.slots[s]
+        val additive = ls.layer.additive
+        val refs = ls.refs?.get(s)
         val n = ls.pids.size
         val cover = ls.cover
         val best = ls.best
@@ -826,6 +864,7 @@ class GimmickRuntime(val avatar: Avatar) {
             val tracks = clip.tracks
             for (ti in tracks.indices) {
                 val i = slot[ti]
+                if (i < 0) continue
                 val v = Curves.evaluate(tracks[ti].keys, time)
                 if (picked[ls.pids[i]]) {
                     if (w > best[i]) {
@@ -834,12 +873,12 @@ class GimmickRuntime(val avatar: Avatar) {
                     }
                     cover[i] = 1f
                 } else {
-                    out[i] += w * v
+                    out[i] += w * (if (refs != null) v - refs[leaf][ti] else v)
                     cover[i] += w
                 }
             }
         }
-        val dw = sm.defaultWeight
+        val dw = if (additive) 0f else sm.defaultWeight
         if (dw > 0f) {
             for (i in 0 until n) {
                 val pid = ls.pids[i]
@@ -851,10 +890,17 @@ class GimmickRuntime(val avatar: Avatar) {
         val wd = state.writeDefaults
         for (i in 0 until n) {
             val c = cover[i]
-            if (c <= 0f) continue
+            val pid = ls.pids[i]
+            // 加算のレイヤーは動かさない値も書く（差 0。Write Defaults が OFF なら初期値を差として足す。Unity で確かめた）
+            if (c <= 0f && (!additive || picked[pid])) continue
             if (c < 1f) {
-                val pid = ls.pids[i]
-                out[i] += (1f - c) * (if (wd) defaults[pid] else if (ls.hasWritten[i]) ls.written[i] else values[pid])
+                val fill = when {
+                    additive -> if (wd) 0f else defaults[pid]
+                    wd -> defaults[pid]
+                    ls.hasWritten[i] -> ls.written[i]
+                    else -> values[pid]
+                }
+                out[i] += (1f - c) * fill
             }
             set[i] = true
         }
@@ -900,7 +946,7 @@ class GimmickRuntime(val avatar: Avatar) {
         for (i in 0 until n) {
             if (!ls.curSet[i]) continue
             val pid = ls.pids[i]
-            values[pid] = blend(pid, values[pid], ls.cur[i], lw)
+            values[pid] = if (ls.layer.additive && !picked[pid]) values[pid] + lw * ls.cur[i] else blend(pid, values[pid], ls.cur[i], lw)
             ls.written[i] = ls.cur[i]
             ls.hasWritten[i] = true
         }
