@@ -20,7 +20,8 @@ namespace Keshin.Unity
     /// <item>写す曲線: 物体の表示、描画の有効、シェイプキー、マテリアルの差し替え、位置・回転・オイラー角・拡縮、PhysBone の有効と allowCollision、
     /// PhysBone のコライダーの有効、コンストレイント（Unity と VRChat Constraints）の有効・重み・source の重み。ほかは捨てて種類ごとの数を注意に出す</item>
     /// <item>取り出したクリップで名前が戻っていない部品の欄（<c>script_0x&lt;16 進&gt;_…</c>）は、部品のシリアライズされた欄の道筋の CRC32 と照らし合わせて 1 つだけ合えばその欄とする</item>
-    /// <item>状態と遷移は Unity の値をそのまま写す。正規化した切り替え時間は元の状態の長さを掛けて秒にする</item>
+    /// <item>状態と遷移は Unity の値をそのまま写す。サブステートマシンの中の状態は 1 列に並べ、入口・出口は行き先の分かれに開く（<see cref="Layer"/>）。
+    /// 正規化した切り替え時間は元の状態の長さを掛けて秒にする</item>
     /// <item>何も動かさないレイヤー、どのレイヤーにも使われないパラメーターを動かすメニュー項目、空になったサブメニューは消す</item>
     /// <item>寝姿勢（<see cref="K.Poses"/>）: Base レイヤーの遷移のうち、整数の表情のパラメーターが値 N（1〜255）に等しいことを条件にし、
     /// クリップ 1 本の状態へ行くものを集める。行き先が値ごとに分かれていれば、いちばん多くの遷移が行く状態を使う。
@@ -161,14 +162,21 @@ namespace Keshin.Unity
             if (fx.Fx == null) return;
             foreach (var p in fx.Fx.parameters)
             {
-                if (paramIndex.ContainsKey(p.name)) continue;
                 var (type, value) = p.type switch
                 {
                     AnimatorControllerParameterType.Float => (K.ParamType.Float, p.defaultFloat),
                     AnimatorControllerParameterType.Int => (K.ParamType.Int, (float)p.defaultInt),
+                    AnimatorControllerParameterType.Trigger => (K.ParamType.Trigger, 0f),
                     _ => (K.ParamType.Bool, p.defaultBool ? 1f : 0f),
                 };
-                if (p.type == AnimatorControllerParameterType.Trigger) Drop("トリガーのパラメーター（真偽として扱い、自動では戻さない）");
+                if (paramIndex.TryGetValue(p.name, out var known))
+                {
+                    // 表情のパラメーターと FX で型が違えば、VRChat が FX の型へ変えて渡す
+                    var expression = g.Parameters[known];
+                    if (type == K.ParamType.Trigger) Drop("表情のパラメーターと同じ名前の、FX のトリガー（表情のパラメーターの型で扱う）");
+                    else if (type != expression.Type && expression.Type != K.ParamType.Trigger) expression.AnimatorType = type;
+                    continue;
+                }
                 Add(new K.AvatarParameter(p.name, type) { Default = Clamp(type, value) });
             }
         }
@@ -181,7 +189,7 @@ namespace Keshin.Unity
 
         private static float Clamp(K.ParamType type, float v) => type switch
         {
-            K.ParamType.Bool => v != 0f ? 1f : 0f,
+            K.ParamType.Bool or K.ParamType.Trigger => v != 0f ? 1f : 0f,
             K.ParamType.Int => Mathf.Clamp(Mathf.Round(v), 0f, 255f),
             _ => Mathf.Clamp(v, -1f, 1f),
         };
@@ -249,6 +257,11 @@ namespace Keshin.Unity
 
         // ------------------------------------------------------------ レイヤー
 
+        /// <summary>
+        /// レイヤー 1 つ。サブステートマシンの中の状態も 1 列に並べ、サブステートマシンへの遷移とサブステートマシンの出口は、
+        /// 遷移が起きたときに順に確かめる行き先（<see cref="K.Transition.Branches"/>）に開く（<see cref="StateMachineRoutes"/>）。
+        /// いちばん上の出口は、Mod が再生中にレイヤーの入口の遷移（<see cref="K.AnimLayer.Entry"/>）を確かめる。始めたときは入口の遷移を見ない
+        /// </summary>
         private void Layer(AnimatorControllerLayer layer, int index)
         {
             if (layer.syncedLayerIndex >= 0)
@@ -258,68 +271,112 @@ namespace Keshin.Unity
             }
             var sm = layer.stateMachine;
             if (sm == null) return;
-            if (sm.stateMachines.Length > 0) Drop("サブステートマシン（中の状態は入れない）", sm.stateMachines.Length);
             if (layer.blendingMode == AnimatorLayerBlendingMode.Additive) Drop("加算のレイヤー（上書きとして扱う）");
-            if (sm.entryTransitions.Any(t => t.conditions.Length > 0)) Drop("条件のある入口の遷移");
-            var states = sm.states.Select(s => s.state).ToList();
+            var m = new StateMachineRoutes(sm, why => Drop(why));
+            if (m.SubAnyStates > 0) Drop("サブステートマシンの Any State の遷移（Unity でも使われない）", m.SubAnyStates);
             // Unity は最初のレイヤーの重みを常に 1 として扱う
-            var k = new K.AnimLayer(layer.name) { Weight = index == 0 ? 1f : Mathf.Clamp01(layer.defaultWeight), DefaultState = Math.Max(0, states.IndexOf(sm.defaultState)) };
-            foreach (var s in states)
+            var k = new K.AnimLayer(layer.name) { Weight = index == 0 ? 1f : Mathf.Clamp01(layer.defaultWeight), DefaultState = Math.Max(0, m.States.IndexOf(sm.defaultState)) };
+            foreach (var r in StateMachineRoutes.UpToUnconditional(m.Enter(sm, withDefault: false)))
             {
-                if (s.speedParameterActive) Drop("速さを決めるパラメーター（決まった速さで流す）");
+                var branch = new K.TransitionBranch(r.Destination);
+                if (r.Destination >= 0 && Conditions(r.Conditions, branch.Conditions)) k.Entry.Add(branch);
+                else Drop("無いパラメーターを見る入口の遷移");
+            }
+            for (var i = 0; i < m.States.Count; i++)
+            {
+                var s = m.States[i];
                 if (s.behaviours.Any(b => b != null && b.GetType().Name.Contains("ParameterDriver"))) Drop("パラメーター駆動（VRCAvatarParameterDriver）");
-                var state = new K.AnimState(s.name)
+                var state = new K.AnimState(Truncate(m.Names[i]))
                 {
                     Speed = s.speed,
                     WriteDefaults = s.writeDefaultValues,
                     TimeParameter = s.timeParameterActive ? Param(s.timeParameter) : -1,
+                    SpeedParameter = SpeedParameter(s),
                     Motion = Motion(s.motion),
                 };
-                state.Transitions.AddRange(Transitions(s.transitions, sm, states, Length(s.motion)));
+                foreach (var t in StateMachineRoutes.Active(s.transitions))
+                {
+                    var kt = Transition(m, t, m.Owners[i], StateLength(s.motion), false);
+                    if (kt != null) state.Transitions.Add(kt);
+                }
                 k.States.Add(state);
             }
-            k.AnyState.AddRange(Transitions(sm.anyStateTransitions, sm, states, null));
+            foreach (var t in StateMachineRoutes.Active(sm.anyStateTransitions))
+            {
+                var kt = Transition(m, t, sm, null, true);
+                if (kt != null) k.AnyState.Add(kt);
+            }
             if (k.States.Count > 0) g.Layers.Add(k);
         }
 
-        private IEnumerable<K.Transition> Transitions(AnimatorStateTransition[] list, AnimatorStateMachine sm, List<AnimatorState> states, float? sourceLength)
+        /// <summary>
+        /// Unity の遷移 1 本。行き先が開いて複数になれば、最後の条件のないものを <see cref="K.Transition.Destination"/> に、ほかを順に分かれにする。
+        /// 正規化した切り替え時間は、元の状態（Any State なら行き先）の長さを掛けて秒にする
+        /// </summary>
+        private K.Transition? Transition(StateMachineRoutes m, AnimatorStateTransition t, AnimatorStateMachine owner, float? sourceLength, bool anyState)
         {
-            var active = list.Where(t => t != null && !t.mute).ToList();
-            if (active.Any(t => t.solo)) active = active.Where(t => t.solo).ToList();
-            foreach (var t in active)
+            var routes = StateMachineRoutes.UpToUnconditional(m.Follow(t, owner));
+            if (routes.Count == 0 || routes[routes.Count - 1].Conditions.Count > 0)
             {
-                int destination;
-                if (t.isExit || (t.destinationState == null && t.destinationStateMachine == sm)) destination = -1;
-                else if (t.destinationState != null && states.IndexOf(t.destinationState) is var d && d >= 0) destination = d;
-                else
-                {
-                    Drop("サブステートマシンへの遷移");
-                    continue;
-                }
-                if (t.offset != 0f) Drop("遷移のオフセット");
-                if (t.interruptionSource != TransitionInterruptionSource.None) Drop("遷移の割り込み");
-                var length = sourceLength ?? (destination >= 0 ? Length(states[destination].motion) : 0f);
-                var k = new K.Transition
-                {
-                    Destination = destination,
-                    HasExitTime = t.hasExitTime,
-                    ExitTime = t.exitTime,
-                    Duration = Mathf.Clamp(t.hasFixedDuration ? t.duration : t.duration * length, 0f, 60f),
-                };
-                var ok = true;
-                foreach (var c in t.conditions)
-                {
-                    var p = Param(c.parameter);
-                    if (p < 0)
-                    {
-                        ok = false;
-                        break;
-                    }
-                    k.Conditions.Add(new K.Condition(p, Mode(c.mode), c.threshold));
-                }
-                if (ok) yield return k;
-                else Drop("無いパラメーターを見る遷移");
+                Drop("行き先の無い遷移");
+                return null;
             }
+            var fallback = routes[routes.Count - 1].Destination;
+            var length = sourceLength ?? (fallback >= 0 ? StateLength(m.States[fallback].motion) : 1f);
+            var k = new K.Transition
+            {
+                Destination = fallback,
+                HasExitTime = t.hasExitTime,
+                ExitTime = t.exitTime,
+                Duration = Mathf.Clamp(t.hasFixedDuration ? t.duration : t.duration * length, 0f, 60f),
+                Offset = Mathf.Clamp01(t.offset),
+                Interruption = Interruption(t.interruptionSource),
+                OrderedInterruption = t.orderedInterruption,
+                CanTransitionToSelf = anyState && t.canTransitionToSelf,
+            };
+            if (!Conditions(t.conditions, k.Conditions))
+            {
+                Drop("無いパラメーターを見る遷移");
+                return null;
+            }
+            foreach (var r in routes.Take(routes.Count - 1))
+            {
+                var branch = new K.TransitionBranch(r.Destination);
+                if (Conditions(r.Conditions, branch.Conditions)) k.Branches.Add(branch);
+                else Drop("無いパラメーターを見る、サブステートマシンの入口・出口の遷移");
+            }
+            return k;
+        }
+
+        /// <summary>条件を写す。無いパラメーターを見る条件があれば false</summary>
+        private bool Conditions(IEnumerable<AnimatorCondition> source, List<K.Condition> into)
+        {
+            foreach (var c in source)
+            {
+                var p = Param(c.parameter);
+                if (p < 0) return false;
+                into.Add(new K.Condition(p, Mode(c.mode), c.threshold));
+            }
+            return true;
+        }
+
+        private static K.InterruptionSource Interruption(TransitionInterruptionSource s) => s switch
+        {
+            TransitionInterruptionSource.Source => K.InterruptionSource.Source,
+            TransitionInterruptionSource.Destination => K.InterruptionSource.Destination,
+            TransitionInterruptionSource.SourceThenDestination => K.InterruptionSource.SourceThenDestination,
+            TransitionInterruptionSource.DestinationThenSource => K.InterruptionSource.DestinationThenSource,
+            _ => K.InterruptionSource.None,
+        };
+
+        /// <summary>速さに掛けるパラメーター（FX で小数のもの）。無ければ -1</summary>
+        private int SpeedParameter(AnimatorState s)
+        {
+            if (!s.speedParameterActive) return -1;
+            var p = Param(s.speedParameter);
+            if (p >= 0 && (g.Parameters[p].AnimatorType ?? g.Parameters[p].Type) == K.ParamType.Float) return p;
+            Drop("無いか小数でない、速さのパラメーター（決まった速さで流す）");
+            return -1;
         }
 
         private static K.ConditionMode Mode(AnimatorConditionMode m) => m switch
@@ -339,6 +396,13 @@ namespace Keshin.Unity
             BlendTree b => b.children.Select(ch => Length(ch.motion)).DefaultIfEmpty(0f).Max(),
             _ => 0f,
         };
+
+        /// <summary>状態の長さ（秒）。長さ 0 のクリップと、何も流さない状態は 1 秒（Unity と同じ）</summary>
+        private float StateLength(UnityEngine.Motion? m)
+        {
+            var length = Length(m);
+            return length > 0f ? length : 1f;
+        }
 
         private K.Motion? Motion(UnityEngine.Motion? m)
         {
@@ -876,13 +940,11 @@ namespace Keshin.Unity
             }
             foreach (var l in g.Layers)
             {
-                foreach (var t in l.AnyState) foreach (var c in t.Conditions) used.Add(c.Parameter);
-                foreach (var s in l.States)
+                MapParameters(l, p =>
                 {
-                    if (s.TimeParameter >= 0) used.Add(s.TimeParameter);
-                    if (s.Motion is K.Blend1DMotion b) used.Add(b.Parameter);
-                    foreach (var t in s.Transitions) foreach (var c in t.Conditions) used.Add(c.Parameter);
-                }
+                    if (p >= 0) used.Add(p);
+                    return p;
+                });
             }
 
             // 3. メニュー: 使われないパラメーターだけを動かす項目と、空になったサブメニューを消す
@@ -915,16 +977,7 @@ namespace Keshin.Unity
             }
             var paramMap = Compact(g.Parameters, used.Contains);
             int P(int i) => i < 0 ? -1 : paramMap[i];
-            foreach (var l in g.Layers)
-            {
-                foreach (var t in l.AnyState) foreach (var c in t.Conditions) c.Parameter = P(c.Parameter);
-                foreach (var s in l.States)
-                {
-                    s.TimeParameter = P(s.TimeParameter);
-                    if (s.Motion is K.Blend1DMotion b) b.Parameter = P(b.Parameter);
-                    foreach (var t in s.Transitions) foreach (var c in t.Conditions) c.Parameter = P(c.Parameter);
-                }
-            }
+            foreach (var l in g.Layers) MapParameters(l, P);
             foreach (var m in g.Menus)
             {
                 foreach (var c in m.Controls)
@@ -957,6 +1010,29 @@ namespace Keshin.Unity
                     if (s.Motion is K.ClipMotion c) c.Clip = clipMap[c.Clip];
                     if (s.Motion is K.Blend1DMotion b) foreach (var ch in b.Children) ch.Clip = clipMap[ch.Clip];
                 }
+            }
+        }
+
+        /// <summary>レイヤーの中でパラメーターを指すところ（条件・再生位置・速さ・ブレンドツリー）を、map の番号に付け替える。-1 はそのまま渡す</summary>
+        private static void MapParameters(K.AnimLayer l, Func<int, int> map)
+        {
+            void Conditions(List<K.Condition> list)
+            {
+                foreach (var c in list) c.Parameter = map(c.Parameter);
+            }
+            void Transition(K.Transition t)
+            {
+                Conditions(t.Conditions);
+                foreach (var b in t.Branches) Conditions(b.Conditions);
+            }
+            foreach (var e in l.Entry) Conditions(e.Conditions);
+            foreach (var t in l.AnyState) Transition(t);
+            foreach (var s in l.States)
+            {
+                s.TimeParameter = map(s.TimeParameter);
+                s.SpeedParameter = map(s.SpeedParameter);
+                if (s.Motion is K.Blend1DMotion b) b.Parameter = map(b.Parameter);
+                foreach (var t in s.Transitions) Transition(t);
             }
         }
 
