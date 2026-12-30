@@ -49,6 +49,21 @@ python3 tools/unity-addon/build_package.py
 
 開発用のクライアントでは、`mod/run/keshin/avatars/` に置いた `.keshin` がアバター選択画面に並びます。
 
+## 自動のテストとリリース
+
+GitHub Actions で次のものを走らせます（`.github/workflows/`）。
+
+- `ci.yml`: プルリクエストと main への push で、`core` のテスト、Mod の jar の組み立て、変換ツールのテスト、Unity アドオンの `.unitypackage` の組み立て
+- `release.yml`: 版のタグ（`v1.2.3`、プレリリースは `v1.2.3-beta.1` のように `-` を付ける）を push すると、Mod の jar・Unity アドオン・変換ツール（Windows・Linux・macOS 向けの、.NET を同梱した 1 つのファイル）を組み立てて、GitHub のリリースにする
+
+版の番号は [セマンティック バージョニング](https://semver.org/lang/ja/) に従い、Mod・Unity アドオン・変換ツールで 1 つの番号を使います。
+リリースではタグの版を全部に入れます。手元で組み立てるときの版は `gradle.properties` の `mod_version` と `converter/Keshin.Unity/package.json` の `version` で、リリースのたびに次の版にそろえます。
+
+```sh
+git tag v1.0.0
+git push origin v1.0.0
+```
+
 ## 絵で確かめるテスト
 
 `core` のテストのうち `FirstPersonArmSheetTest` と `CheckFileTest` は、`-Dkeshin.check=<.keshin のパス>` を渡したときだけ、そのアバターで一人称の腕・全身の姿勢・揺れものの揺れ方などを絵や数字に書き出します。渡さなければ何もしないので、ふだんのテストには影響しません。出力先などの設定は、それぞれのテストの説明にあります。
