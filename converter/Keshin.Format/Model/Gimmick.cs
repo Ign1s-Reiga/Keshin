@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Keshin.Format.Model
 {
@@ -83,6 +84,9 @@ namespace Keshin.Format.Model
         Bool,
         Int,
         Float,
+
+        /// <summary>真偽値と同じだが、条件に使った遷移が起きると偽に戻る（Unity のトリガー）。FX レイヤーだけのパラメーター</summary>
+        Trigger,
     }
 
     public sealed class AvatarParameter
@@ -104,6 +108,12 @@ namespace Keshin.Format.Model
 
         /// <summary>ほかのプレイヤーへ同期する</summary>
         public bool Synced { get; set; }
+
+        /// <summary>
+        /// FX レイヤーでの型が <see cref="Type"/>（表情のパラメーターの型）と違うときのその型。null なら同じ。
+        /// 遷移の条件・ブレンドツリー・再生位置・速さは、値を VRChat の決まりでこの型に変えて使う（小数から整数は四捨五入、0 以外は真）
+        /// </summary>
+        public ParamType? AnimatorType { get; set; }
     }
 
     public sealed class AnimClip
@@ -234,6 +244,12 @@ namespace Keshin.Format.Model
         /// <summary>最初の状態。状態がなければ使わない</summary>
         public int DefaultState { get; set; }
 
+        /// <summary>
+        /// 入口の遷移（出口へ行ったあとに順に確かめる。どれも合わなければ <see cref="DefaultState"/>）。
+        /// サブステートマシンを開いたあとの行き先で、出口（-1）はない。アニメーションを始めたときには確かめない（Unity と同じ）
+        /// </summary>
+        public List<TransitionBranch> Entry { get; } = new List<TransitionBranch>();
+
         public List<AnimState> States { get; } = new List<AnimState>();
 
         /// <summary>どの状態からでも起きる遷移</summary>
@@ -253,6 +269,9 @@ namespace Keshin.Format.Model
 
         /// <summary>この値（0～1）で再生位置を決めるパラメーター。-1 なら時間で進む</summary>
         public int TimeParameter { get; set; } = -1;
+
+        /// <summary>速さ（<see cref="Speed"/>）に掛けるパラメーター（小数）。-1 なら掛けない</summary>
+        public int SpeedParameter { get; set; } = -1;
 
         /// <summary>流すもの。null なら何も流さない</summary>
         public Motion? Motion { get; set; }
@@ -301,18 +320,72 @@ namespace Keshin.Format.Model
 
     public sealed class Transition
     {
-        /// <summary>行き先の状態。-1 は出口（最初の状態へ戻る）</summary>
+        /// <summary>行き先の状態。-1 は出口（レイヤーの入口の遷移を確かめ、どれも合わなければ最初の状態）。<see cref="Branches"/> があれば、どれも合わないときの行き先</summary>
         public int Destination { get; set; } = -1;
 
         public bool HasExitTime { get; set; }
 
-        /// <summary>状態の長さに対する割合</summary>
+        /// <summary>
+        /// 状態の長さに対する割合。1 以下なら毎周（正規化した時間が「整数 + この値」を越えるたび）、1 より大きければその時刻を越えたときだけ
+        /// </summary>
         public float ExitTime { get; set; } = 1f;
 
         /// <summary>切り替えにかける秒数（0～60）</summary>
         public float Duration { get; set; }
 
+        /// <summary>行き先の状態を始める位置（正規化した時間、0～1）</summary>
+        public float Offset { get; set; }
+
+        /// <summary>切り替えの間に、ほかの遷移が割り込めるか</summary>
+        public InterruptionSource Interruption { get; set; } = InterruptionSource.None;
+
+        /// <summary>元の状態の遷移で割り込めるのは、元の状態の遷移の並びでこの遷移より前のものだけ</summary>
+        public bool OrderedInterruption { get; set; }
+
+        /// <summary>Any State の遷移で、いまの状態へも遷移する（Unity の Can Transition To Self）</summary>
+        public bool CanTransitionToSelf { get; set; }
+
         public List<Condition> Conditions { get; } = new List<Condition>();
+
+        /// <summary>
+        /// 遷移が起きたときに順に確かめる行き先（サブステートマシンの入口・出口の遷移を開いたもの）。最初に条件が合ったものへ行き、
+        /// どれも合わなければ <see cref="Destination"/> へ行く
+        /// </summary>
+        public List<TransitionBranch> Branches { get; } = new List<TransitionBranch>();
+
+        /// <summary>この遷移と行き先の条件</summary>
+        public IEnumerable<Condition> AllConditions => Conditions.Concat(Branches.SelectMany(b => b.Conditions));
+    }
+
+    /// <summary>条件付きの行き先。-1 は出口（レイヤーの入口の遷移へ）</summary>
+    public sealed class TransitionBranch
+    {
+        public TransitionBranch(int destination)
+        {
+            Destination = destination;
+        }
+
+        public int Destination { get; set; }
+        public List<Condition> Conditions { get; } = new List<Condition>();
+    }
+
+    /// <summary>切り替えの間に、どの状態の遷移が割り込めるか（Unity の Interruption Source）</summary>
+    public enum InterruptionSource
+    {
+        /// <summary>割り込めない（Any State も）</summary>
+        None,
+
+        /// <summary>元の状態の遷移</summary>
+        Source,
+
+        /// <summary>行き先の状態の遷移</summary>
+        Destination,
+
+        /// <summary>元の状態の遷移、次に行き先の状態の遷移</summary>
+        SourceThenDestination,
+
+        /// <summary>行き先の状態の遷移、次に元の状態の遷移</summary>
+        DestinationThenSource,
     }
 
     public enum ConditionMode

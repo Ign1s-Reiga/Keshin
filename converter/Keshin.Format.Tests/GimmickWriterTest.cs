@@ -64,7 +64,8 @@ public class GimmickWriterTest
             Enum.GetValues<TrackKind>().Select(GimmickWriter.KindName));
         Assert.Equal(new[] { "if", "ifNot", "greater", "less", "equals", "notEqual" }, Enum.GetValues<ConditionMode>().Select(GimmickWriter.ModeName));
         Assert.Equal(new[] { "button", "toggle", "subMenu", "twoAxis", "fourAxis", "radial" }, Enum.GetValues<ControlType>().Select(GimmickWriter.ControlName));
-        Assert.Equal(new[] { "bool", "int", "float" }, Enum.GetValues<ParamType>().Select(GimmickWriter.TypeName));
+        Assert.Equal(new[] { "bool", "int", "float", "trigger" }, Enum.GetValues<ParamType>().Select(GimmickWriter.TypeName));
+        Assert.Equal(new[] { "none", "source", "destination", "sourceThenDestination", "destinationThenSource" }, Enum.GetValues<InterruptionSource>().Select(GimmickWriter.InterruptionName));
     }
 
     [Fact]
@@ -145,5 +146,35 @@ public class GimmickWriterTest
         clip.Tracks.Add(new Track(TrackKind.Morph, 2, new[] { 0f, 0f, 0f, 0f }) { Morph = 3 });
         a.Gimmick.Clips.Add(clip);
         Assert.Contains("シェイプキーの番号 3 が範囲外です", Assert.Throws<KeshinWriteException>(() => GimmickWriter.Write(a)).Message);
+    }
+
+    /// <summary>トリガー・FX での型・入口の遷移・速さのパラメーター・割り込み・オフセット・自分への遷移・行き先の分かれ</summary>
+    [Fact]
+    public void WritesTheStateMachinePlayback()
+    {
+        var a = TestAvatars.TwoBone();
+        var g = a.Gimmick;
+        g.Parameters.Add(new AvatarParameter("Go", ParamType.Trigger));
+        g.Parameters.Add(new AvatarParameter("Level", ParamType.Float) { AnimatorType = ParamType.Int });
+        var layer = new AnimLayer("FX");
+        var entry = new TransitionBranch(1);
+        entry.Conditions.Add(new Condition(1, ConditionMode.Equal, 2f));
+        layer.Entry.Add(entry);
+        var idle = new AnimState("Idle") { SpeedParameter = -1 };
+        var go = new Transition { Destination = -1, Duration = 0.5f, Offset = 0.25f, Interruption = InterruptionSource.DestinationThenSource, OrderedInterruption = true, CanTransitionToSelf = true };
+        go.Conditions.Add(new Condition(0, ConditionMode.If));
+        var branch = new TransitionBranch(1);
+        branch.Conditions.Add(new Condition(1, ConditionMode.Greater, 0.5f));
+        go.Branches.Add(branch);
+        idle.Transitions.Add(go);
+        layer.States.Add(idle);
+        layer.States.Add(new AnimState("S/Run"));
+        var any = new Transition { Destination = 0, CanTransitionToSelf = true };
+        any.Conditions.Add(new Condition(0, ConditionMode.If));
+        layer.AnyState.Add(any);
+        g.Layers.Add(layer);
+        Assert.Equal(
+            """{"parameters":[{"name":"Go","type":"trigger"},{"name":"Level","type":"float","animatorType":"int"}],"layers":[{"name":"FX","entry":[{"destination":1,"conditions":[{"parameter":1,"mode":"equals","threshold":2}]}],"states":[{"name":"Idle","transitions":[{"duration":0.5,"offset":0.25,"interruption":"destinationThenSource","orderedInterruption":true,"conditions":[{"parameter":0,"mode":"if"}],"branches":[{"destination":1,"conditions":[{"parameter":1,"mode":"greater","threshold":0.5}]}]}]},{"name":"S/Run"}],"anyState":[{"destination":0,"canTransitionToSelf":true,"conditions":[{"parameter":0,"mode":"if"}]}]}]}""",
+            Encoding.UTF8.GetString(GimmickWriter.Write(a)));
     }
 }

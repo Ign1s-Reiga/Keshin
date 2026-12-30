@@ -326,6 +326,23 @@ public class KeshinValidatorTest
     }
 
     [Fact]
+    public void ChecksStateMachinePlayback()
+    {
+        const string off = "レイヤー 0 番「Hat」の状態 0 番「Off」";
+        Rejects("パラメーター 3 番「Go」はトリガーなので、覚えておくことも同期することもできません", a => a.Gimmick.Parameters.Add(new AvatarParameter("Go", ParamType.Trigger) { Saved = true }));
+        Rejects("パラメーター 2 番「Blink」の FX での型 float は使えません（型と違い、どちらもトリガーでないこと）", a => a.Gimmick.Parameters[2].AnimatorType = ParamType.Float);
+        Rejects("レイヤー 0 番「Hat」の入口の遷移 0 番の行き先の番号 5 が範囲外です（状態は 2 個）", a => a.Gimmick.Layers[0].Entry.Add(new TransitionBranch(5)));
+        Rejects($"{off}の遷移 0 番の行き先の分かれ 0 番の行き先の番号 7 が範囲外です（状態は 2 個）", a => a.Gimmick.Layers[0].States[0].Transitions[0].Branches.Add(new TransitionBranch(7)));
+        Rejects($"{off}の遷移 0 番のオフセット 2 が範囲外です（0～1）", a => a.Gimmick.Layers[0].States[0].Transitions[0].Offset = 2f);
+        Rejects($"{off}の speedParameter 1 番「HatColor」が FX で float ではありません", a => a.Gimmick.Layers[0].States[0].SpeedParameter = 1);
+        Rejects($"{off}の遷移 0 番の条件 0 番はトリガーのパラメーターなので、if だけが使えます", a =>
+        {
+            a.Gimmick.Parameters.Add(new AvatarParameter("Go", ParamType.Trigger));
+            a.Gimmick.Layers[0].States[0].Transitions[0].Conditions[0] = new Condition(3, ConditionMode.IfNot);
+        });
+    }
+
+    [Fact]
     public void ChecksSprings()
     {
         Rejects("コライダー 1 番「Floor」は平面なので global にできません", a => a.Springs.Colliders[1].Global = true);

@@ -33,7 +33,8 @@ class Gimmick(
     }
 }
 
-enum class ParamType { BOOL, INT, FLOAT }
+/** [TRIGGER] は真偽値と同じだが、条件に使った遷移が起きると偽に戻る（Unity のトリガー）。FX レイヤーだけのパラメーター */
+enum class ParamType { BOOL, INT, FLOAT, TRIGGER }
 
 /**
  * 寝姿勢。[parameter]（整数のパラメーター）がどれかの [PoseItem.value] のとき、その motions.json のモーションを体全体に当てる。
@@ -61,6 +62,11 @@ class AvatarParameter(
     val saved: Boolean = false,
     /** ほかのプレイヤーへ同期する */
     val synced: Boolean = false,
+    /**
+     * FX レイヤーでの型が [type]（表情のパラメーターの型）と違うときのその型。null なら同じ。
+     * 遷移の条件・ブレンドツリー・再生位置・速さは、値を VRChat の決まりでこの型に変えて使う（小数から整数は四捨五入、0 以外は真）
+     */
+    val animatorType: ParamType? = null,
 )
 
 /** 曲線が何を動かすか。[Track.target] の意味も決まる */
@@ -136,15 +142,30 @@ enum class ConditionMode { IF, IF_NOT, GREATER, LESS, EQUALS, NOT_EQUAL }
 
 class Condition(val param: Int, val mode: ConditionMode, val threshold: Float)
 
+/** 条件付きの行き先。[destination] の -1 は出口（レイヤーの入口の遷移へ） */
+class TransitionBranch(val destination: Int, val conditions: List<Condition>)
+
+/** 切り替えの間に、どの状態の遷移が割り込めるか（Unity の Interruption Source） */
+enum class InterruptionSource { NONE, SOURCE, DESTINATION, SOURCE_THEN_DESTINATION, DESTINATION_THEN_SOURCE }
+
 class Transition(
-    /** 行き先の状態。-1 は出口（最初の状態へ戻る） */
+    /** 行き先の状態。-1 は出口（レイヤーの入口の遷移を確かめ、どれも合わなければ最初の状態）。[branches] があれば、どれも合わないときの行き先 */
     val destination: Int,
     val conditions: List<Condition>,
     val hasExitTime: Boolean = false,
-    /** 状態の長さに対する割合 */
+    /** 状態の長さに対する割合。1 以下なら毎周（正規化した時間が「整数 + この値」を越えるたび）、1 より大きければその時刻を越えたときだけ */
     val exitTime: Float = 1f,
     /** 切り替えにかける秒数 */
     val duration: Float = 0f,
+    /** 行き先の状態を始める位置（正規化した時間、0..1） */
+    val offset: Float = 0f,
+    val interruption: InterruptionSource = InterruptionSource.NONE,
+    /** 元の状態の遷移で割り込めるのは、元の状態の遷移の並びでこの遷移より前のものだけ */
+    val orderedInterruption: Boolean = false,
+    /** Any State の遷移で、いまの状態へも遷移する（Unity の Can Transition To Self） */
+    val canTransitionToSelf: Boolean = false,
+    /** 遷移が起きたときに順に確かめる行き先（サブステートマシンの入口・出口を開いたもの）。どれも合わなければ [destination] */
+    val branches: List<TransitionBranch> = emptyList(),
 )
 
 /** 状態で流すもの: アニメーション 1 本か、1 次元のブレンドツリー */
@@ -163,6 +184,8 @@ class AnimState(
     /** この値（0..1）で再生位置を決めるパラメーター。-1 なら時間で進む */
     val timeParam: Int = -1,
     val transitions: List<Transition> = emptyList(),
+    /** 速さ（[speed]）に掛けるパラメーター（FX で小数）。-1 なら掛けない */
+    val speedParam: Int = -1,
 )
 
 class AnimLayer(
@@ -172,6 +195,8 @@ class AnimLayer(
     val defaultState: Int,
     val states: List<AnimState>,
     val anyStateTransitions: List<Transition> = emptyList(),
+    /** 入口の遷移（出口へ行ったあとに順に確かめる。どれも合わなければ [defaultState]）。始めたときには確かめない（Unity と同じ） */
+    val entry: List<TransitionBranch> = emptyList(),
 )
 
 enum class ControlType { BUTTON, TOGGLE, SUBMENU, TWO_AXIS, FOUR_AXIS, RADIAL }

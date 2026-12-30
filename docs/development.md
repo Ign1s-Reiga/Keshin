@@ -17,6 +17,7 @@ Keshin を組み立てたり、手を入れたりする人向けの説明です�
 | `tools/motions/` | 組み込みのモーションを作るスクリプト（Python） | — |
 | `tools/unity-addon/` | Unity アドオンを `.unitypackage` にするスクリプト（Python） | — |
 | `tools/unity-export/` | Unity の PhysBone とコンストレイントを JSON に書くエディタースクリプト（変換ツールの `--springs`・`--constraints` で読む） | — |
+| `tools/unity-probe/` | Unity の Animator の動きを確かめる実験（Unity のバッチモードで走らせ、結果を `core` のテストが Mod の再生と比べる） | — |
 
 Mod の処理はできるだけ `core` に寄せてあり、`core` はテストで動きを確かめています。
 

@@ -443,9 +443,15 @@ namespace Keshin.Format.Writing
                     {
                         ParamType.Bool => d == 0f || d == 1f,
                         ParamType.Int => d >= 0f && d <= 255f && d == (float)Math.Round(d),
+                        ParamType.Trigger => d == 0f,
                         _ => d >= -1f && d <= 1f,
                     };
                     if (!ok) Problem($"パラメーター {Label(i, p.Name ?? "")}の初期値 {F(d)} は {GimmickWriter.TypeName(p.Type)} の値として範囲外です");
+                    if (p.Type == ParamType.Trigger && (p.Saved || p.Synced)) Problem($"パラメーター {Label(i, p.Name ?? "")}はトリガーなので、覚えておくことも同期することもできません");
+                    if (p.AnimatorType is ParamType animator && (animator == p.Type || animator == ParamType.Trigger || p.Type == ParamType.Trigger))
+                    {
+                        Problem($"パラメーター {Label(i, p.Name ?? "")}の FX での型 {GimmickWriter.TypeName(animator)} は使えません（型と違い、どちらもトリガーでないこと）");
+                    }
                 }
 
                 Count("アニメーション", g.Clips.Count, l.MaxClips, "個");
@@ -614,6 +620,12 @@ namespace Keshin.Format.Writing
                 Range($"{what}の重み", layer.Weight, 0f, 1f);
                 Count($"{what}の状態", layer.States.Count, l.MaxStatesPerLayer, "個");
                 if (layer.States.Count > 0) Index($"{what}の最初の状態", layer.DefaultState, layer.States.Count, "状態");
+                Count($"{what}の入口の遷移", layer.Entry.Count, l.MaxTransitions, "個");
+                for (var e = 0; e < layer.Entry.Count; e++)
+                {
+                    Index($"{what}の入口の遷移 {e} 番の行き先", layer.Entry[e].Destination, layer.States.Count, "状態");
+                    Conditions($"{what}の入口の遷移 {e} 番", layer.Entry[e].Conditions);
+                }
                 for (var s = 0; s < layer.States.Count; s++)
                 {
                     var state = layer.States[s];
@@ -621,6 +633,11 @@ namespace Keshin.Format.Writing
                     Text($"{what}の状態 {s} 番の名前", state.Name, false);
                     Number($"{sw}の速さ", state.Speed);
                     Index($"{sw}の timeParameter", state.TimeParameter, g.Parameters.Count, "パラメーター", optional: true);
+                    if (Index($"{sw}の speedParameter", state.SpeedParameter, g.Parameters.Count, "パラメーター", optional: true) && state.SpeedParameter >= 0)
+                    {
+                        var sp = g.Parameters[state.SpeedParameter];
+                        if ((sp.AnimatorType ?? sp.Type) != ParamType.Float) Problem($"{sw}の speedParameter {Label(state.SpeedParameter, sp.Name ?? "")}が FX で float ではありません");
+                    }
                     switch (state.Motion)
                     {
                         case null:
@@ -657,12 +674,29 @@ namespace Keshin.Format.Writing
                     Index($"{tw}の行き先", t.Destination, stateCount, "状態", optional: true);
                     Number($"{tw}の終了時刻", t.ExitTime);
                     Range($"{tw}の切り替えの秒数", t.Duration, 0f, 60f);
-                    Count($"{tw}の条件", t.Conditions.Count, l.MaxConditions, "個");
-                    for (var c = 0; c < t.Conditions.Count; c++)
+                    Range($"{tw}のオフセット", t.Offset, 0f, 1f);
+                    Conditions(tw, t.Conditions);
+                    Count($"{tw}の行き先の分かれ", t.Branches.Count, l.MaxTransitions, "個");
+                    for (var b = 0; b < t.Branches.Count; b++)
                     {
-                        Index($"{tw}の条件 {c} 番のパラメーター", t.Conditions[c].Parameter, g.Parameters.Count, "パラメーター");
-                        Number($"{tw}の条件 {c} 番のしきい値", t.Conditions[c].Threshold);
+                        Index($"{tw}の行き先の分かれ {b} 番の行き先", t.Branches[b].Destination, stateCount, "状態", optional: true);
+                        Conditions($"{tw}の行き先の分かれ {b} 番", t.Branches[b].Conditions);
                     }
+                }
+            }
+
+            private void Conditions(string what, List<Condition> list)
+            {
+                var g = a.Gimmick;
+                Count($"{what}の条件", list.Count, l.MaxConditions, "個");
+                for (var c = 0; c < list.Count; c++)
+                {
+                    var p = list[c].Parameter;
+                    if (Index($"{what}の条件 {c} 番のパラメーター", p, g.Parameters.Count, "パラメーター") && g.Parameters[p].Type == ParamType.Trigger && list[c].Mode != ConditionMode.If)
+                    {
+                        Problem($"{what}の条件 {c} 番はトリガーのパラメーターなので、if だけが使えます");
+                    }
+                    Number($"{what}の条件 {c} 番のしきい値", list[c].Threshold);
                 }
             }
 
