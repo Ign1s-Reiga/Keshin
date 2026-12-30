@@ -27,6 +27,16 @@ namespace Keshin.Format.Model
         /// <summary>最初は無効な音（<see cref="SoundSet.Sources"/> の中の位置。Unity で AudioSource が無効で、FX のクリップで有効にできるもの）</summary>
         public List<int> DisabledSounds { get; } = new List<int>();
 
+        /// <summary>
+        /// 最初は粒を出さないパーティクル（<see cref="ParticleSet.Systems"/> の中の位置。Unity で Emission モジュールが無効で、FX のクリップで有効にできるもの）
+        /// </summary>
+        public List<int> DisabledParticleEmissions { get; } = new List<int>();
+
+        /// <summary>
+        /// 最初は粒を描かないパーティクル（<see cref="ParticleSet.Systems"/> の中の位置。Unity で ParticleSystemRenderer が無効で、FX のクリップで有効にできるもの）
+        /// </summary>
+        public List<int> DisabledParticleRenderers { get; } = new List<int>();
+
         public List<AvatarParameter> Parameters { get; } = new List<AvatarParameter>();
         public List<AnimClip> Clips { get; } = new List<AnimClip>();
 
@@ -43,7 +53,8 @@ namespace Keshin.Format.Model
 
         /// <summary>何もなければ gimmick.json を書かない</summary>
         public bool IsEmpty =>
-            Hidden.Count == 0 && Disabled.Count == 0 && DisabledSprings.Count == 0 && DisabledConstraints.Count == 0 && DisabledColliders.Count == 0 && DisabledSounds.Count == 0 && Parameters.Count == 0 && Clips.Count == 0 && Layers.Count == 0
+            Hidden.Count == 0 && Disabled.Count == 0 && DisabledSprings.Count == 0 && DisabledConstraints.Count == 0 && DisabledColliders.Count == 0 && DisabledSounds.Count == 0
+            && DisabledParticleEmissions.Count == 0 && DisabledParticleRenderers.Count == 0 && Parameters.Count == 0 && Clips.Count == 0 && Layers.Count == 0
             && Menus.Count == 0 && Expressions.Count == 0 && Poses == null;
     }
 
@@ -222,6 +233,18 @@ namespace Keshin.Format.Model
 
         /// <summary>音の有効・無効（AudioSource の m_Enabled）。<see cref="Track.Sound"/> の音を、そのノード（<see cref="SoundSource.Node"/>）で切り替える。値は 0 か 1</summary>
         SoundEnabled,
+
+        /// <summary>
+        /// パーティクルが粒を出すか（ParticleSystem の EmissionModule.enabled）。<see cref="Track.Particle"/> のパーティクルを、そのノード（<see cref="ParticleSystemDef.Node"/>）で切り替える。
+        /// 値は 0 か 1。出さないあいだも、出ている粒は動き続ける
+        /// </summary>
+        ParticleEmission,
+
+        /// <summary>
+        /// パーティクルの粒を描くか（ParticleSystemRenderer の m_Enabled）。<see cref="Track.Particle"/> のパーティクルを、そのノードで切り替える。
+        /// 値は 0 か 1。描かないあいだも粒は動き続ける
+        /// </summary>
+        ParticleRenderer,
     }
 
     /// <summary>
@@ -265,6 +288,9 @@ namespace Keshin.Format.Model
 
         /// <summary>音の番号（<see cref="SoundSet.Sources"/> の中の位置）。<see cref="TrackKind.SoundEnabled"/> だけ。ほかは -1</summary>
         public int Sound { get; set; } = -1;
+
+        /// <summary>パーティクルの番号（<see cref="ParticleSet.Systems"/> の中の位置）。<see cref="TrackKind.ParticleEmission"/>・<see cref="TrackKind.ParticleRenderer"/> だけ。ほかは -1</summary>
+        public int Particle { get; set; } = -1;
 
         public float[] Keys { get; set; }
     }

@@ -44,6 +44,9 @@ namespace Keshin.Format.Model
 
         /// <summary>空なら sounds.json と sounds/ を書かない</summary>
         public SoundSet Sounds { get; } = new SoundSet();
+
+        /// <summary>空なら particles.json を書かない</summary>
+        public ParticleSet Particles { get; } = new ParticleSet();
     }
 
     public sealed class AvatarMeta

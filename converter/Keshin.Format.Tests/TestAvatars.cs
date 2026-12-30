@@ -160,7 +160,40 @@ internal static class TestAvatars
         a.Motions.Motions.Add(pose);
         SampleShaders(a.Shaders);
         SampleSounds(a.Sounds, a.Gimmick);
+        SampleParticles(a.Particles, a.Gimmick);
         return a;
+    }
+
+    /// <summary>
+    /// 帽子（0 番）から世界の空間で横へ出すきらめき（画像 0 番）と、頭（4 番）から出す最初は粒を出さないほこり。帽子を出すクリップ（HatOn）がほこりを出し始める。
+    /// Kotlin の TestKeshin の particles.json と同じ中身
+    /// </summary>
+    private static void SampleParticles(ParticleSet p, Gimmick g)
+    {
+        var sparkle = new ParticleSystemDef("Sparkle", 0)
+        {
+            Duration = 2f, Lifetime = new FloatRange(0.5f, 1f), Speed = new FloatRange(1f, 2f), Size = new FloatRange(0.125f, 0.25f),
+            ColorMin = new Vector4(1f, 0.5f, 0f, 1f), ColorMax = new Vector4(1f, 1f, 0f, 1f), Gravity = 0.25f, Space = ParticleSpace.World, Scaling = ParticleScaling.Hierarchy,
+            MaxParticles = 200, Rate = 20f,
+            Shape = new ParticleShape(ParticleShapeType.Cone) { Radius = 0.0625f, Angle = 15f, Rotation = new Quaternion(0.5f, 0.5f, 0.5f, 0.5f) },
+            ColorOverLifetime = new ParticleGradient(),
+            SizeOverLifetime = new[] { 0f, 1f, 0f, -1f, 1f, 0f, -1f, 0f },
+            Image = 0, Wrap = ParticleWrap.Clamp, Blend = ParticleBlend.Additive, Tint = new Vector4(1.25f, 1.25f, 1.25f, 2f),
+        };
+        sparkle.Bursts.Add(new ParticleBurst(0f, 5, 10) { Cycles = 2, Interval = 0.5f, Probability = 0.5f });
+        sparkle.ColorOverLifetime.Colors.Add((0f, new Vector3(1f, 1f, 1f)));
+        sparkle.ColorOverLifetime.Colors.Add((1f, new Vector3(1f, 0f, 0f)));
+        sparkle.ColorOverLifetime.Alphas.Add((0f, 1f));
+        sparkle.ColorOverLifetime.Alphas.Add((0.75f, 1f));
+        sparkle.ColorOverLifetime.Alphas.Add((1f, 0f));
+        p.Systems.Add(sparkle);
+        p.Systems.Add(new ParticleSystemDef("Dust", 4)
+        {
+            Duration = 1f, Loop = false, StartDelay = 0.25f, SimulationSpeed = 1.5f, Scaling = ParticleScaling.Shape,
+            Shape = new ParticleShape(ParticleShapeType.Sphere) { Radius = 0.25f, RadiusThickness = 0f },
+        });
+        g.DisabledParticleEmissions.Add(1);
+        g.Clips[0].Tracks.Add(new Track(TrackKind.ParticleEmission, 4, new[] { 0f, 1f, Inf, Inf }) { Particle = 1 });
     }
 
     /// <summary>

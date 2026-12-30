@@ -86,6 +86,7 @@ namespace Keshin.Format.Writing
                 Motions();
                 Shaders();
                 Sounds();
+                Particles();
             }
 
             // ------------------------------------------------------------ 共通
@@ -331,7 +332,8 @@ namespace Keshin.Format.Writing
             {
                 Count("テクスチャの画像", a.Images.Count, l.MaxTextures, "枚");
                 // Mod 独自が使う画像と、変換シェーダーだけが使う画像とで、メモリを別に数える
-                var shaderOnly = a.Shaders.OnlyImages(a.Materials.SelectMany(m => m.UsedImages));
+                // パーティクルの画像も Mod 独自が使う
+                var shaderOnly = a.Shaders.OnlyImages(a.Materials.SelectMany(m => m.UsedImages).Concat(a.Particles.Systems.Where(s => s.Image >= 0).Select(s => s.Image)));
                 long memory = 0, shaderMemory = 0;
                 for (var i = 0; i < a.Images.Count; i++)
                 {
@@ -434,6 +436,10 @@ namespace Keshin.Format.Writing
                 Distinct("ギミックの disabledColliders", g.DisabledColliders, "コライダー");
                 for (var i = 0; i < g.DisabledSounds.Count; i++) Index($"ギミックの disabledSounds の {i} 番目", g.DisabledSounds[i], a.Sounds.Sources.Count, "音");
                 Distinct("ギミックの disabledSounds", g.DisabledSounds, "音");
+                for (var i = 0; i < g.DisabledParticleEmissions.Count; i++) Index($"ギミックの disabledParticleEmissions の {i} 番目", g.DisabledParticleEmissions[i], a.Particles.Systems.Count, "パーティクル");
+                Distinct("ギミックの disabledParticleEmissions", g.DisabledParticleEmissions, "パーティクル");
+                for (var i = 0; i < g.DisabledParticleRenderers.Count; i++) Index($"ギミックの disabledParticleRenderers の {i} 番目", g.DisabledParticleRenderers[i], a.Particles.Systems.Count, "パーティクル");
+                Distinct("ギミックの disabledParticleRenderers", g.DisabledParticleRenderers, "パーティクル");
 
                 Count("パラメーター", g.Parameters.Count, l.MaxParameters, "個");
                 var names = new HashSet<string>(StringComparer.Ordinal);
@@ -529,6 +535,7 @@ namespace Keshin.Format.Writing
                 if (t.Kind != TrackKind.SpringEnabled && t.Kind != TrackKind.SpringCollision) Forbid(t.Spring != -1, "spring");
                 if (t.Kind != TrackKind.ColliderEnabled) Forbid(t.Collider != -1, "collider");
                 if (t.Kind != TrackKind.SoundEnabled) Forbid(t.Sound != -1, "sound");
+                if (t.Kind != TrackKind.ParticleEmission && t.Kind != TrackKind.ParticleRenderer) Forbid(t.Particle != -1, "particle");
                 var forConstraint = t.Kind == TrackKind.ConstraintEnabled || t.Kind == TrackKind.ConstraintWeight || t.Kind == TrackKind.ConstraintSourceWeight;
                 if (!forConstraint) Forbid(t.Constraint != -1, "constraint");
                 var meshIndex = a.Nodes[t.Node].Mesh;
@@ -616,6 +623,19 @@ namespace Keshin.Format.Writing
                         {
                             var c = a.Springs.Colliders[t.Collider];
                             if (c.Node != t.Node) Problem($"{what}のノード {t.Node} 番は、コライダー {Label(t.Collider, c.Name ?? "")}を付けるノード（{c.Node} 番）ではありません");
+                        }
+                        Forbid(t.Morph != -1, "morph");
+                        Forbid(t.Slot != -1, "slot");
+                        Forbid(t.Materials.Count > 0, "materials");
+                        Forbid(t.Component != -1, "component");
+                        value = v => v == 0f || v == 1f ? null : "0 か 1 にします";
+                        break;
+                    case TrackKind.ParticleEmission:
+                    case TrackKind.ParticleRenderer:
+                        if (Index($"{what}のパーティクル", t.Particle, a.Particles.Systems.Count, "パーティクル"))
+                        {
+                            var p = a.Particles.Systems[t.Particle];
+                            if (p.Node != t.Node) Problem($"{what}のノード {t.Node} 番は、パーティクル {Label(t.Particle, p.Name)}を出すノード（{p.Node} 番）ではありません");
                         }
                         Forbid(t.Morph != -1, "morph");
                         Forbid(t.Slot != -1, "slot");
@@ -1133,6 +1153,136 @@ namespace Keshin.Format.Writing
                     if (s.MaxDistance < s.MinDistance) Problem($"{what}の maxDistance {F(s.MaxDistance)} が minDistance {F(s.MinDistance)} より小さいです");
                 }
                 for (var i = 0; i < used.Length; i++) if (!used[i]) Problem($"音のファイル {Label(i, set.Clips[i].Name)}をどの音も使っていません");
+            }
+
+            // ------------------------------------------------------------ particles.json
+
+            private void Particles()
+            {
+                var set = a.Particles;
+                Count("パーティクル", set.Systems.Count, l.MaxParticleSystems, "個");
+                for (var i = 0; i < set.Systems.Count; i++)
+                {
+                    var s = set.Systems[i];
+                    var what = $"パーティクル {Label(i, s.Name)}";
+                    Text($"パーティクル {i} 番の名前", s.Name, false);
+                    Index($"{what}のノード", s.Node, a.Nodes.Count, "ノード");
+                    Positive($"{what}の duration", s.Duration, MaxTime);
+                    Range($"{what}の startDelay", s.StartDelay, 0f, MaxTime);
+                    Between($"{what}の lifetime", s.Lifetime, 0f, MaxTime, positive: true);
+                    Between($"{what}の speed", s.Speed, -MaxSpeed, MaxSpeed);
+                    Between($"{what}の size", s.Size, 0f, MaxLength);
+                    Rgba($"{what}の color の 1 つ目", s.ColorMin, 1f);
+                    Rgba($"{what}の color の 2 つ目", s.ColorMax, 1f);
+                    Range($"{what}の gravity", s.Gravity, -MaxGravity, MaxGravity);
+                    Positive($"{what}の simulationSpeed", s.SimulationSpeed, MaxSimulationSpeed);
+                    if (s.MaxParticles < 0) Problem($"{what}の maxParticles {s.MaxParticles} が負です");
+                    else if (s.MaxParticles > l.MaxParticlesPerSystem) OverLimit($"{what}の maxParticles が多すぎます（{N(s.MaxParticles)} 個。{N(l.MaxParticlesPerSystem)} 個まで）");
+                    Range($"{what}の rate", s.Rate, 0f, MaxRate);
+                    Count($"{what}のバースト", s.Bursts.Count, l.MaxParticleBursts, "個");
+                    for (var b = 0; b < s.Bursts.Count; b++) Burst($"{what}のバースト {b} 番", s.Bursts[b]);
+                    if (s.Shape != null) Shape($"{what}の shape", s.Shape);
+                    if (s.ColorOverLifetime != null) Gradient($"{what}の colorOverLifetime", s.ColorOverLifetime);
+                    if (s.SizeOverLifetime != null)
+                    {
+                        var keys = s.SizeOverLifetime;
+                        Keys($"{what}の sizeOverLifetime", keys, false);
+                        for (var k = 0; k + 3 < keys.Length; k += 4)
+                        {
+                            if (Finite(keys[k]) && !(keys[k] >= 0f && keys[k] <= 1f)) Problem($"{what}の sizeOverLifetime の {k / 4} 番目のキーの時刻 {F(keys[k])} が範囲外です（0～1）");
+                        }
+                    }
+                    Index($"{what}の画像", s.Image, a.Images.Count, "画像", optional: true);
+                    Rgba($"{what}の tint", s.Tint, MaxTint);
+                }
+            }
+
+            /// <summary>パーティクルの時間（秒）の上限</summary>
+            private const float MaxTime = 100_000f;
+
+            private const float MaxSpeed = 100_000f, MaxLength = 100_000f, MaxGravity = 1_000f, MaxSimulationSpeed = 100f, MaxRate = 100_000f, MaxTint = 16f;
+
+            /// <summary>Unity のバーストの数は 16 ビットの整数</summary>
+            private const int MaxBurstCount = 32767, MaxBurstCycles = 100_000;
+
+            /// <summary>0 より大きく <paramref name="max"/> まで</summary>
+            private void Positive(string what, float v, float max)
+            {
+                if (!(v > 0f && v <= max)) Problem($"{what} {F(v)} が範囲外です（0 より大きく {F(max)} まで）");
+            }
+
+            private void Between(string what, FloatRange r, float min, float max, bool positive = false)
+            {
+                var w = Sp(what);
+                if (positive)
+                {
+                    Positive($"{w}の最小", r.Min, max);
+                    Positive($"{w}の最大", r.Max, max);
+                }
+                else
+                {
+                    Range($"{w}の最小", r.Min, min, max);
+                    Range($"{w}の最大", r.Max, min, max);
+                }
+                if (r.Max < r.Min) Problem($"{w}の最大 {F(r.Max)} が最小 {F(r.Min)} より小さいです");
+            }
+
+            private void Rgba(string what, Vector4 c, float max)
+            {
+                if (!(c.X >= 0f && c.X <= max && c.Y >= 0f && c.Y <= max && c.Z >= 0f && c.Z <= max && c.W >= 0f && c.W <= max))
+                {
+                    Problem($"{Sp(what)}の値が範囲外です（どれも 0～{F(max)}）");
+                }
+            }
+
+            private void Burst(string what, ParticleBurst b)
+            {
+                Range($"{what}の time", b.Time, 0f, MaxTime);
+                if (b.MinCount < 0 || b.MaxCount > MaxBurstCount || b.MaxCount < b.MinCount) Problem($"{what}の count {b.MinCount}～{b.MaxCount} が範囲外です（0～{N(MaxBurstCount)} で、最小が最大以下）");
+                if (b.Cycles < 1 || b.Cycles > MaxBurstCycles) Problem($"{what}の cycles {b.Cycles} が範囲外です（1～{N(MaxBurstCycles)}）");
+                Positive($"{what}の interval", b.Interval, MaxTime);
+                Range($"{what}の probability", b.Probability, 0f, 1f);
+            }
+
+            private void Shape(string what, ParticleShape s)
+            {
+                var w = Sp(what);
+                if (ParticlesWriter.UsesRadius(s.Type))
+                {
+                    Range($"{w}の radius", s.Radius, 0f, MaxLength);
+                    Range($"{w}の radiusThickness", s.RadiusThickness, 0f, 1f);
+                }
+                if (s.Type == ParticleShapeType.Cone || s.Type == ParticleShapeType.ConeVolume) Range($"{w}の angle", s.Angle, 0f, 90f);
+                if (s.Type == ParticleShapeType.ConeVolume) Range($"{w}の length", s.Length, 0f, MaxLength);
+                Vec($"{w}の position", s.Position);
+                var q = s.Rotation;
+                if (!Finite(q.X) || !Finite(q.Y) || !Finite(q.Z) || !Finite(q.W) || !(MathF.Abs(q.Length() - 1f) <= 1e-3f)) Problem($"{w}の rotation が単位クォータニオンではありません");
+                Vec($"{w}の scale", s.Scale);
+            }
+
+            private void Gradient(string what, ParticleGradient g)
+            {
+                var w = Sp(what);
+                if (g.Colors.Count < 1 || g.Colors.Count > l.MaxGradientKeys) Problem($"{w}の色のキーの数 {g.Colors.Count} が範囲外です（1～{l.MaxGradientKeys} 個）");
+                if (g.Alphas.Count < 1 || g.Alphas.Count > l.MaxGradientKeys) Problem($"{w}の透明度のキーの数 {g.Alphas.Count} が範囲外です（1～{l.MaxGradientKeys} 個）");
+                for (var k = 0; k < g.Colors.Count; k++)
+                {
+                    var (t, c) = g.Colors[k];
+                    GradientTime($"{w}の色の {k} 番目のキー", t, k > 0 ? g.Colors[k - 1].Time : (float?)null);
+                    Rgba($"{w}の色の {k} 番目のキー", new Vector4(c, 1f), 1f);
+                }
+                for (var k = 0; k < g.Alphas.Count; k++)
+                {
+                    var (t, alpha) = g.Alphas[k];
+                    GradientTime($"{w}の透明度の {k} 番目のキー", t, k > 0 ? g.Alphas[k - 1].Time : (float?)null);
+                    Range($"{w}の透明度の {k} 番目のキーの値", alpha, 0f, 1f);
+                }
+            }
+
+            private void GradientTime(string what, float t, float? previous)
+            {
+                Range($"{what}の時刻", t, 0f, 1f);
+                if (previous is float p && !(t >= p)) Problem($"{what}の時刻 {F(t)} が前のキーの時刻 {F(p)} より前です");
             }
 
             private void Shaders()

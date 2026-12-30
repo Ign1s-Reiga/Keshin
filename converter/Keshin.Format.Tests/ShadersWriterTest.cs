@@ -51,6 +51,18 @@ public class ShadersWriterTest
     }
 
     [Fact]
+    public void CountsTheParticleImagesAsImagesTheModUses()
+    {
+        // 変換シェーダーだけが使う画像 1 も、パーティクルが貼れば Mod 独自の側で数える（32 + 192 バイト）
+        var a = TestAvatars.Sample();
+        foreach (var m in a.Materials) if (m.Image == 1) m.Image = 0;
+        a.Particles.Systems[0].Image = 1;
+        var over = KeshinValidator.Inspect(a, new KeshinLimits { MaxTextureMemoryBytes = 200 }).OverLimits;
+        Assert.Contains(over, o => o.StartsWith("テクスチャを展開したときのメモリが上限を超えています"));
+        Assert.DoesNotContain(over, o => o.StartsWith("変換シェーダーだけが"));
+    }
+
+    [Fact]
     public void RejectsBrokenShaders()
     {
         static IReadOnlyList<string> Problems(Action<Avatar> edit)
