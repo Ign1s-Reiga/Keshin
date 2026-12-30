@@ -1,0 +1,143 @@
+# v1.2.3 や v1.2.3-beta.1 のような版のタグを push すると、Mod の jar・Unity アドオン・変換ツール（Windows・Linux・macOS）を組み立てて GitHub のリリースにする。
+# 版の番号はタグから取り、Mod・Unity アドオン・変換ツールのすべてに同じ番号を入れる（セマンティック バージョニング。- の付いた版はプレリリースにする）
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: 版の番号
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - id: version
+        name: タグを読む
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          # https://semver.org/ の決まり（先頭の v を除いた部分。ビルドのメタデータ + は使わない）
+          re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
+          if [[ ! "$tag" =~ $re ]]; then
+            echo "::error::タグ $tag は版の番号（v1.2.3 や v1.2.3-beta.1）ではありません"
+            exit 1
+          fi
+          version="${tag#v}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$version" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+
+  mod:
+    name: Mod の jar
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            25
+      - uses: gradle/actions/setup-gradle@v4
+      - name: テストと組み立て
+        run: ./gradlew :core:test :mod:build -Pmod_version=${{ needs.version.outputs.version }} --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod
+          path: mod/build/libs/keshin-${{ needs.version.outputs.version }}.jar
+          if-no-files-found: error
+
+  unity:
+    name: Unity アドオン
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: .unitypackage
+        run: python3 tools/unity-addon/build_package.py --version ${{ needs.version.outputs.version }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unity
+          path: build/unity-addon/ConvertVRCAtoKeshin-${{ needs.version.outputs.version }}.unitypackage
+          if-no-files-found: error
+
+  cli:
+    name: 変換ツール（${{ matrix.rid }}）
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+          - rid: linux-x64
+            os: ubuntu-latest
+          # macOS 向けは macOS で組み立てる（Apple シリコンで動かすには、組み立てるときに付く署名が要る）
+          - rid: osx-x64
+            os: macos-latest
+          - rid: osx-arm64
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: テスト
+        if: matrix.rid == 'linux-x64'
+        run: dotnet test converter/Keshin.slnx --nologo
+      - name: 組み立て（.NET を同梱した 1 つのファイル）
+        shell: bash
+        run: >-
+          dotnet publish converter/Keshin.Cli/Keshin.Cli.csproj -c Release -r ${{ matrix.rid }} --self-contained true -nologo
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=${{ needs.version.outputs.version }}
+          -o out/keshin-cli-${{ needs.version.outputs.version }}-${{ matrix.rid }}
+      - name: まとめる
+        shell: bash
+        run: |
+          name="keshin-cli-${{ needs.version.outputs.version }}-${{ matrix.rid }}"
+          cp LICENSE "out/$name/"
+          rm -f out/"$name"/*.pdb
+          cd out
+          if [[ "${{ matrix.rid }}" == win-* ]]; then 7z a -tzip "$name.zip" "$name" > /dev/null; else tar czf "$name.tar.gz" "$name"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.rid }}
+          path: |
+            out/*.zip
+            out/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: リリース
+    needs: [version, mod, unity, cli]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: GitHub のリリースを作る
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          flags=()
+          if [[ "${{ needs.version.outputs.prerelease }}" == true ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" * --verify-tag --title "Keshin ${{ needs.version.outputs.version }}" --generate-notes "${flags[@]}"
