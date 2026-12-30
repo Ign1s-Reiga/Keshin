@@ -80,6 +80,24 @@ object KeshinClientConfig {
 
     init { BUILDER.pop() }
 
+    init { BUILDER.push("sound") }
+
+    val AVATAR_SOUND_VOLUME: ModConfigSpec.IntValue = BUILDER
+        .comment(
+            "アバターの音（VRChat のアバターの AudioSource を書き出したもの）の大きさ（%）。0 にすると鳴らさない。",
+            "Minecraft の音量の「プレイヤー」も掛かる。",
+        )
+        .defineInRange("avatarSoundVolume", 100, 0, 100)
+
+    val MAX_AVATAR_SOUNDS: ModConfigSpec.IntValue = BUILDER
+        .comment(
+            "同時に鳴らすアバターの音の数の上限。超えるときは大きく聞こえるものから鳴らす。",
+            "Minecraft が流しながら鳴らせる音は 8 つまでで、音楽やジュークボックスも同じ枠を使う。",
+        )
+        .defineInRange("maxAvatarSounds", 4, 0, 6)
+
+    init { BUILDER.pop() }
+
     val SPEC: ModConfigSpec = BUILDER.build()
 
     /** 今の設定。設定を読めないとき（読み込み前など）は初期値 */
@@ -102,4 +120,10 @@ object KeshinClientConfig {
 
     /** ほかの人のアバターを変換シェーダーで描いてよいか。設定を読めないときは初期値 */
     fun convertedForOthers(): Boolean = runCatching { CONVERTED_FOR_OTHERS.get() }.getOrDefault(false)
+
+    /** アバターの音の大きさ（0～1）。設定を読めないときは初期値 */
+    fun avatarSoundVolume(): Float = runCatching { AVATAR_SOUND_VOLUME.get() / 100f }.getOrDefault(1f)
+
+    /** 同時に鳴らすアバターの音の数の上限。設定を読めないときは初期値 */
+    fun maxAvatarSounds(): Int = runCatching { MAX_AVATAR_SOUNDS.get() }.getOrDefault(4)
 }

@@ -12,6 +12,7 @@ import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
 import net.reiga7953.keshin.mod.client.render.AvatarRenderTypes
 import net.reiga7953.keshin.mod.client.render.MirrorRenderTypes
 import net.reiga7953.keshin.mod.client.render.WallMirrorRenderer
+import net.reiga7953.keshin.mod.client.sound.AvatarSounds
 import net.reiga7953.keshin.mod.registry.ModEntities
 import net.minecraft.client.KeyMapping
 import net.minecraft.client.renderer.entity.EntityRendererProvider
@@ -90,6 +91,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             ActionMenuController.tick()
             AvatarScreen.openOnKey()
             ClientAvatarManager.tick()
+            AvatarSounds.tick()
             SpringGrabs.tick()
             TestNpc.tick()
             PhotoCamera.tick()
@@ -99,6 +101,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         bus.addListener(ClientPlayerNetworkEvent.LoggingIn::class.java) { _ -> ClientAvatarManager.onJoin() }
         bus.addListener(ClientPlayerNetworkEvent.LoggingOut::class.java) { _ ->
             ClientAvatarManager.onLeave()
+            AvatarSounds.clear()
             Stickers.clear()
             Pens.clear()
         }
