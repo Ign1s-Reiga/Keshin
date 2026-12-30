@@ -59,6 +59,8 @@ VRChat の Avatars SDK が入った Unity 2022.3 のプロジェクトで使い�
 2. Unity のプロジェクトに読み込みます。`Assets/ConvertVRCAtoKeshin/` に入ります
 3. メニュー「ConvertVRCAtoKeshin / 書き出し」を開き、アバター・名前・作者・基準の身長・変換シェーダー・利用規約の申告・状態ごとのモーション・書き出し先を選んで書き出します
 
+窓の項目とコマンドからの書き出し方は、`.unitypackage` に入る説明（`Assets/ConvertVRCAtoKeshin/README.md`。リポジトリでは [converter/Keshin.Unity/README.md](../converter/Keshin.Unity/README.md)）に書いています。
+
 書き出すもの: メッシュとマテリアル、Humanoid の骨、表情メニューとパラメーター、FX レイヤーのギミック、PhysBone とコライダー、コンストレイント、lilToon のマテリアルを変換したシェーダー（選んだとき）、状態（立つ・歩く・走る・しゃがむ・跳ぶ・落ちる・座る）ごとの代表のモーション。
 
 ## ギミックで再生しないもの
