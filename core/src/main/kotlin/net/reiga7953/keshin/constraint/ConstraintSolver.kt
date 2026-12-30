@@ -191,6 +191,9 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
                 ConstraintType.SCALE -> scale(c, pose)
                 ConstraintType.PARENT -> parent(c, pose)
                 ConstraintType.AIM, ConstraintType.LOOK_AT -> aim(c, pose)
+                ConstraintType.VRM_ROLL -> vrmRoll(c, pose)
+                ConstraintType.VRM_AIM -> vrmAim(c, pose)
+                ConstraintType.VRM_ROTATION -> vrmRotation(c, pose)
             }
             if (solved !== pose) {
                 skinner.pose[c.node] = solved
@@ -231,7 +234,7 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
         val s = Vec3(div(world.scale.x, parent.x, pose.s.x), div(world.scale.y, parent.y, pose.s.y), div(world.scale.z, parent.z, pose.s.z))
         return when (c.type) {
             ConstraintType.POSITION -> Transform(finish(pose.t, t, c.positionAxes), pose.r, pose.s)
-            ConstraintType.ROTATION, ConstraintType.AIM -> Transform(pose.t, finish(pose.r, r, c.rotationAxes), pose.s)
+            ConstraintType.ROTATION, ConstraintType.AIM, ConstraintType.VRM_ROLL, ConstraintType.VRM_AIM, ConstraintType.VRM_ROTATION -> Transform(pose.t, finish(pose.r, r, c.rotationAxes), pose.s)
             ConstraintType.LOOK_AT -> Transform(pose.t, finish(pose.r, r, ALL), pose.s)
             ConstraintType.SCALE -> Transform(pose.t, pose.r, finish(pose.s, s, c.scaleAxes))
             ConstraintType.PARENT -> Transform(finish(pose.t, t, c.positionAxes), finish(pose.r, r, c.rotationAxes), pose.s)
@@ -342,6 +345,45 @@ class ConstraintSolver(private val avatar: Avatar, private val skinner: Skinner)
 
     private fun finish(current: Quat, target: Quat, axes: BooleanArray): Quat =
         pickRotation(current, if (blend >= 1f) target else Quat.slerp(current, target, blend), axes)
+
+    // ------------------------------------------------------------ VRM（VRMC_node_constraint）
+    //
+    // VRM の仕様の式（非規範の擬似コード）のまま解く。srcQuat・dstQuat は親の局所空間の回転、rest はノードの初期姿勢の回転。
+    // 求めた回転は「自分の初期姿勢から求めた回転へ weight の割合だけ球面補間」したもの。位置と拡大率は変えない
+
+    /** roll: source の初期姿勢からの回転を自分の空間に写し、軸の周りのねじれだけを取り出す */
+    private fun vrmRoll(c: Constraint, pose: Transform): Transform {
+        val src = c.sources[0].node
+        val srcRest = avatar.nodes[src].rest.r
+        val dstRest = avatar.nodes[c.node].rest.r
+        val deltaSrc = srcRest.conjugate() * skinner.pose[src].r
+        val deltaInParent = srcRest * deltaSrc * srcRest.conjugate()
+        val deltaInDst = dstRest.conjugate() * deltaInParent * dstRest
+        val to = deltaInDst.rotate(c.vrmAxis)
+        val fromTo = Quat.fromTo(c.vrmAxis, to)
+        return vrmResult(pose, dstRest, dstRest * fromTo.conjugate() * deltaInDst)
+    }
+
+    /** aim: 自分の初期姿勢の軸を、自分から source への向きへ回すいちばん小さい回転（モデル空間で求めて親の空間に戻す） */
+    private fun vrmAim(c: Constraint, pose: Transform): Transform {
+        val dstRest = avatar.nodes[c.node].rest.r
+        val parent = parentRotation(c.node)
+        val from = (parent * dstRest).rotate(c.vrmAxis)
+        val toward = skinner.globals[c.sources[0].node].translation() - skinner.globals[c.node].translation()
+        if (toward.length() < EPS) return vrmResult(pose, dstRest, dstRest)
+        val fromTo = Quat.fromTo(from, toward.normalized())
+        return vrmResult(pose, dstRest, parent.conjugate() * fromTo * parent * dstRest)
+    }
+
+    /** rotation: source の初期姿勢からの回転を、自分の初期姿勢に掛ける（Blender の Local-Local の Copy Rotation） */
+    private fun vrmRotation(c: Constraint, pose: Transform): Transform {
+        val src = c.sources[0].node
+        val dstRest = avatar.nodes[c.node].rest.r
+        return vrmResult(pose, dstRest, dstRest * (avatar.nodes[src].rest.r.conjugate() * skinner.pose[src].r))
+    }
+
+    private fun vrmResult(pose: Transform, rest: Quat, target: Quat): Transform =
+        Transform(pose.t, finish(pose.r, mix(rest, target.normalized(), weight).normalized(), ALL), pose.s)
 
     /** 解いているコンストレイントの source の重みの合計。重みは合計で割って使うので、負や 1 より大きい重みもそのまま足す */
     private fun weightSum(): Float {

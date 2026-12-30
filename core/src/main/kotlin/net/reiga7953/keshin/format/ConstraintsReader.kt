@@ -126,6 +126,17 @@ internal object ConstraintsReader {
                 smoothing = smoothing,
                 owner = owner,
             )
+            ConstraintType.VRM_ROLL, ConstraintType.VRM_AIM, ConstraintType.VRM_ROTATION -> {
+                if (sources.size != 1) reject("${list.path} は VRM のコンストレイントなので 1 つにします（${sources.size} 個あります）")
+                if (sources[0].node == node) reject("${list.at(0)}.node に自分のノードは指せません")
+                if (local || freeze || smoothing != 0f) reject("${c.path} は VRM のコンストレイントなので、localSpace・freezeToWorld・smoothing を使えません")
+                val axis = when (type) {
+                    ConstraintType.VRM_ROLL -> c.choice("axis", ROLL_AXES)
+                    ConstraintType.VRM_AIM -> c.choice("axis", AIM_AXES)
+                    else -> Vec3(1f, 0f, 0f)
+                }
+                Constraint(name, type, node, weight, sources, vrmAxis = axis, owner = owner)
+            }
         }
     }
 
@@ -148,7 +159,10 @@ internal object ConstraintsReader {
     private val TYPES = mapOf(
         "position" to ConstraintType.POSITION, "rotation" to ConstraintType.ROTATION, "scale" to ConstraintType.SCALE,
         "parent" to ConstraintType.PARENT, "aim" to ConstraintType.AIM, "lookAt" to ConstraintType.LOOK_AT,
+        "vrmRoll" to ConstraintType.VRM_ROLL, "vrmAim" to ConstraintType.VRM_AIM, "vrmRotation" to ConstraintType.VRM_ROTATION,
     )
+    private val ROLL_AXES = mapOf("+x" to Vec3(1f, 0f, 0f), "+y" to Vec3(0f, 1f, 0f), "+z" to Vec3(0f, 0f, 1f))
+    private val AIM_AXES = ROLL_AXES + mapOf("-x" to Vec3(-1f, 0f, 0f), "-y" to Vec3(0f, -1f, 0f), "-z" to Vec3(0f, 0f, -1f))
     private val WORLD_UPS = mapOf(
         "scene" to WorldUp.SCENE, "vector" to WorldUp.VECTOR, "node" to WorldUp.NODE,
         "nodeRotation" to WorldUp.NODE_ROTATION, "none" to WorldUp.NONE,
