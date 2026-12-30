@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/handheld",
+  "textures": {
+    "layer0": "keshin:item/pen",
+    "layer1": "keshin:item/pen_ink"
+  }
+}
