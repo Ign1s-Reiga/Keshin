@@ -6,7 +6,7 @@ namespace Keshin.Format.Writing
 {
     /// <summary>
     /// `.keshin` を書く（設計書「.keshin 形式の仕様」）。書き出す前の検査（<see cref="KeshinValidator"/>）を通してから、
-    /// manifest.json・model.glb・gimmick.json・springs.json・constraints.json・motions.json・shaders.json・shaders/・画像を「全体の形」の表の順に並べ、
+    /// manifest.json・model.glb・gimmick.json・springs.json・constraints.json・motions.json・shaders.json・shaders/・画像・sounds.json・sounds/ を「全体の形」の表の順に並べ、
     /// ファイルごとの大きさと全体の大きさを確かめて tar.gz にする。
     /// <c>overLimits</c> を渡すと、サーバー設定で上げられる上限を超えても止めずにそこへ書き足す
     /// （受け取る側のサーバーが limits を上げていれば読める）。
@@ -57,6 +57,11 @@ namespace Keshin.Format.Writing
                 if (im.Alpha != null) Add($"textures/{i}.alpha.png", im.Alpha, l.MaxImageFileBytes);
             }
             for (var i = 0; i < avatar.Icons.Count; i++) Add($"icons/{i}.png", avatar.Icons[i].Bytes, l.MaxImageFileBytes);
+            if (!avatar.Sounds.IsEmpty)
+            {
+                Add(SoundsWriter.FileName, SoundsWriter.Write(avatar), l.MaxSoundsBytes);
+                for (var i = 0; i < avatar.Sounds.Clips.Count; i++) Add(SoundsWriter.ClipName(i), avatar.Sounds.Clips[i].Wav, l.MaxSoundClipBytes);
+            }
             CheckOrder(list);
             return list;
         }
@@ -122,6 +127,12 @@ namespace Keshin.Format.Writing
             {
                 var digits = name.Substring("icons/".Length, name.Length - "icons/".Length - ".png".Length);
                 return Number(digits) is int n ? (9, n, 0) : ((int, int, int)?)null;
+            }
+            if (name == SoundsWriter.FileName) return (10, 0, 0);
+            if (name.StartsWith("sounds/") && name.EndsWith(".wav"))
+            {
+                var digits = name.Substring("sounds/".Length, name.Length - "sounds/".Length - ".wav".Length);
+                return Number(digits) is int n ? (11, n, 0) : ((int, int, int)?)null;
             }
             return null;
         }

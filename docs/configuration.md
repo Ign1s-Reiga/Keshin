@@ -28,6 +28,8 @@
 | `display.fxaa` | `true` | 画面全体に FXAA を掛けて、縁のギザギザをなめらかにする |
 | `display.convertedShadersForOthers` | `false` | ほかの人のアバターも、持ち主が選んでいれば変換シェーダーで描く。パイプラインとテクスチャが増えるぶん重い |
 | `display.hqMirror` | `true` | 鏡に空と地形も映す（ワールドをもう 1 回描くので重い）。オフにすると、鏡の前のプレイヤーだけを単色の背景に映す |
+| `sound.avatarSoundVolume` | `100` | アバターの音（AudioSource）の大きさ（%）。0 にすると鳴らさない。Minecraft の音量の「プレイヤー」も掛かる |
+| `sound.maxAvatarSounds` | `4` | 同時に鳴らすアバターの音の数の上限（0～6）。超えるときは大きく聞こえるものから鳴らす。Minecraft が流しながら鳴らせる音は 8 つまでで、音楽やジュークボックスも使う |
 
 `fxaa`・`convertedShadersForOthers`・`hqMirror` は、ActionMenu の「設定」からも切り替えられます。
 

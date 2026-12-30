@@ -7,6 +7,7 @@ import net.reiga7953.keshin.model.ConvertedShaders
 import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.Image
 import net.reiga7953.keshin.model.ImageFormat
+import net.reiga7953.keshin.model.Sounds
 import net.reiga7953.keshin.model.Springs
 
 /**
@@ -37,6 +38,8 @@ object KeshinReader {
                         EntryName.MOTIONS -> limits.maxMotionsBytes
                         EntryName.SHADERS -> limits.maxShadersBytes
                         EntryName.SHADER_SOURCE -> limits.maxShaderSourceBytes
+                        EntryName.SOUNDS -> limits.maxSoundsBytes
+                        EntryName.SOUND_CLIP -> limits.maxSoundClipBytes
                         else -> limits.maxImageFileBytes
                     }
                     if (size > max) reject("$path が大きすぎます（$size バイト。$max バイトまで）")
@@ -64,6 +67,9 @@ object KeshinReader {
         val textures = HashMap<Int, Pair<ImageFormat, ByteArray>>()
         val alphas = HashMap<Int, ByteArray>()
         val icons = ArrayList<ByteArray>()
+        var sounds: ByteArray? = null
+        val soundClips = ArrayList<ByteArray>()
+        var soundClipBytes = 0L
 
         fun add(n: EntryName, bytes: ByteArray, limits: KeshinLimits) {
             when (n.group) {
@@ -88,6 +94,14 @@ object KeshinReader {
                     if (icons.size >= limits.maxIcons) reject("アイコンが多すぎます（${limits.maxIcons} 枚まで）")
                     icons += bytes
                 }
+                EntryName.SOUNDS -> sounds = bytes
+                EntryName.SOUND_CLIP -> {
+                    if (n.number != soundClips.size) reject("${n.path} の番号が飛んでいます（音のファイルは 0 番から隙間なく並べる）")
+                    if (soundClips.size >= limits.maxSoundClips) reject("sounds/ の音のファイルが多すぎます（${limits.maxSoundClips} 個まで）")
+                    soundClipBytes += bytes.size
+                    if (soundClipBytes > limits.maxSoundClipsBytes) reject("sounds/ の音のファイルの合計が大きすぎます（${limits.maxSoundClipsBytes} バイトまで）")
+                    soundClips += bytes
+                }
             }
         }
 
@@ -100,7 +114,12 @@ object KeshinReader {
             // ギミックの曲線が揺れものとコンストレイントを指すので、それらを先に読む
             val springs = springs?.let { SpringsReader.read(it, glb.nodeNames, IntArray(glb.nodes.size) { i -> glb.nodes[i].parent }, limits) } ?: Springs.EMPTY
             val constraints = constraints?.let { ConstraintsReader.read(it, glb.nodeNames, limits) } ?: Constraints.EMPTY
-            val gimmick = gimmick?.let { GimmickReader.read(it, glb, icons.size, springs, constraints.list, limits) } ?: Gimmick.EMPTY
+            val sounds = when {
+                sounds != null -> SoundsReader.read(sounds!!, soundClips, glb.nodeNames, limits)
+                soundClips.isNotEmpty() -> reject("sounds/ の音のファイルがあるのに sounds.json がありません")
+                else -> Sounds.EMPTY
+            }
+            val gimmick = gimmick?.let { GimmickReader.read(it, glb, icons.size, springs, constraints.list, sounds, limits) } ?: Gimmick.EMPTY
             val motions = motions?.let { MotionsReader.read(it, humanoid, limits) } ?: AvatarMotions.EMPTY
             gimmick.poses?.items?.forEach { if (motions[it.motion] == null) reject("gimmick.json の寝姿勢の値 ${it.value} が指すモーション \"${it.motion}\" が motions.json にありません") }
             val converted = when {
@@ -111,7 +130,7 @@ object KeshinReader {
             checkTextureMemory(images, converted.onlyImages(glb.materials.flatMap { it.usedImages }.toSet()), limits)
             return Avatar(
                 manifest.meta, glb.nodes, glb.nodeOrder, glb.skins, glb.meshes, glb.materials,
-                images, icons, humanoid, gimmick, springs, constraints, motions, converted,
+                images, icons, humanoid, gimmick, springs, constraints, motions, converted, sounds,
             )
         }
 
@@ -185,6 +204,8 @@ object KeshinReader {
             const val SHADER_SOURCE = 7
             const val TEXTURE = 8
             const val ICON = 9
+            const val SOUNDS = 10
+            const val SOUND_CLIP = 11
 
             fun parse(path: String): EntryName? {
                 when (path) {
@@ -195,6 +216,7 @@ object KeshinReader {
                     "constraints.json" -> return EntryName(path, CONSTRAINTS, 0, false, null)
                     "motions.json" -> return EntryName(path, MOTIONS, 0, false, null)
                     "shaders.json" -> return EntryName(path, SHADERS, 0, false, null)
+                    "sounds.json" -> return EntryName(path, SOUNDS, 0, false, null)
                 }
                 if (path.startsWith("shaders/") && path.endsWith(".glsl")) {
                     val number = number(path.removePrefix("shaders/").removeSuffix(".glsl")) ?: return null
@@ -215,6 +237,10 @@ object KeshinReader {
                 if (path.startsWith("icons/") && path.endsWith(".png")) {
                     val number = number(path.removePrefix("icons/").removeSuffix(".png")) ?: return null
                     return EntryName(path, ICON, number, false, ImageFormat.PNG)
+                }
+                if (path.startsWith("sounds/") && path.endsWith(".wav")) {
+                    val number = number(path.removePrefix("sounds/").removeSuffix(".wav")) ?: return null
+                    return EntryName(path, SOUND_CLIP, number, false, null)
                 }
                 return null
             }

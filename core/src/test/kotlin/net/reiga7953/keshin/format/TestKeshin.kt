@@ -27,6 +27,12 @@ class TestKeshin {
     /** tar に入れる画像（名前と中身） */
     val images: MutableList<Pair<String, ByteArray>> = mutableListOf()
 
+    /** sounds.json。初めは無く、[withSounds] で入れる */
+    var sounds: MutableMap<String, Any?>? = null
+
+    /** sounds/<番号>.wav の中身 */
+    val soundClips: MutableList<ByteArray> = mutableListOf()
+
     /** 体のメッシュの accessor の番号 */
     val bodyPositions: Int
     val bodyJoints: Int
@@ -317,7 +323,30 @@ class TestKeshin {
         shaders?.let { list += "shaders.json" to TestJson.bytes(it) }
         shaderSources.forEachIndexed { i, s -> list += "shaders/$i.glsl" to s.toByteArray(Charsets.US_ASCII) }
         list += images
+        sounds?.let { list += "sounds.json" to TestJson.bytes(it) }
+        soundClips.forEachIndexed { i, w -> list += "sounds/$i.wav" to w }
         return list
+    }
+
+    /**
+     * C# の TestAvatars.Sample と同じ音を入れる。帽子（0 番）で鳴る場所から聞こえる音 HatSound と、頭（4 番）で鳴る最初は無効な音 Chime。
+     * 帽子を出すクリップ（HatOn）が Chime も有効にする。音のファイルは 8000 Hz・1 チャンネルで 1100 サンプル（中身は C# の見本と違い、無音に近い）
+     */
+    fun withSounds(): TestKeshin {
+        sounds = obj(
+            "sources" to arr(
+                obj(
+                    "name" to "HatSound", "node" to "0-Hat", "clip" to 0, "volume" to 0.5f, "pitch" to 1.5f, "loop" to true,
+                    "spatialBlend" to 1, "rolloff" to "linear", "minDistance" to 2, "maxDistance" to 20,
+                ),
+                obj("name" to "Chime", "node" to "4-Head", "clip" to 0),
+            ),
+            "clips" to arr(obj("name" to "tone")),
+        )
+        soundClips += wav(1100)
+        gimmick!!["disabledSounds"] = arr(1)
+        gimmick.a("clips").at(0).a("tracks") += obj("kind" to "soundEnabled", "node" to "4-Head", "sound" to 1, "keys" to arr(0, 1, null, null))
+        return this
     }
 
     fun build(): ByteArray = pack(entries())
@@ -331,6 +360,29 @@ class TestKeshin {
         const val SHADER_OUTLINE = "#ifdef VERTEX\n#version 330\nvoid main() { gl_Position = vec4(0.0); }\n#endif\n#ifdef FRAGMENT\n#version 330\nvoid main() {}\n#endif\n"
 
         fun pack(entries: List<Pair<String, ByteArray>>): ByteArray = TestArchives.gzip(TestArchives.tar(entries))
+
+        /**
+         * IMA ADPCM の WAV（ブロックの大きさは C# の ImaAdpcm と同じ決め方）。ブロックの見出しは最初のサンプル [first] とステップの番号 [index]、
+         * 4 ビットはどれも [nibbles]（1 バイトに 2 つ）
+         */
+        fun wav(frames: Int, rate: Int = 8000, channels: Int = 1, first: Short = 0, index: Int = 0, nibbles: Int = 0): ByteArray {
+            val perChannel = if (rate <= 11025) 256 else if (rate <= 22050) 512 else 1024
+            val blockAlign = perChannel * channels
+            val spb = (perChannel - 4) * 2 + 1
+            val blocks = (frames + spb - 1) / spb
+            val out = java.nio.ByteBuffer.allocate(60 + blocks * blockAlign).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            fun tag(s: String) = out.put(s.toByteArray(Charsets.US_ASCII))
+            tag("RIFF"); out.putInt(out.capacity() - 8); tag("WAVE")
+            tag("fmt "); out.putInt(20); out.putShort(0x11); out.putShort(channels.toShort()); out.putInt(rate)
+            out.putInt((blockAlign.toLong() * rate / spb).toInt()); out.putShort(blockAlign.toShort()); out.putShort(4); out.putShort(2); out.putShort(spb.toShort())
+            tag("fact"); out.putInt(4); out.putInt(frames)
+            tag("data"); out.putInt(blocks * blockAlign)
+            repeat(blocks) {
+                repeat(channels) { out.putShort(first); out.put(index.toByte()); out.put(0) }
+                repeat(blockAlign - 4 * channels) { out.put((nibbles or (nibbles shl 4)).toByte()) }
+            }
+            return out.array()
+        }
 
         fun png(w: Int, h: Int): ByteArray = PngWriter.rgba(w, h, IntArray(w * h) { 0xFF336699.toInt() })
 

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Text;
+using Keshin.Format.Audio;
 using Keshin.Format.Model;
 
 namespace Keshin.Format.Writing
@@ -84,6 +85,7 @@ namespace Keshin.Format.Writing
                 Constraints();
                 Motions();
                 Shaders();
+                Sounds();
             }
 
             // ------------------------------------------------------------ 共通
@@ -430,6 +432,8 @@ namespace Keshin.Format.Writing
                 Distinct("ギミックの disabledConstraints", g.DisabledConstraints, "コンストレイント");
                 for (var i = 0; i < g.DisabledColliders.Count; i++) Index($"ギミックの disabledColliders の {i} 番目", g.DisabledColliders[i], a.Springs.Colliders.Count, "コライダー");
                 Distinct("ギミックの disabledColliders", g.DisabledColliders, "コライダー");
+                for (var i = 0; i < g.DisabledSounds.Count; i++) Index($"ギミックの disabledSounds の {i} 番目", g.DisabledSounds[i], a.Sounds.Sources.Count, "音");
+                Distinct("ギミックの disabledSounds", g.DisabledSounds, "音");
 
                 Count("パラメーター", g.Parameters.Count, l.MaxParameters, "個");
                 var names = new HashSet<string>(StringComparer.Ordinal);
@@ -524,6 +528,7 @@ namespace Keshin.Format.Writing
                 if (!Index($"{what}のノード", t.Node, a.Nodes.Count, "ノード")) return;
                 if (t.Kind != TrackKind.SpringEnabled && t.Kind != TrackKind.SpringCollision) Forbid(t.Spring != -1, "spring");
                 if (t.Kind != TrackKind.ColliderEnabled) Forbid(t.Collider != -1, "collider");
+                if (t.Kind != TrackKind.SoundEnabled) Forbid(t.Sound != -1, "sound");
                 var forConstraint = t.Kind == TrackKind.ConstraintEnabled || t.Kind == TrackKind.ConstraintWeight || t.Kind == TrackKind.ConstraintSourceWeight;
                 if (!forConstraint) Forbid(t.Constraint != -1, "constraint");
                 var meshIndex = a.Nodes[t.Node].Mesh;
@@ -593,6 +598,18 @@ namespace Keshin.Format.Writing
                         Forbid(t.Component != -1, "component");
                         if (t.Kind == TrackKind.SpringEnabled) value = v => v == 0f || v == 1f ? null : "0 か 1 にします";
                         else value = v => v == 0f || v == 1f || v == 2f || v == 3f ? null : "0〜3（0 が none、1 が all、2 が self、3 が others）にします";
+                        break;
+                    case TrackKind.SoundEnabled:
+                        if (Index($"{what}の音", t.Sound, a.Sounds.Sources.Count, "音"))
+                        {
+                            var s = a.Sounds.Sources[t.Sound];
+                            if (s.Node != t.Node) Problem($"{what}のノード {t.Node} 番は、音 {Label(t.Sound, s.Name)}を鳴らすノード（{s.Node} 番）ではありません");
+                        }
+                        Forbid(t.Morph != -1, "morph");
+                        Forbid(t.Slot != -1, "slot");
+                        Forbid(t.Materials.Count > 0, "materials");
+                        Forbid(t.Component != -1, "component");
+                        value = v => v == 0f || v == 1f ? null : "0 か 1 にします";
                         break;
                     case TrackKind.ColliderEnabled:
                         if (Index($"{what}のコライダー", t.Collider, a.Springs.Colliders.Count, "コライダー"))
@@ -1075,6 +1092,47 @@ namespace Keshin.Format.Writing
             private void GlslName(string what, string s)
             {
                 if (!ShaderName.IsMatch(s)) Problem($"{Sp(what)}の「{s}」は名前として使えません（英字か _ で始まる英数字と _、64 文字まで）");
+            }
+
+            private void Sounds()
+            {
+                var set = a.Sounds;
+                Count("音を鳴らす場所", set.Sources.Count, l.MaxSoundSources, "個");
+                Count("音のファイル", set.Clips.Count, l.MaxSoundClips, "個");
+                long bytes = 0;
+                var used = new bool[set.Clips.Count];
+                var channels = new int[set.Clips.Count];
+                for (var i = 0; i < set.Clips.Count; i++)
+                {
+                    var c = set.Clips[i];
+                    var what = $"音のファイル {Label(i, c.Name)}";
+                    Text($"音のファイル {i} 番の名前", c.Name, false);
+                    bytes += c.Wav.Length;
+                    if (c.Wav.Length > l.MaxSoundClipBytes) OverLimit($"{what}が大きすぎます（{N(c.Wav.Length)} バイト。{N(l.MaxSoundClipBytes)} バイトまで）");
+                    var info = ImaAdpcm.Info(c.Wav);
+                    if (info == null) Problem($"{what}が決まりどおりの IMA ADPCM の WAV ではありません（1 か 2 チャンネル、{N(ImaAdpcm.MinSampleRate)}～{N(ImaAdpcm.MaxSampleRate)} Hz）");
+                    else channels[i] = info.Channels;
+                }
+                if (bytes > l.MaxSoundClipsBytes) OverLimit($"音のファイルの合計が大きすぎます（{N(bytes)} バイト。{N(l.MaxSoundClipsBytes)} バイトまで）");
+                for (var i = 0; i < set.Sources.Count; i++)
+                {
+                    var s = set.Sources[i];
+                    var what = $"音 {Label(i, s.Name)}";
+                    Text($"音 {i} 番の名前", s.Name, false);
+                    Index($"{what}のノード", s.Node, a.Nodes.Count, "ノード");
+                    if (Index($"{what}の音のファイル", s.Clip, set.Clips.Count, "音のファイル"))
+                    {
+                        used[s.Clip] = true;
+                        if (s.SpatialBlend > 0f && channels[s.Clip] == 2) Problem($"{what}は場所から聞こえる音（spatialBlend が 0 より大きい）なので、音のファイルを 1 チャンネルにします");
+                    }
+                    Range($"{what}の volume", s.Volume, 0f, 1f);
+                    Range($"{what}の pitch", s.Pitch, 0.5f, 2f);
+                    Range($"{what}の spatialBlend", s.SpatialBlend, 0f, 1f);
+                    Range($"{what}の minDistance", s.MinDistance, 0f, 1_000_000f);
+                    Range($"{what}の maxDistance", s.MaxDistance, 0f, 1_000_000f);
+                    if (s.MaxDistance < s.MinDistance) Problem($"{what}の maxDistance {F(s.MaxDistance)} が minDistance {F(s.MinDistance)} より小さいです");
+                }
+                for (var i = 0; i < used.Length; i++) if (!used[i]) Problem($"音のファイル {Label(i, set.Clips[i].Name)}をどの音も使っていません");
             }
 
             private void Shaders()

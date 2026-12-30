@@ -38,6 +38,7 @@ namespace Keshin.Unity
         private readonly IReadOnlyDictionary<Behaviour, int> springOf;
         private readonly IReadOnlyDictionary<Behaviour, int> colliderOf;
         private readonly IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf;
+        private readonly IReadOnlyDictionary<Behaviour, int> soundOf;
         private readonly List<string> warnings;
         private readonly K.Gimmick g = new K.Gimmick();
         private readonly Dictionary<string, int> paramIndex = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -63,16 +64,18 @@ namespace Keshin.Unity
         private int collisionTracks;
         private int colliderTracks;
         private int constraintTracks;
+        private int soundTracks;
         private int overlappingCurves;
 
         private GimmickBuilder(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, IReadOnlyDictionary<Behaviour, int> colliderOf, IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf,
-            List<string> warnings)
+            IReadOnlyDictionary<Behaviour, int> soundOf, List<string> warnings)
         {
             this.fx = fx;
             this.reader = reader;
             this.springOf = springOf;
             this.colliderOf = colliderOf;
             this.constraintOf = constraintOf;
+            this.soundOf = soundOf;
             this.warnings = warnings;
         }
 
@@ -83,9 +86,9 @@ namespace Keshin.Unity
         /// <paramref name="constraintOf"/> はコンストレイントの部品から、入れた先（<see cref="UnityConstraints.Apply"/> が返したもの）。返すのは焼く寝姿勢
         /// </summary>
         public static IReadOnlyList<PoseSource> Build(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, IReadOnlyDictionary<Behaviour, int> colliderOf,
-            IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf, List<string> warnings)
+            IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf, IReadOnlyDictionary<Behaviour, int> soundOf, List<string> warnings)
         {
-            var b = new GimmickBuilder(fx, reader, springOf, colliderOf, constraintOf, warnings);
+            var b = new GimmickBuilder(fx, reader, springOf, colliderOf, constraintOf, soundOf, warnings);
             b.Run();
             return b.poseSources;
         }
@@ -617,7 +620,7 @@ namespace Keshin.Unity
                 target = fx.ComponentTarget(source, b);
                 prop = PropertyName(target, prop);
             }
-            if (target != null && (ConstraintCurve(clip, target, prop, curve) || SpringCurve(clip, target, prop, curve))) return;
+            if (target != null && (ConstraintCurve(clip, target, prop, curve) || SpringCurve(clip, target, prop, curve) || SoundCurve(clip, target, prop, curve))) return;
             if (node < 0)
             {
                 if (t != null) DropCurve(target != null ? target.GetType() : b.type, prop);
@@ -790,6 +793,23 @@ namespace Keshin.Unity
                 return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// 入れた AudioSource（<see cref="UnitySounds"/>）の曲線なら、有効（<c>m_Enabled</c>）は音の有効・無効のトラックにし、
+        /// ほかの欄（音の大きさ・ピッチなど）は種類ごとに数えて捨てて、真を返す。入れなかった AudioSource の曲線は偽を返す（ほかの部品と同じく捨てる）。
+        /// トラックのノードは AudioSource を持つノード（<see cref="K.SoundSource.Node"/>）。有効は、キーの値が 0.5 以上なら有効の段差にする（PhysBone の有効と同じ）
+        /// </summary>
+        private bool SoundCurve(K.AnimClip clip, Behaviour target, string prop, AnimationCurve curve)
+        {
+            if (!soundOf.TryGetValue(target, out var sound)) return false;
+            if (prop != "m_Enabled")
+            {
+                DropKind($"AudioSource.{prop}");
+                return true;
+            }
+            if (Add(clip, new K.Track(K.TrackKind.SoundEnabled, reader.Avatar.Sounds.Sources[sound].Node, Steps(curve)) { Sound = sound })) soundTracks++;
+            return true;
         }
 
         /// <summary>
@@ -1222,6 +1242,7 @@ namespace Keshin.Unity
             if (collisionTracks > 0) warnings.Add($"PhysBone の allowCollision の曲線 {collisionTracks} 本を写しました");
             if (colliderTracks > 0) warnings.Add($"PhysBone のコライダーの有効・無効の曲線 {colliderTracks} 本を写しました");
             if (constraintTracks > 0) warnings.Add($"コンストレイントの有効・重み・source の重みの曲線 {constraintTracks} 本を写しました");
+            if (soundTracks > 0) warnings.Add($"AudioSource の有効・無効の曲線 {soundTracks} 本を、音の有効・無効にしました");
             if (overlappingCurves > 0) warnings.Add($"同じ時刻にキーが並ぶ曲線 {overlappingCurves} 本は捨てました（そのときに Unity が使う値を確かめていないため）");
             if (missingPaths > 0) warnings.Add($"FX のクリップの曲線 {missingPaths} 本は、指す物体がアバターに無いので捨てました（VRChat でも何も起きません）");
             if (droppedCurves.Count > 0)

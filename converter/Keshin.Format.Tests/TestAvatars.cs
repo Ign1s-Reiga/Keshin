@@ -1,4 +1,5 @@
 using System.Numerics;
+using Keshin.Format.Audio;
 using Keshin.Format.Model;
 
 namespace Keshin.Format.Tests;
@@ -158,7 +159,51 @@ internal static class TestAvatars
         pose.Rotations[HumanBone.Spine] = new[] { new Quaternion(0.6f, 0, 0, 0.8f) };
         a.Motions.Motions.Add(pose);
         SampleShaders(a.Shaders);
+        SampleSounds(a.Sounds, a.Gimmick);
         return a;
+    }
+
+    /// <summary>
+    /// 帽子（0 番）で鳴る場所から聞こえる音と、頭（4 番）で鳴る最初は無効な音。帽子を出すクリップ（HatOn）が頭の音も有効にする。
+    /// Kotlin の TestKeshin の sounds.json と同じ中身
+    /// </summary>
+    private static void SampleSounds(SoundSet s, Gimmick g)
+    {
+        s.Clips.Add(new SoundClip("tone", Tone()));
+        s.Sources.Add(new SoundSource("HatSound", 0, 0)
+        {
+            Volume = 0.5f, Pitch = 1.5f, Loop = true, SpatialBlend = 1f, Rolloff = SoundRolloff.Linear, MinDistance = 2f, MaxDistance = 20f,
+        });
+        s.Sources.Add(new SoundSource("Chime", 4, 0));
+        g.DisabledSounds.Add(1);
+        g.Clips[0].Tracks.Add(new Track(TrackKind.SoundEnabled, 4, new[] { 0f, 1f, Inf, Inf }) { Sound = 1 });
+    }
+
+    /// <summary>
+    /// 見本の音。8000 Hz・1 チャンネルで 1100 サンプル（3 ブロック）の三角波（周期 18 サンプル、振幅 16000）。
+    /// 整数だけで作るので、どの環境でも同じファイルになる（Kotlin の SampleFilesTest がこの波を確かめる）
+    /// </summary>
+    public static byte[] Tone() => ImaAdpcm.Encode(new[] { Triangle(1100, 18, 16000) }, 8000);
+
+    public static short[] Triangle(int frames, int period, int amplitude)
+    {
+        var s = new short[frames];
+        for (var i = 0; i < frames; i++)
+        {
+            var x = i % period * 4 * amplitude / period;
+            s[i] = (short)(x < amplitude ? x : x < 3 * amplitude ? 2 * amplitude - x : x - 4 * amplitude);
+        }
+        return s;
+    }
+
+    /// <summary>settings.gradle.kts のあるフォルダ</summary>
+    public static string RepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "settings.gradle.kts"))) return dir.FullName;
+        }
+        throw new InvalidOperationException("リポジトリのフォルダが見つかりません");
     }
 
     /// <summary>

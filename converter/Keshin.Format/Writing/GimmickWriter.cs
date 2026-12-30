@@ -33,6 +33,7 @@ namespace Keshin.Format.Writing
                 if (g.DisabledSprings.Count > 0) o.Add("disabledSprings", Refs.Ints(g.DisabledSprings));
                 if (g.DisabledConstraints.Count > 0) o.Add("disabledConstraints", Refs.Ints(g.DisabledConstraints));
                 if (g.DisabledColliders.Count > 0) o.Add("disabledColliders", Refs.Ints(g.DisabledColliders));
+                if (g.DisabledSounds.Count > 0) o.Add("disabledSounds", Refs.Ints(g.DisabledSounds));
                 AddList(o, "parameters", g.Parameters, Parameter);
                 AddList(o, "clips", g.Clips, Clip);
                 AddList(o, "layers", g.Layers, Layer);
@@ -105,6 +106,9 @@ namespace Keshin.Format.Writing
                         break;
                     case TrackKind.ColliderEnabled:
                         o.Add("collider", t.Collider);
+                        break;
+                    case TrackKind.SoundEnabled:
+                        o.Add("sound", t.Sound);
                         break;
                     case TrackKind.ConstraintEnabled:
                     case TrackKind.ConstraintWeight:
@@ -323,6 +327,7 @@ namespace Keshin.Format.Writing
             TrackKind.ConstraintWeight => "constraintWeight",
             TrackKind.ConstraintSourceWeight => "constraintSourceWeight",
             TrackKind.ColliderEnabled => "colliderEnabled",
+            TrackKind.SoundEnabled => "soundEnabled",
             TrackKind.SpringCollision => "springCollision",
             _ => throw new ArgumentOutOfRangeException(nameof(k)),
         };
