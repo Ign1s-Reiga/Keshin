@@ -74,7 +74,9 @@ ActionMenu の「試し用の NPC」から、`avatars` フォルダのアバタ�
 | ファイル（`mod/src/main/resources/assets/keshin/` の下） | 用途 |
 | --- | --- |
 | `textures/block/mirror_button_{off,lq,hq}.png` | ミラーボタン（上の LED がモードの色） |
-| `textures/item/pen.png` | ペン |
+| `textures/item/pen.png`・`pen_ink.png` | ペン（`pen_ink.png` はキャップとインクで、染めた色を掛ける） |
+| `textures/item/eraser.png` | 消しゴム |
+| `textures/misc/pen_line.png`・`pen_dot.png`・`eraser_ring.png` | ペンの線、ペンで描く点の印、消しゴムの範囲の印 |
 | `textures/item/wall_mirror_{small,large}.png` | 壁ミラー |
 | `textures/gui/action_menu/ring.png` | ActionMenu のリング |
 | `textures/gui/action_menu/sector_{1..12}.png` | カーソルが指している区画のハイライト（項目数ごとに幅が違う） |
