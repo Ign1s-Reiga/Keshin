@@ -76,6 +76,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             FaceMirror.render(partialTick)
             WallMirrors.render(partialTick)
             HandContacts.poseSelf(partialTick)
+            Pens.frame(partialTick)
         }
         // 世界の描画で、プレイヤー（アバター）を出したあと。掴んでいる揺れものを囲む箱と、手からの光線をここで Gizmo にする
         bus.addListener(SubmitCustomGeometryEvent::class.java) { e ->
@@ -83,6 +84,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             PersonalMirror.submit(e)
             Stamps.submit(e)
             Stickers.submit(e)
+            Pens.submit(e)
         }
         bus.addListener(ClientTickEvent.Post::class.java) { _ ->
             ActionMenuController.tick()
@@ -92,11 +94,13 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             TestNpc.tick()
             PhotoCamera.tick()
             Stickers.tick()
+            Pens.tick()
         }
         bus.addListener(ClientPlayerNetworkEvent.LoggingIn::class.java) { _ -> ClientAvatarManager.onJoin() }
         bus.addListener(ClientPlayerNetworkEvent.LoggingOut::class.java) { _ ->
             ClientAvatarManager.onLeave()
             Stickers.clear()
+            Pens.clear()
         }
         ActionMenuController.registerInputEvents(bus)
         SpringGrabs.registerInputEvents(bus)

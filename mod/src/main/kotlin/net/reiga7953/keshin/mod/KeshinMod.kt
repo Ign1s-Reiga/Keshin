@@ -7,6 +7,7 @@ import net.reiga7953.keshin.mod.registry.ModCreativeTabs
 import net.reiga7953.keshin.mod.registry.ModEntities
 import net.reiga7953.keshin.mod.registry.ModItems
 import net.reiga7953.keshin.mod.server.AvatarServerService
+import net.reiga7953.keshin.mod.server.PenService
 import net.reiga7953.keshin.mod.server.StickerService
 import net.minecraft.resources.Identifier
 import net.neoforged.bus.api.IEventBus
@@ -36,6 +37,7 @@ class KeshinMod(modBus: IEventBus, container: ModContainer) {
         container.registerConfig(ModConfig.Type.SERVER, KeshinConfig.SPEC)
         AvatarServerService.registerEvents(NeoForge.EVENT_BUS)
         StickerService.registerEvents(NeoForge.EVENT_BUS)
+        PenService.registerEvents(NeoForge.EVENT_BUS)
         LOGGER.info("Keshin loaded")
     }
 

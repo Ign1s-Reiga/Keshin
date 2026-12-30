@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:crafting_dye",
+  "dye": "#minecraft:dyes",
+  "group": "keshin_dyed_pen",
+  "result": {
+    "id": "keshin:pen"
+  },
+  "target": "keshin:pen"
+}

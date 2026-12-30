@@ -23,6 +23,7 @@ object ModCreativeTabs {
                     output.accept(ModItems.WALL_MIRROR_SMALL.get())
                     output.accept(ModItems.WALL_MIRROR_LARGE.get())
                     output.accept(ModItems.PEN.get())
+                    output.accept(ModItems.ERASER.get())
                 }
                 .build()
         },

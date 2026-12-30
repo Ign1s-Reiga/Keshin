@@ -9,6 +9,9 @@ import net.reiga7953.keshin.mod.network.AvatarUploadRequestS2C
 import net.reiga7953.keshin.mod.network.P2pInfoS2C
 import net.reiga7953.keshin.mod.network.PeerAnswerS2C
 import net.reiga7953.keshin.mod.network.PeerOfferS2C
+import net.reiga7953.keshin.mod.network.PenPointsS2C
+import net.reiga7953.keshin.mod.network.PenRemoveS2C
+import net.reiga7953.keshin.mod.network.PenRulesS2C
 import net.reiga7953.keshin.mod.network.SpringGrabS2C
 import net.reiga7953.keshin.mod.network.StickerAddS2C
 import net.reiga7953.keshin.mod.network.StickerDataS2C
@@ -39,6 +42,9 @@ object ClientNetwork {
         event.register(StickerAddS2C.TYPE) { p, _ -> Stickers.onAdd(p) }
         event.register(StickerRemoveS2C.TYPE) { p, _ -> Stickers.onRemove(p) }
         event.register(StickerDataS2C.TYPE) { p, _ -> Stickers.onData(p) }
+        event.register(PenRulesS2C.TYPE) { p, _ -> Pens.onRules(p) }
+        event.register(PenPointsS2C.TYPE) { p, _ -> Pens.onPoints(p) }
+        event.register(PenRemoveS2C.TYPE) { p, _ -> Pens.onRemove(p) }
     }
 
     /** サーバーに Keshin が入っているときだけ送る（入っていないサーバーに送ると切断される）。 */

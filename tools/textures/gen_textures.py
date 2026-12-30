@@ -8,7 +8,9 @@
 """
 from __future__ import annotations
 
+import json
 import math
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -102,6 +104,83 @@ PEN_PALETTE = {
     "g": (40, 40, 44, 255),  # ペン先
     "h": (255, 96, 176, 255),  # インク
 }
+# 染めた色を掛ける部分（キャップとインク）。ペンの絵（layer0）からは抜き、白っぽい色で layer1 に描く
+PEN_INK = {"b": (210, 210, 210, 255), "h": (255, 255, 255, 255)}
+
+
+def pen_layers() -> tuple[Image.Image, Image.Image]:
+    body = grid_image([re.sub(r"[bh]", ".", row) for row in PEN], PEN_PALETTE)
+    ink = grid_image([re.sub(r"[^bh]", ".", row) for row in PEN], PEN_INK)
+    return body, ink
+
+
+# 消しゴム: ペンと同じく左下から右上へ斜めに置いた、青いスリーブと桃色のゴム
+ERASER_PALETTE = {
+    "outline": (54, 40, 66, 255),
+    "rubber": (244, 160, 184, 255),
+    "rubber_light": (255, 206, 220, 255),
+    "rubber_dark": (212, 118, 148, 255),
+    "sleeve": (72, 120, 214, 255),
+    "sleeve_light": (124, 170, 240, 255),
+    "sleeve_dark": (46, 82, 164, 255),
+}
+
+
+def eraser() -> Image.Image:
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    px = img.load()
+    sx, sy, ex, ey = 3.5, 12.5, 12.5, 3.5
+    length = math.hypot(ex - sx, ey - sy)
+    ax, ay = (ex - sx) / length, (ey - sy) / length  # 長さの向き
+    nx, ny = -ay, ax  # 幅の向き（右下が正）
+    for y in range(16):
+        for x in range(16):
+            u = (x + 0.5 - sx) * ax + (y + 0.5 - sy) * ay
+            v = (x + 0.5 - sx) * nx + (y + 0.5 - sy) * ny
+            if u < -1.0 or u > length + 1.0 or abs(v) > 2.6:
+                continue
+            if u < -0.2 or u > length + 0.2 or abs(v) > 1.9:
+                px[x, y] = ERASER_PALETTE["outline"]
+                continue
+            part = "rubber" if u < length * 0.45 else "sleeve"
+            shade = "_light" if v < -0.9 else "_dark" if v > 0.9 else ""
+            px[x, y] = ERASER_PALETTE[part + shade]
+    return img
+
+
+def soft_disc(size: int, inner: float = 0.0) -> Image.Image:
+    """白い円（[inner] が 0 より大きければ、内側の半径がその割合の輪）。縁はなめらかにする"""
+    scale = 4
+    big = Image.new("L", (size * scale, size * scale), 0)
+    d = ImageDraw.Draw(big)
+    pad = scale * 2
+    d.ellipse([pad, pad, size * scale - 1 - pad, size * scale - 1 - pad], fill=255)
+    if inner > 0:
+        r = (size * scale / 2 - pad) * inner
+        c = size * scale / 2
+        d.ellipse([c - r, c - r, c + r, c + r], fill=0)
+    alpha = big.resize((size, size), Image.LANCZOS)
+    img = Image.new("RGBA", (size, size), (255, 255, 255, 0))
+    img.putalpha(alpha)
+    return img
+
+
+def pen_line() -> Image.Image:
+    """線の帯。幅の向き（縦）の端だけ少し薄くして、縁をなめらかに見せる"""
+    alpha = [96, 200] + [255] * 12 + [200, 96]
+    img = Image.new("RGBA", (4, len(alpha)), (255, 255, 255, 0))
+    for y, a in enumerate(alpha):
+        for x in range(4):
+            img.putpixel((x, y), (255, 255, 255, a))
+    return img
+
+
+def save_blur_meta(rel: str) -> None:
+    """なめらかに拡大縮小する（リニア）設定。端は繰り返さない"""
+    path = OUT / (rel + ".mcmeta")
+    path.write_text(json.dumps({"texture": {"blur": True, "clamp": True}}, indent=2) + "\n", encoding="utf-8")
+    print("wrote", path.relative_to(ROOT))
+
 
 # 壁ミラー（小は縦長、大は横に広い）
 WALL_MIRROR_SMALL = [
@@ -514,7 +593,13 @@ def main() -> None:
     for mode, color in LED.items():
         palette = dict(BASE_PALETTE, L=color)
         save(grid_image(MIRROR_BUTTON, palette), f"block/mirror_button_{mode}.png")
-    save(grid_image(PEN, PEN_PALETTE), "item/pen.png")
+    body, ink = pen_layers()
+    save(body, "item/pen.png")
+    save(ink, "item/pen_ink.png")
+    save(eraser(), "item/eraser.png")
+    for name, img in {"pen_line": pen_line(), "pen_dot": soft_disc(32), "eraser_ring": soft_disc(64, inner=0.82)}.items():
+        save(img, f"misc/{name}.png")
+        save_blur_meta(f"misc/{name}.png")
     save(grid_image(WALL_MIRROR_SMALL, WALL_MIRROR_PALETTE), "item/wall_mirror_small.png")
     save(grid_image(WALL_MIRROR_LARGE, WALL_MIRROR_PALETTE), "item/wall_mirror_large.png")
     save(action_menu_ring(), "gui/action_menu/ring.png")

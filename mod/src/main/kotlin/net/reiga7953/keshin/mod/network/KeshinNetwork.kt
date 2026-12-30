@@ -3,6 +3,7 @@ package net.reiga7953.keshin.mod.network
 import net.reiga7953.keshin.mod.server.AvatarServerService
 import net.reiga7953.keshin.mod.server.HeightService
 import net.reiga7953.keshin.mod.server.PeerRelay
+import net.reiga7953.keshin.mod.server.PenService
 import net.reiga7953.keshin.mod.server.SpringGrabService
 import net.reiga7953.keshin.mod.server.StickerService
 import net.minecraft.server.level.ServerPlayer
@@ -15,7 +16,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent
  */
 object KeshinNetwork {
     /** サーバーとクライアントで食い違ったら接続を断る。形式を変えたら上げる。 */
-    private const val PROTOCOL = "6"
+    private const val PROTOCOL = "7"
 
     fun register(event: RegisterPayloadHandlersEvent) {
         val r = event.registrar(PROTOCOL).optional() // 片方に Mod がなくても接続はできるように
@@ -34,6 +35,8 @@ object KeshinNetwork {
         r.playToServer(StickerUploadC2S.TYPE, StickerUploadC2S.CODEC) { p, ctx -> StickerService.onUpload(ctx.player() as ServerPlayer, p) }
         r.playToServer(StickerClearC2S.TYPE, StickerClearC2S.CODEC) { p, ctx -> StickerService.onClear(ctx.player() as ServerPlayer, p) }
         r.playToServer(StickerFetchC2S.TYPE, StickerFetchC2S.CODEC) { p, ctx -> StickerService.onFetch(ctx.player() as ServerPlayer, p) }
+        r.playToServer(PenDrawC2S.TYPE, PenDrawC2S.CODEC) { p, ctx -> PenService.onDraw(ctx.player() as ServerPlayer, p) }
+        r.playToServer(PenEraseC2S.TYPE, PenEraseC2S.CODEC) { p, ctx -> PenService.onErase(ctx.player() as ServerPlayer, p) }
 
         // クライアント宛て: 型と形式だけ登録し、処理はクライアント側で付ける（26.2 要確認）
         r.playToClient(AvatarUploadRequestS2C.TYPE, AvatarUploadRequestS2C.CODEC)
@@ -52,5 +55,8 @@ object KeshinNetwork {
         r.playToClient(StickerAddS2C.TYPE, StickerAddS2C.CODEC)
         r.playToClient(StickerRemoveS2C.TYPE, StickerRemoveS2C.CODEC)
         r.playToClient(StickerDataS2C.TYPE, StickerDataS2C.CODEC)
+        r.playToClient(PenRulesS2C.TYPE, PenRulesS2C.CODEC)
+        r.playToClient(PenPointsS2C.TYPE, PenPointsS2C.CODEC)
+        r.playToClient(PenRemoveS2C.TYPE, PenRemoveS2C.CODEC)
     }
 }
