@@ -7,6 +7,7 @@ import net.reiga7953.keshin.model.ConvertedShaders
 import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.Image
 import net.reiga7953.keshin.model.ImageFormat
+import net.reiga7953.keshin.model.Particles
 import net.reiga7953.keshin.model.Sounds
 import net.reiga7953.keshin.model.Springs
 
@@ -40,6 +41,7 @@ object KeshinReader {
                         EntryName.SHADER_SOURCE -> limits.maxShaderSourceBytes
                         EntryName.SOUNDS -> limits.maxSoundsBytes
                         EntryName.SOUND_CLIP -> limits.maxSoundClipBytes
+                        EntryName.PARTICLES -> limits.maxParticlesBytes
                         else -> limits.maxImageFileBytes
                     }
                     if (size > max) reject("$path が大きすぎます（$size バイト。$max バイトまで）")
@@ -70,6 +72,7 @@ object KeshinReader {
         var sounds: ByteArray? = null
         val soundClips = ArrayList<ByteArray>()
         var soundClipBytes = 0L
+        var particles: ByteArray? = null
 
         fun add(n: EntryName, bytes: ByteArray, limits: KeshinLimits) {
             when (n.group) {
@@ -95,6 +98,7 @@ object KeshinReader {
                     icons += bytes
                 }
                 EntryName.SOUNDS -> sounds = bytes
+                EntryName.PARTICLES -> particles = bytes
                 EntryName.SOUND_CLIP -> {
                     if (n.number != soundClips.size) reject("${n.path} の番号が飛んでいます（音のファイルは 0 番から隙間なく並べる）")
                     if (soundClips.size >= limits.maxSoundClips) reject("sounds/ の音のファイルが多すぎます（${limits.maxSoundClips} 個まで）")
@@ -119,7 +123,8 @@ object KeshinReader {
                 soundClips.isNotEmpty() -> reject("sounds/ の音のファイルがあるのに sounds.json がありません")
                 else -> Sounds.EMPTY
             }
-            val gimmick = gimmick?.let { GimmickReader.read(it, glb, icons.size, springs, constraints.list, sounds, limits) } ?: Gimmick.EMPTY
+            val particles = particles?.let { ParticlesReader.read(it, glb.nodeNames, images.size, limits) } ?: Particles.EMPTY
+            val gimmick = gimmick?.let { GimmickReader.read(it, glb, icons.size, springs, constraints.list, sounds, particles, limits) } ?: Gimmick.EMPTY
             val motions = motions?.let { MotionsReader.read(it, humanoid, limits) } ?: AvatarMotions.EMPTY
             gimmick.poses?.items?.forEach { if (motions[it.motion] == null) reject("gimmick.json の寝姿勢の値 ${it.value} が指すモーション \"${it.motion}\" が motions.json にありません") }
             val converted = when {
@@ -127,10 +132,11 @@ object KeshinReader {
                 shaderSources.isNotEmpty() -> reject("shaders/ の GLSL があるのに shaders.json がありません")
                 else -> ConvertedShaders.EMPTY
             }
-            checkTextureMemory(images, converted.onlyImages(glb.materials.flatMap { it.usedImages }.toSet()), limits)
+            // パーティクルの画像も Mod 独自が使う
+            checkTextureMemory(images, converted.onlyImages(glb.materials.flatMap { it.usedImages }.toSet() + particles.usedImages), limits)
             return Avatar(
                 manifest.meta, glb.nodes, glb.nodeOrder, glb.skins, glb.meshes, glb.materials,
-                images, icons, humanoid, gimmick, springs, constraints, motions, converted, sounds,
+                images, icons, humanoid, gimmick, springs, constraints, motions, converted, sounds, particles,
             )
         }
 
@@ -206,6 +212,7 @@ object KeshinReader {
             const val ICON = 9
             const val SOUNDS = 10
             const val SOUND_CLIP = 11
+            const val PARTICLES = 12
 
             fun parse(path: String): EntryName? {
                 when (path) {
@@ -217,6 +224,7 @@ object KeshinReader {
                     "motions.json" -> return EntryName(path, MOTIONS, 0, false, null)
                     "shaders.json" -> return EntryName(path, SHADERS, 0, false, null)
                     "sounds.json" -> return EntryName(path, SOUNDS, 0, false, null)
+                    "particles.json" -> return EntryName(path, PARTICLES, 0, false, null)
                 }
                 if (path.startsWith("shaders/") && path.endsWith(".glsl")) {
                     val number = number(path.removePrefix("shaders/").removeSuffix(".glsl")) ?: return null

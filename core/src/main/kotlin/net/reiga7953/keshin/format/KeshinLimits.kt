@@ -91,6 +91,16 @@ data class KeshinLimits(
     val maxSoundClipBytes: Int = 16 * 1024 * 1024,
     /** sounds/<番号>.wav の合計の大きさ */
     val maxSoundClipsBytes: Long = 64L * 1024 * 1024,
+    /** particles.json の大きさ */
+    val maxParticlesBytes: Int = 1024 * 1024,
+    /** パーティクル（ParticleSystem）の数 */
+    val maxParticleSystems: Int = 128,
+    /** 1 つのパーティクルの maxParticles（同時にある粒の数）。Mod はアバターごとの上限（設定）でさらに絞る */
+    val maxParticlesPerSystem: Int = 100_000,
+    /** 1 つのパーティクルのバーストの数 */
+    val maxParticleBursts: Int = 64,
+    /** パーティクルのグラデーションの色と透明度のキーの数（それぞれ。Unity と同じ） */
+    val maxGradientKeys: Int = 8,
 ) {
     companion object {
         val DEFAULT = KeshinLimits()

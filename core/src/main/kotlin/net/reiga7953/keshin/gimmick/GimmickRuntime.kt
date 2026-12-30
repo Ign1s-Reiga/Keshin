@@ -75,6 +75,12 @@ class GimmickRuntime(val avatar: Avatar) {
     /** 最初に有効な音（gimmick.json の disabledSounds にないもの） */
     private val soundByDefault = BooleanArray(avatar.sounds.sources.size) { true }.also { a -> for (s in gimmick.disabledSounds) a[s] = false }
 
+    /** 最初に粒を出すパーティクル（gimmick.json の disabledParticleEmissions にないもの） */
+    private val emissionByDefault = BooleanArray(avatar.particles.systems.size) { true }.also { a -> for (p in gimmick.disabledParticleEmissions) a[p] = false }
+
+    /** 最初に粒を描くパーティクル（gimmick.json の disabledParticleRenderers にないもの） */
+    private val particleRendererByDefault = BooleanArray(avatar.particles.systems.size) { true }.also { a -> for (p in gimmick.disabledParticleRenderers) a[p] = false }
+
     /** シェイプキーの通し番号順の最初の重み */
     private val morphDefaults = FloatArray(avatar.morphCount).also { out ->
         for (m in avatar.meshes) m.morphWeights.copyInto(out, m.firstMorph)
@@ -177,6 +183,8 @@ class GimmickRuntime(val avatar: Avatar) {
         TrackKind.COLLIDER_ENABLED -> if (colliderByDefault[p.target]) 1f else 0f
         TrackKind.SPRING_COLLISION -> SpringCollisionCode.code(avatar.springs.springs[p.target].allowCollision).toFloat()
         TrackKind.SOUND_ENABLED -> if (soundByDefault[p.target]) 1f else 0f
+        TrackKind.PARTICLE_EMISSION -> if (emissionByDefault[p.target]) 1f else 0f
+        TrackKind.PARTICLE_RENDERER -> if (particleRendererByDefault[p.target]) 1f else 0f
     }
 
     /** 対象（ノード・シェイプキー・プリミティブ・揺れもの・コンストレイント）の番号から値の番号。曲線が無ければ -1 */
@@ -193,6 +201,8 @@ class GimmickRuntime(val avatar: Avatar) {
     private val colliderProp = lookup(TrackKind.COLLIDER_ENABLED, avatar.springs.colliders.size)
     private val collisionProp = lookup(TrackKind.SPRING_COLLISION, avatar.springs.springs.size)
     private val soundProp = lookup(TrackKind.SOUND_ENABLED, avatar.sounds.sources.size)
+    private val emissionProp = lookup(TrackKind.PARTICLE_EMISSION, avatar.particles.systems.size)
+    private val particleRendererProp = lookup(TrackKind.PARTICLE_RENDERER, avatar.particles.systems.size)
 
     /** コンストレイントの番号 → source の番号 → 値の番号。曲線が無ければ -1（曲線を持たないコンストレイントは null） */
     private val sourceWeightProp: Array<IntArray?> = arrayOfNulls<IntArray>(avatar.constraints.list.size).also { out ->
@@ -1022,6 +1032,18 @@ class GimmickRuntime(val avatar: Avatar) {
     fun soundEnabled(sound: Int): Boolean {
         val p = soundProp[sound]
         return if (p >= 0) values[p] > 0f else soundByDefault[sound]
+    }
+
+    /** パーティクル（particles.json の番号）が粒を出すか（Emission モジュール）。出すノードが隠れているかは見ない。混ぜた値が 0 より大きければ出す */
+    fun particleEmission(particle: Int): Boolean {
+        val p = emissionProp[particle]
+        return if (p >= 0) values[p] > 0f else emissionByDefault[particle]
+    }
+
+    /** パーティクルの粒を描くか（ParticleSystemRenderer）。出すノードが隠れているかは見ない。混ぜた値が 0 より大きければ描く */
+    fun particleRenderer(particle: Int): Boolean {
+        val p = particleRendererProp[particle]
+        return if (p >= 0) values[p] > 0f else particleRendererByDefault[particle]
     }
 
     /** 揺れもの（springs.json の番号）の allowCollision。曲線が無ければ springs.json の値 */

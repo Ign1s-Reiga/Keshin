@@ -5,6 +5,7 @@ import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.model.AvatarMotions
 import net.reiga7953.keshin.model.Constraints
 import net.reiga7953.keshin.model.Gimmick
+import net.reiga7953.keshin.model.Particles
 import net.reiga7953.keshin.model.Sounds
 import net.reiga7953.keshin.model.Springs
 import java.io.File
@@ -47,6 +48,7 @@ class SampleFilesTest {
         assertEquals(27973L, pcm.sumOf { it.toLong() })
         assertEquals(91679099219L, pcm.sumOf { it.toLong() * it })
         assertContentEquals(shortArrayOf(0, 3043, 6917, 10439, 14556, 14003, 10481, 7279, 3537, 15, -3187, -6929), pcm.copyOf(12))
+        ParticlesReaderTest().checkParticles(a)
     }
 
     @Test
@@ -72,5 +74,6 @@ class SampleFilesTest {
         assertSame(Constraints.EMPTY, a.constraints)
         assertSame(AvatarMotions.EMPTY, a.motions)
         assertSame(Sounds.EMPTY, a.sounds)
+        assertSame(Particles.EMPTY, a.particles)
     }
 }

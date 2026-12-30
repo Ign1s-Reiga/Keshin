@@ -46,6 +46,7 @@ data class BuiltinInput(
  *    どのクライアントでも揺れものから計算するので、同期するパラメーターでも送らない
  * 7. コンストレイント（2 回目。揺れものの結果を追う）
  * 8. 頂点の変形
+ * 9. パーティクル（変形した姿勢の物体から粒を出して動かす。[particles]）
  */
 class AvatarDriver(val avatar: Avatar) {
     val skinned = SkinnedAvatar(avatar)
@@ -62,6 +63,9 @@ class AvatarDriver(val avatar: Avatar) {
 
     /** 音を鳴らすか。ギミックを進めるたびに決め直す */
     val sounds = SoundPlayback(avatar)
+
+    /** パーティクル。姿勢を作るたびに進める */
+    val particles = ParticlePlayback(avatar)
 
     /** 揺れものごとの PhysBone のパラメーター（[SPRING_SUFFIXES] の順）のギミックの番号。名前の頭が無いか、どれもギミックに無ければ null */
     private val springParams: Array<IntArray?> = Array(avatar.springs.springs.size) { i ->
@@ -137,12 +141,13 @@ class AvatarDriver(val avatar: Avatar) {
 
     /**
      * 姿勢は作らずに、ギミックと音だけを進める。描かれていない（画面の外にいる）アバターの音が、ギミックに合わせて鳴ったり止まったりするように、
-     * 鳴らす側（Mod）が描いていないあいだ呼ぶ
+     * 鳴らす側（Mod）が描いていないあいだ呼ぶ。パーティクルは、表示が切り替わったかだけを見て、粒は進めない
      */
     fun updateGimmicks(builtins: BuiltinInput, dt: Float) {
         setBuiltins(builtins)
         gimmicks.update(dt)
         sounds.update(gimmicks)
+        particles.updateActivity(gimmicks)
     }
 
     /**
@@ -197,6 +202,7 @@ class AvatarDriver(val avatar: Avatar) {
         g.morphWeights(skinned.morphWeights)
         for (i in avatar.meshes.indices) skinned.meshVisible[i] = g.meshVisible(i)
         skinned.skinAll()
+        particles.update(g, skinned.skinner, placement, dt)
     }
 
     /** プリミティブ（通し番号）を描くときのマテリアル（ギミックで差し替えられていればそちら） */
