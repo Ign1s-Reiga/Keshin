@@ -87,4 +87,25 @@ public class ConstraintsWriterTest
         Assert.Equal(0, c[1].GetProperty("sources").GetArrayLength());
         Assert.Equal(0.5f, c[1].GetProperty("smoothing").GetSingle());
     }
+
+    /// <summary>VRM のコンストレイントは、vrmRoll と vrmAim だけが軸（axis）を書く</summary>
+    [Fact]
+    public void WritesVrmConstraints()
+    {
+        var a = TestAvatars.TwoBone();
+        Constraint Vrm(string name, ConstraintType type, Vector3 axis)
+        {
+            var c = new Constraint(name, type, 1) { VrmAxis = axis, Weight = 0.5f };
+            c.Sources.Add(new ConstraintSource(0, 1f));
+            a.Constraints.Constraints.Add(c);
+            return c;
+        }
+        Vrm("Roll", ConstraintType.VrmRoll, Vector3.UnitZ);
+        Vrm("Aim", ConstraintType.VrmAim, -Vector3.UnitY);
+        Vrm("Copy", ConstraintType.VrmRotation, Vector3.UnitX);
+        Assert.Equal(
+            """{"constraints":[{"name":"Roll","type":"vrmRoll","node":"1-tip","weight":0.5,"sources":[{"node":"0-root","weight":1}],"axis":"+z"},{"name":"Aim","type":"vrmAim","node":"1-tip","weight":0.5,"sources":[{"node":"0-root","weight":1}],"axis":"-y"},{"name":"Copy","type":"vrmRotation","node":"1-tip","weight":0.5,"sources":[{"node":"0-root","weight":1}]}]}""",
+            Encoding.UTF8.GetString(ConstraintsWriter.Write(a)));
+        Assert.DoesNotContain(KeshinValidator.Check(a, null), p => p.Contains("コンストレイント"));
+    }
 }

@@ -896,8 +896,24 @@ namespace Keshin.Format.Writing
                             Number($"{what}の roll", c.Roll);
                             UpNode(what, c, nodeOk, true);
                             break;
+                        case ConstraintType.VrmRoll:
+                        case ConstraintType.VrmAim:
+                        case ConstraintType.VrmRotation:
+                            VrmConstraint(what, c, nodeOk);
+                            break;
                     }
                 }
+            }
+
+            /// <summary>VRM のコンストレイント: source は自分以外の 1 つ、VRChat だけの欄は使わない、軸は決まった向き</summary>
+            private void VrmConstraint(string what, Constraint c, bool nodeOk)
+            {
+                if (c.Sources.Count != 1) Problem($"{what}の source は 1 つにします（{c.Sources.Count} 個あります）");
+                else if (nodeOk && c.Sources[0].Node == c.Node) Problem($"{what}の source が自分のノードを指しています");
+                if (c.LocalSpace || c.FreezeToWorld || c.Smoothing != 0f) Problem($"{what}は VRM のコンストレイントなので、localSpace・freezeToWorld・smoothing を使えません");
+                var axis = ConstraintsWriter.AxisName(c.VrmAxis);
+                if (c.Type == ConstraintType.VrmRoll && axis is not ("+x" or "+y" or "+z")) Problem($"{what}の軸が +X・+Y・+Z のどれかではありません");
+                if (c.Type == ConstraintType.VrmAim && axis == null) Problem($"{what}の軸が ±X・±Y・±Z のどれかではありません");
             }
 
             private void Axes(string what, bool[]? axes)

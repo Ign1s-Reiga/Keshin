@@ -15,6 +15,23 @@ public class KeshinValidatorTest
         Assert.True(problems.Any(p => p.Contains(expected)), $"「{expected}」がありません:\n{string.Join("\n", problems)}");
     }
 
+    [Fact]
+    public void ChecksVrmConstraints()
+    {
+        Constraint Add(Avatar a, ConstraintType type, Vector3 axis, params int[] sources)
+        {
+            var c = new Constraint("V", type, 6) { VrmAxis = axis };
+            foreach (var s in sources) c.Sources.Add(new ConstraintSource(s, 1f));
+            a.Constraints.Constraints.Add(c);
+            return c;
+        }
+        Rejects("の source は 1 つにします（2 個あります）", a => Add(a, ConstraintType.VrmRotation, Vector3.UnitX, 1, 2));
+        Rejects("の source が自分のノードを指しています", a => Add(a, ConstraintType.VrmRotation, Vector3.UnitX, 6));
+        Rejects("の軸が +X・+Y・+Z のどれかではありません", a => Add(a, ConstraintType.VrmRoll, -Vector3.UnitX, 1));
+        Rejects("の軸が ±X・±Y・±Z のどれかではありません", a => Add(a, ConstraintType.VrmAim, Vector3.One, 1));
+        Rejects("localSpace・freezeToWorld・smoothing を使えません", a => Add(a, ConstraintType.VrmAim, Vector3.UnitY, 1).Smoothing = 1f);
+    }
+
     /// <summary>Full() を直して検査し、問題が無いことを確かめる</summary>
     private static void Accepts(Action<Avatar> edit)
     {

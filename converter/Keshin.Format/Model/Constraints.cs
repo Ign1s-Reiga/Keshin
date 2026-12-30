@@ -24,6 +24,15 @@ namespace Keshin.Format.Model
         Parent,
         Aim,
         LookAt,
+
+        /// <summary>VRM のロール（VRMC_node_constraint の roll）。source の回転のうち、軸の周りのねじれだけを写す</summary>
+        VrmRoll,
+
+        /// <summary>VRM のエイム（aim）。自分の軸が source を向く、いちばん小さい回転</summary>
+        VrmAim,
+
+        /// <summary>VRM の回転（rotation）。source の初期姿勢からの回転を、自分の初期姿勢に掛ける</summary>
+        VrmRotation,
     }
 
     /// <summary>aim の上の向きの決め方</summary>
@@ -135,6 +144,9 @@ namespace Keshin.Format.Model
 
         /// <summary>lookAt: UpNode がないときの、狙う軸（+Z）の周りの回転（度）</summary>
         public float Roll { get; set; }
+
+        /// <summary>vrmRoll: ねじれを写す軸（+X・+Y・+Z のどれか）。vrmAim: source へ向ける軸（±X・±Y・±Z のどれか）。どちらも自分の局所の軸</summary>
+        public Vector3 VrmAxis { get; set; } = Vector3.UnitX;
 
         /// <summary>VRChat の Solve In Local Space。source などの局所の値を使い、求めた値をそのまま局所の値にする。aim の WorldUp.None とは一緒にできない</summary>
         public bool LocalSpace { get; set; }
