@@ -1,0 +1,93 @@
+# 開発
+
+Keshin を組み立てたり、手を入れたりする人向けの説明です。遊び方は [README](../README.md) を見てください。
+
+## 構成
+
+| フォルダ | 中身 | Minecraft に依存するか |
+| --- | --- | --- |
+| `core/` | Mod の処理の大部分（Kotlin）。`.keshin` の読み込みと検査、スキニング、モーションと姿勢、ギミックの再生、揺れもの（PhysBone・VRM）、コンストレイント、描き方、身長、ミラーとカメラの計算、メニュー、P2P（暗号化・穴あけ・STUN）など | しない |
+| `mod/` | NeoForge 26.2 の Mod（Kotlin。Mixin だけ Java）。`core` を jar に同梱する | する |
+| `converter/Keshin.Format/` | `.keshin` の書き出しと検査（C#、.NET Standard 2.1）。変換ツールと Unity アドオンが使う | しない |
+| `converter/Keshin.Cli/` | 変換ツールのコマンド（.NET 10） | しない |
+| `converter/Keshin.Unity/` | Unity アドオン ConvertVRCAtoKeshin | しない |
+| `converter/Keshin.Format.Tests/` | C# のテスト | しない |
+| `samples/` | テスト用の小さな `.keshin` | — |
+| `tools/textures/` | テクスチャを作り直すスクリプト（Python + Pillow） | — |
+| `tools/motions/` | 組み込みのモーションを作るスクリプト（Python） | — |
+| `tools/unity-addon/` | Unity アドオンを `.unitypackage` にするスクリプト（Python） | — |
+| `tools/unity-export/` | Unity の PhysBone とコンストレイントを JSON に書くエディタースクリプト（変換ツールの `--springs`・`--constraints` で読む） | — |
+
+Mod の処理はできるだけ `core` に寄せてあり、`core` はテストで動きを確かめています。
+
+## 必要なもの
+
+- JDK 25（Gradle を動かす JDK があれば、組み立てに使う JDK 25 は Gradle の foojay プラグインが自動で用意します）
+- .NET 10 SDK（変換ツールと Unity アドオン）
+- Python 3 と Pillow（テクスチャとモーションを作り直すとき）
+
+## よく使うコマンド
+
+```sh
+# core のテスト
+./gradlew :core:test
+
+# 開発用のクライアントとサーバー（開発用の起動でだけ JEI も入る）
+./gradlew :mod:runClient
+./gradlew :mod:runServer
+
+# Mod の jar（mod/build/libs/keshin-<版>.jar）
+./gradlew :mod:build
+
+# 変換ツールのテスト
+dotnet test converter/Keshin.slnx
+
+# Unity アドオン（build/unity-addon/ConvertVRCAtoKeshin-<版>.unitypackage）
+python3 tools/unity-addon/build_package.py
+```
+
+開発用のクライアントでは、`mod/run/keshin/avatars/` に置いた `.keshin` がアバター選択画面に並びます。
+
+## 絵で確かめるテスト
+
+`core` のテストのうち `FirstPersonArmSheetTest` と `CheckFileTest` は、`-Dkeshin.check=<.keshin のパス>` を渡したときだけ、そのアバターで一人称の腕・全身の姿勢・揺れものの揺れ方などを絵や数字に書き出します。渡さなければ何もしないので、ふだんのテストには影響しません。出力先などの設定は、それぞれのテストの説明にあります。
+
+## 試し用の NPC
+
+ActionMenu の「試し用の NPC」から、`avatars` フォルダのアバターを着せた NPC を目の前に出せます。自分の画面にだけいて、サーバーやほかの人には送りません。ひとりで揺れものを掴む・手が当たるといった動きを試すためのものです。
+
+## Minecraft 26.2 で確かめきれていない API
+
+次の API は、意図どおりに動くかをまだ確かめきれていません。ソースでは `26.2 要確認` と書いてあります。
+
+- `Minecraft.gui.screen()`（26.2 で移動）と、アクションバーの `gui.hud`
+- ActionMenu を開いている間に視点を止めるための、マウスの感度の扱い
+- `GuiGraphicsExtractor` の `blit`・`centeredText`・`pose()`
+- `Connection#getRemoteAddress`（サーバーの UDP の受付の住所）
+- `ConfigurationScreen`（Mod 一覧の「設定」）
+- クライアント宛てのパケットの登録と、`hasChannel` の場所
+
+## テクスチャ
+
+`python3 tools/textures/gen_textures.py` で作り直せます。ドット絵は文字のグリッドで書いてあるので、色や形はスクリプトを直します。スタンプの絵は `tools/textures/fluent-emoji/` の Fluent Emoji を縮めたものです。
+
+| ファイル（`mod/src/main/resources/assets/keshin/` の下） | 用途 |
+| --- | --- |
+| `textures/block/mirror_button_{off,lq,hq}.png` | ミラーボタン（上の LED がモードの色） |
+| `textures/item/pen.png` | ペン |
+| `textures/item/wall_mirror_{small,large}.png` | 壁ミラー |
+| `textures/gui/action_menu/ring.png` | ActionMenu のリング |
+| `textures/gui/action_menu/sector_{1..12}.png` | カーソルが指している区画のハイライト（項目数ごとに幅が違う） |
+| `textures/gui/action_menu/cursor.png` | ActionMenu のカーソルの点 |
+| `textures/gui/action_menu/icon_*.png` | ActionMenu のアイコン |
+| `textures/gui/action_menu/on.png` | オンになっているトグルの印 |
+| `textures/stamp/*.png` | スタンプの絵 |
+| `keshin_logo.png` | Mod 一覧のロゴ |
+
+## コミット
+
+コミットメッセージは英語で、[Conventional Commits](https://www.conventionalcommits.org/) に従います。作業（機能・修正など）ごとにコミットを分けます。
+
+## 設計の記録について
+
+コードのコメントにある「設計書」は作者の手元の設計の記録で、このリポジトリには入っていません。

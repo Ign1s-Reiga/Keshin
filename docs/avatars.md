@@ -1,0 +1,82 @@
+# アバターの用意
+
+Keshin のアバターは `.keshin` というファイルです。元のアバターに合わせて、次のどちらかで作ります。
+
+| 元のアバター | 使うもの |
+| --- | --- |
+| VRM（0.x・1.0）、glTF / GLB | [変換ツール](#変換ツールvrmgltf)（コマンドライン） |
+| VRChat のアバター（Unity のプロジェクト） | [Unity アドオン ConvertVRCAtoKeshin](#unity-アドオンvrchat-のアバター) |
+
+できた `.keshin` は、ゲームのフォルダ（`.minecraft` など）の `keshin/avatars/` に置きます。ゲームの中でアバター選択画面（`K` キー）を開くと並びます。
+
+## 利用規約の確認
+
+元のアバターの利用規約で、Minecraft で使ってよいか、ほかの人に見せてよいかを確かめてください。確かめたら、変換のときに「利用規約を確認した」と申告します（変換ツールは `--license-confirmed`、Unity アドオンは画面の申告）。サーバーは初期設定では、申告の無いアバターをほかの人に表示しません（サーバー設定の `requireLicenseConfirmed`）。
+
+変換ツールは、VRM に書いてある利用条件（アバターとして使える人、商用、再配布など）を表示します。
+
+## 変換ツール（VRM・glTF）
+
+.NET 10 SDK が要ります。
+
+```sh
+# VRM（出力は入力と同じ場所の avatar.keshin）
+dotnet run --project converter/Keshin.Cli -- avatar.vrm --license-confirmed
+
+# glTF / GLB は、Humanoid の骨の対応表を渡す
+dotnet run --project converter/Keshin.Cli -- avatar.glb --humanoid humanoid.json --license-confirmed
+```
+
+対応表は、Humanoid の骨の名前（VRM と同じ `hips`・`spine`・`head`・`leftUpperArm` など）から glTF のノードの名前への JSON です。
+
+```json
+{ "hips": "Hips", "spine": "Spine", "head": "Head", "leftUpperArm": "UpperArm_L" }
+```
+
+| オプション | 意味 |
+| --- | --- |
+| `-o`, `--output <出力.keshin>` | 出力先。省くと入力の拡張子を `.keshin` にしたもの |
+| `--humanoid <対応表.json>` | Humanoid の骨の対応表。VRM なら省いてよい |
+| `--springs <springs-unity.json>` | Unity で書いた PhysBone とコライダー（`tools/unity-export`） |
+| `--constraints <constraints-unity.json>` | Unity で書いたコンストレイント（`tools/unity-export`） |
+| `--name <表示名>` | 表示名。省くと VRM の名前、無ければ入力のファイル名 |
+| `--author <作者>` | 作者。省くと VRM の作者 |
+| `--license-confirmed` | 元のアバターの利用規約を確認したと申告する |
+| `--height <m>` | 基準の身長。省くと初期姿勢でのメッシュの高さ |
+| `--jpeg` | テクスチャをすべて JPEG にする（透明度は別の PNG）。省くと PNG |
+| `--over-limits` | 上限を超えても書き出す（受け取る側で上限を上げないと読めない） |
+
+VRM から取り込むものと、取り込まないもの:
+
+- 取り込む: メッシュ、マテリアル、Humanoid の骨、揺れもの（スプリングボーンとコライダー）、利用条件
+- 取り込まない: 表情、コンストレイント、MToon の影のテクスチャと発光のテクスチャ（影は色だけを写す）、内向きのコライダーと平面のコライダー（もとの球とカプセルとして取り込む）
+
+## Unity アドオン（VRChat のアバター）
+
+VRChat の Avatars SDK が入った Unity 2022.3 のプロジェクトで使います。
+
+1. リリースはまだ無いので、`python3 tools/unity-addon/build_package.py` で `build/unity-addon/ConvertVRCAtoKeshin-<版>.unitypackage` を作ります（.NET 10 SDK が要ります）
+2. Unity のプロジェクトに読み込みます。`Assets/ConvertVRCAtoKeshin/` に入ります
+3. メニュー「ConvertVRCAtoKeshin / 書き出し」を開き、アバター・名前・作者・基準の身長・変換シェーダー・利用規約の申告・状態ごとのモーション・書き出し先を選んで書き出します
+
+書き出すもの: メッシュとマテリアル、Humanoid の骨、表情メニューとパラメーター、FX レイヤーのギミック、PhysBone とコライダー、コンストレイント、lilToon のマテリアルを変換したシェーダー（選んだとき）、状態（立つ・歩く・走る・しゃがむ・跳ぶ・落ちる・座る）ごとの代表のモーション。
+
+## ギミックで再生しないもの
+
+- サブステートマシンの入口遷移、2 次元のブレンドツリー、遷移の割り込み、レイヤーのマスクと加算合成
+- トリガー型のパラメーター（真偽値として扱う）
+- Base・Gesture・Action レイヤー（体の動きは Mod のモーション。状態ごとの代表のモーションは取り込める）
+- 状態のモーションの、向きや速さでの混ぜ合わせ（ブレンドツリー）と左右の反転
+- パーティクルと音
+
+## 上限
+
+サーバーが決めた上限を超えるアバターは、ほかの人の画面に表示されません（サーバーは中身を見ないので、受け取った側が確かめます）。初期値は次のとおりで、[サーバー設定](configuration.md#サーバー設定) の `limits` で変えられます。
+
+| 項目 | 初期値 |
+| --- | --- |
+| ファイルの大きさ | 100 MiB |
+| ポリゴン（ギミックで出す衣装も含む） | 70,000 |
+| メッシュ・マテリアル・テクスチャ | それぞれ 512 |
+| テクスチャを展開したときのメモリ | 256 MiB |
+| 揺れもの・コライダー | 512・256 |
