@@ -4,6 +4,8 @@ import net.reiga7953.keshin.format.KeshinLimits
 import net.reiga7953.keshin.mod.KeshinMod
 import net.reiga7953.keshin.net.ChunkSplitter
 import net.reiga7953.keshin.p2p.AvatarManifest
+import net.reiga7953.keshin.pen.PenBoard
+import net.reiga7953.keshin.pen.PenRules
 import net.minecraft.network.FriendlyByteBuf
 import net.minecraft.network.codec.StreamCodec
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload
@@ -644,6 +646,125 @@ class StickerDataS2C(val avif: String, val totalBytes: Int, val index: Int, val 
         val CODEC = codec<StickerDataS2C>(
             { b, p -> b.writeUtf(p.avif, HASH_LEN); b.writeVarInt(p.totalBytes); b.writeVarInt(p.index); b.writeVarInt(p.total); b.writeByteArray(p.data) },
             { b -> StickerDataS2C(b.readUtf(HASH_LEN), b.readVarInt(), b.readVarInt(), b.readVarInt(), b.readByteArray(MAX_CHUNK)) },
+        )
+    }
+}
+
+// ---------------------------------------------------------------------- ペン
+
+/*
+ * ペンの流れ（設計書「追加アイテムとレシピ」）。点はクライアントが打ち、サーバーが確かめて同じディメンションの人へ配る。
+ *
+ *   描く人                              サーバー                                   同じディメンションの人
+ *   PenDrawC2S(番号, 始めか, 点)     ─▶ 始めなら、持っているペンの色と体の大きさに合わせた太さで線を始める。点を足す
+ *                                      PenPointsS2C(描いた人, 番号, 色, 太さ, 最初の点, 何番の点から, 点) ─▶（描いた人には送らない）
+ *   PenEraseC2S(消しゴムの点)        ─▶ 触れた線を消す
+ *                                      PenRemoveS2C(線)                            ─▶（描いた人にも）
+ *
+ * 入ったときは PenRulesS2C（使えるか）を送る。入ったとき・ディメンションを移ったとき・生き返ったときは、
+ * そのディメンションの線を PenPointsS2C でまとめて送る（自分の線も）。
+ * 受けられない点が来たら、その線を消して PenRemoveS2C を送る。上限で点の一部しか足せなかったときは、描いた人へ線をまるごと送り直す
+ */
+
+/** 1 回に送る、消えた線の数の上限 */
+const val MAX_PEN_REMOVALS_PER_PACKET = 512
+
+private const val MAX_DIMENSION_NAME = 256
+
+private fun FriendlyByteBuf.readPoints(max: Int): DoubleArray {
+    val n = readVarInt()
+    require(n in 0..max) { "too many points: $n" }
+    return DoubleArray(n * 3) { readDouble() }
+}
+
+private fun FriendlyByteBuf.writePoints(points: DoubleArray) {
+    writeVarInt(points.size / 3)
+    for (i in 0 until points.size / 3 * 3) writeDouble(points[i])
+}
+
+/** サーバーがペンを受け付けるか（入ったときに送る） */
+data class PenRulesS2C(val enabled: Boolean) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<PenRulesS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<PenRulesS2C>(KeshinMod.id("pen_rules"))
+        val CODEC = codec<PenRulesS2C>({ b, p -> b.writeBoolean(p.enabled) }, { b -> PenRulesS2C(b.readBoolean()) })
+    }
+}
+
+/** 自分の [stroke] 番の線に点（ワールドの位置を x・y・z の順）を足す。[start] なら線の始まり（最初の点を含む） */
+class PenDrawC2S(val stroke: Int, val start: Boolean, val points: DoubleArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<PenDrawC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<PenDrawC2S>(KeshinMod.id("pen_draw"))
+        val CODEC = codec<PenDrawC2S>(
+            { b, p -> b.writeVarInt(p.stroke); b.writeBoolean(p.start); b.writePoints(p.points) },
+            { b -> PenDrawC2S(b.readVarInt(), b.readBoolean(), b.readPoints(PenRules.MAX_POINTS_PER_PACKET)) },
+        )
+    }
+}
+
+/** 消しゴムで触れた点（ワールドの位置を x・y・z の順） */
+class PenEraseC2S(val points: DoubleArray) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<PenEraseC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<PenEraseC2S>(KeshinMod.id("pen_erase"))
+        val CODEC = codec<PenEraseC2S>({ b, p -> b.writePoints(p.points) }, { b -> PenEraseC2S(b.readPoints(PenRules.MAX_ERASER_POINTS_PER_PACKET)) })
+    }
+}
+
+/**
+ * [owner] の [stroke] 番の線の点。[from] 番からの点を、最初の点 [x]〜[z] からのずれ（x・y・z の順）で持つ。
+ * [from] が 0 なら線をまるごと送り直したもの。[color] は RGB、[width] は太さ（m）
+ */
+class PenPointsS2C(
+    val owner: UUID,
+    val stroke: Int,
+    val dimension: String,
+    val color: Int,
+    val width: Float,
+    val x: Double, val y: Double, val z: Double,
+    val from: Int,
+    val offsets: FloatArray,
+) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<PenPointsS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<PenPointsS2C>(KeshinMod.id("pen_points"))
+        val CODEC = codec<PenPointsS2C>(
+            { b, p ->
+                b.writeUUID(p.owner); b.writeVarInt(p.stroke); b.writeUtf(p.dimension, MAX_DIMENSION_NAME); b.writeInt(p.color); b.writeFloat(p.width)
+                b.writeDouble(p.x); b.writeDouble(p.y); b.writeDouble(p.z)
+                b.writeVarInt(p.from); b.writeVarInt(p.offsets.size / 3)
+                for (i in 0 until p.offsets.size / 3 * 3) b.writeFloat(p.offsets[i])
+            },
+            { b ->
+                val owner = b.readUUID(); val stroke = b.readVarInt(); val dimension = b.readUtf(MAX_DIMENSION_NAME); val color = b.readInt(); val width = b.readFloat()
+                val x = b.readDouble(); val y = b.readDouble(); val z = b.readDouble()
+                val from = b.readVarInt()
+                val n = b.readVarInt()
+                require(from in 0..PenRules.MAX_POINTS_PER_STROKE && n in 0..PenRules.MAX_POINTS_PER_STROKE - from) { "bad pen points: $from + $n" }
+                PenPointsS2C(owner, stroke, dimension, color, width, x, y, z, from, FloatArray(n * 3) { b.readFloat() })
+            },
+        )
+    }
+}
+
+/** 線が消えた */
+class PenRemoveS2C(val strokes: List<PenBoard.Key>) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<PenRemoveS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<PenRemoveS2C>(KeshinMod.id("pen_remove"))
+        val CODEC = codec<PenRemoveS2C>(
+            { b, p -> b.writeVarInt(p.strokes.size); for (k in p.strokes) { b.writeUUID(k.owner); b.writeVarInt(k.id) } },
+            { b ->
+                val n = b.readVarInt()
+                require(n in 0..MAX_PEN_REMOVALS_PER_PACKET) { "too many pen strokes: $n" }
+                PenRemoveS2C(List(n) { PenBoard.Key(b.readUUID(), b.readVarInt()) })
+            },
         )
     }
 }

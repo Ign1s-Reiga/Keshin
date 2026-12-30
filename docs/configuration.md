@@ -55,6 +55,12 @@ NeoForge のサーバー設定（ワールドの `serverconfig/keshin-server.tom
 | `stickers.maxAvifKiB` | `1024` | 変えた AVIF の大きさの上限（KiB） |
 | `stickers.avifencPath` | 空 | AVIF に変える avifenc（libavif）の場所。空なら、サーバーのフォルダの `keshin/bin/libavif-1.4.2/` のものを使う |
 | `stickers.downloadAvifenc` | `true` | avifenc が無いとき、GitHub の libavif v1.4.2 の公式リリースから取ってくる（決め打ちの SHA-256 と照らす） |
+| `pen.allowPen` | `true` | ペンで空中に線を描けるようにする。線は同じディメンションの人に見える |
+| `pen.penLifetimeSeconds` | `600` | 線が消えるまでの時間（秒。最後に点を足してから数える）。0 なら、描いた人が抜けるか消すまで残す |
+| `pen.penMaxPoints` | `20000` | 1 人が同時に持てる線の点の数（点はおよそ 1 cm ごとに打つ）。超えて描くと、その人の古い線から消える |
+| `pen.penEraseOthers` | `true` | 消しゴムで、ほかの人が描いた線も消せるようにする。オフなら自分の線だけを消せる |
+
+線はワールドに保存しません。描いた人がサーバーから抜けると、その人の線は消えます。
 
 ## ゲームのフォルダの中身
 

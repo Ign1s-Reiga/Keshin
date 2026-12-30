@@ -117,6 +117,27 @@ object KeshinConfig {
 
     init { BUILDER.pop() }
 
+    // ------------------------------------------------------------------ ペン
+    init { BUILDER.push("pen") }
+
+    val PEN_ENABLED: ModConfigSpec.BooleanValue = BUILDER
+        .comment("ペンで空中に線を描けるようにする。線は同じディメンションの人に見える")
+        .define("allowPen", true)
+
+    val PEN_LIFETIME_SECONDS: ModConfigSpec.IntValue = BUILDER
+        .comment("線が消えるまでの時間（秒。最後に点を足してから数える）。0 なら、描いた人が抜けるか消すまで残す")
+        .defineInRange("penLifetimeSeconds", 600, 0, 86_400)
+
+    val PEN_MAX_POINTS: ModConfigSpec.IntValue = BUILDER
+        .comment("1 人が同時に持てる線の点の数。超えて描くと、その人の古い線から消える（点はおよそ 1 cm ごとに打つ）")
+        .defineInRange("penMaxPoints", 20_000, 1_000, 200_000)
+
+    val PEN_ERASE_OTHERS: ModConfigSpec.BooleanValue = BUILDER
+        .comment("消しゴムで、ほかの人が描いた線も消せるようにする。オフなら自分の線だけを消せる")
+        .define("penEraseOthers", true)
+
+    init { BUILDER.pop() }
+
     val SPEC: ModConfigSpec = BUILDER.build()
 
     /** 入ったときにクライアントへ知らせる決まり（規約の申告と上限） */
