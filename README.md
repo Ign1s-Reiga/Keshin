@@ -5,7 +5,7 @@
 好きな 3D モデルを自分のアバターにして、Minecraft のマルチプレイで見せ合える NeoForge Mod です。VRChat のアバターなら、表情メニュー・ギミック・揺れもの（PhysBone）ごと持ち込めます。名前は「化身」から来ています。
 
 > [!WARNING]
-> 開発中です。リリースはまだ無く、ソースから組み立てて使います。ゲームの中でまだ確かめていない機能もあります。
+> 開発中です。ゲームの中でまだ確かめていない機能もあります。
 
 ## 特徴
 
@@ -33,7 +33,10 @@
 
 ## 導入
 
-リリースはまだ無いので、ソースから組み立てます。Gradle を動かす JDK があれば、組み立てに使う JDK 25 は自動で用意されます。
+[Releases](https://github.com/Ign1s-Reiga/Keshin/releases) の `keshin-<版>.jar` を、Kotlin for Forge と一緒に、サーバーとクライアントの `mods` フォルダに入れます。
+同じページに、Unity アドオン（`ConvertVRCAtoKeshin-<版>.unitypackage`）と変換ツール（`keshin-cli-<版>-<OS>`。Windows・Linux・macOS 向け。.NET を入れなくても動きます）もあります。
+
+最初のリリースを出すまでは、ソースから組み立てます（リリースのあとも、ソースから組み立てられます）。Gradle を動かす JDK があれば、組み立てに使う JDK 25 は自動で用意されます。
 
 ```sh
 git clone https://github.com/Ign1s-Reiga/Keshin.git
@@ -41,7 +44,7 @@ cd Keshin
 ./gradlew :mod:build
 ```
 
-できた `mod/build/libs/keshin-0.1.0.jar` を、Kotlin for Forge と一緒に、サーバーとクライアントの `mods` フォルダに入れます。
+できた `mod/build/libs/keshin-<版>.jar` を同じように入れます。
 
 ## 使い方
 

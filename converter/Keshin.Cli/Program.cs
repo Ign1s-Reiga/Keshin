@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using Keshin.Format;
 using Keshin.Format.Writing;
 
@@ -25,6 +26,17 @@ public static class Program
 
     public static int Main(string[] args) => Run(args, Console.Out, Console.Error);
 
+    /// <summary>このツールの版（リリースではタグの版。組み立てのときに付くコミットの印は除く）</summary>
+    public static string ToolVersion
+    {
+        get
+        {
+            var v = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+            var plus = v.IndexOf('+');
+            return plus >= 0 ? v.Substring(0, plus) : v;
+        }
+    }
+
     /// <summary>変換する。戻り値は 0 が成功、1 が変換の失敗、2 が引数の誤り</summary>
     public static int Run(string[] args, TextWriter output, TextWriter error)
     {
@@ -41,7 +53,7 @@ public static class Program
         }
         if (o.Help)
         {
-            output.WriteLine($"keshin（.keshin 形式の版 {KeshinFormat.Version}）");
+            output.WriteLine($"keshin {ToolVersion}（.keshin 形式の版 {KeshinFormat.Version}）");
             output.WriteLine(Usage);
             return 0;
         }
