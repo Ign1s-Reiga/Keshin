@@ -6,7 +6,7 @@ namespace Keshin.Cli;
 /// <summary>
 /// VRM の拡張（設計書「CLI の読み込み（glTF・VRM）」）。glTF の JSON から、1.0 は VRMC_vrm と VRMC_materials_mtoon、0.x は VRM を読む。
 /// 取り出すのは Humanoid の骨の対応・名前と作者・利用条件・MToon の影と、揺れもの（スプリングボーン。1.0 は VRMC_springBone）。
-/// 表情・コンストレイントは読まない（<see cref="Skipped"/> に名前だけ残す）
+/// 表情はシェイプキーの組み合わせだけを読む。コンストレイントは読まない（<see cref="Skipped"/> に名前だけ残す）
 /// </summary>
 public sealed class Vrm
 {
@@ -44,6 +44,34 @@ public sealed class Vrm
 
     /// <summary>揺れもののコライダーのグループ（<see cref="SpringColliders"/> の番号）</summary>
     public List<List<int>> SpringColliderGroups { get; } = new List<List<int>>();
+
+    /// <summary>表情（1.0 はプリセットのあとにカスタム、0.x は blendShapeGroups の順）</summary>
+    public List<Expression> Expressions { get; } = new List<Expression>();
+
+    /// <summary>VRM の表情 1 つ。Keshin に入れるのはシェイプキーの組み合わせだけ</summary>
+    public sealed class Expression
+    {
+        public Expression(string name, string preset)
+        {
+            Name = name;
+            Preset = preset;
+        }
+
+        /// <summary>表示する名前</summary>
+        public string Name { get; }
+
+        /// <summary>VRM 1.0 のプリセットの名前（happy など。0.x の joy などは 1.0 の名前に直す）。カスタムは空</summary>
+        public string Preset { get; }
+
+        /// <summary>シェイプキー（glTF のノードの番号、そのメッシュのシェイプキーの番号、重み 0～1）</summary>
+        public List<(int Node, int Morph, float Weight)> Binds { get; } = new List<(int Node, int Morph, float Weight)>();
+
+        /// <summary>この表情の間はまばたきを止める（1.0 の overrideBlink が block）</summary>
+        public bool BlocksBlink { get; set; }
+
+        /// <summary>入れない、色とテクスチャの変化（1.0 の materialColorBinds・textureTransformBinds、0.x の materialValues）の数</summary>
+        public int MaterialBinds { get; set; }
+    }
 
     /// <summary>揺れものの関節の値（VRM 1.0 の joint。既定値は仕様のもの）</summary>
     public sealed class SpringJoint
@@ -150,7 +178,7 @@ public sealed class Vrm
                 $"クレジット表記 {Word(Text(meta, "creditNotation"), CreditNotation)}",
             }.Concat(Text(meta, "otherLicenseUrl") is string other && other.Length > 0 ? new[] { $"その他の条件 {other}" } : Array.Empty<string>()));
         }
-        if (Obj(vrm, "expressions") != null) v.Skipped.Add("表情");
+        if (Obj(vrm, "expressions") is JsonElement expressions) ReadExpressions1(v, expressions);
         if (Obj(ext, "VRMC_springBone") is JsonElement springBone) ReadSprings1(v, springBone);
         if (Used(root, "VRMC_node_constraint")) v.Skipped.Add("コンストレイント");
 
@@ -239,6 +267,66 @@ public sealed class Vrm
         }
     }
 
+    /// <summary>VRM 1.0 のプリセットの表情の、表示する名前</summary>
+    private static readonly Dictionary<string, string> PresetNames = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["happy"] = "Happy",
+        ["angry"] = "Angry",
+        ["sad"] = "Sad",
+        ["relaxed"] = "Relaxed",
+        ["surprised"] = "Surprised",
+        ["aa"] = "Aa",
+        ["ih"] = "Ih",
+        ["ou"] = "Ou",
+        ["ee"] = "Ee",
+        ["oh"] = "Oh",
+        ["blink"] = "Blink",
+        ["blinkLeft"] = "Blink Left",
+        ["blinkRight"] = "Blink Right",
+        ["lookUp"] = "Look Up",
+        ["lookDown"] = "Look Down",
+        ["lookLeft"] = "Look Left",
+        ["lookRight"] = "Look Right",
+        ["neutral"] = "Neutral",
+    };
+
+    /// <summary>VRMC_vrm の expressions（preset と custom）</summary>
+    private static void ReadExpressions1(Vrm v, JsonElement expressions)
+    {
+        void Add(string name, string preset, JsonElement e)
+        {
+            if (e.ValueKind != JsonValueKind.Object) return;
+            var x = new Expression(name, preset);
+            if (e.TryGetProperty("morphTargetBinds", out var binds) && binds.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var b in binds.EnumerateArray())
+                {
+                    if (b.ValueKind == JsonValueKind.Object && Int(b, "node") is int node && Int(b, "index") is int index) x.Binds.Add((node, index, Math.Clamp(Float(b, "weight") ?? 0f, 0f, 1f)));
+                    else v.Warnings.Add($"VRM の表情「{name}」に、ノードかシェイプキーの番号が読めない指定があるので使いません");
+                }
+            }
+            x.MaterialBinds = Count(e, "materialColorBinds") + Count(e, "textureTransformBinds");
+            x.BlocksBlink = Text(e, "overrideBlink") == "block";
+            v.Expressions.Add(x);
+        }
+        if (Obj(expressions, "preset") is JsonElement preset)
+        {
+            foreach (var p in preset.EnumerateObject())
+            {
+                if (PresetNames.TryGetValue(p.Name, out var label)) Add(label, p.Name, p.Value);
+                else Add(p.Name, "", p.Value);
+            }
+        }
+        if (Obj(expressions, "custom") is JsonElement custom)
+        {
+            foreach (var c in custom.EnumerateObject()) Add(c.Name, "", c.Value);
+        }
+    }
+
+    /// <summary>配列の要素の数（配列でなければ 0）</summary>
+    private static int Count(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var a) && a.ValueKind == JsonValueKind.Array ? a.GetArrayLength() : 0;
+
     // ------------------------------------------------------------ VRM 0.x
 
     /// <summary>VRM 0.x の親指は、VRM 1.0 と名前が 1 つずれている</summary>
@@ -287,7 +375,7 @@ public sealed class Vrm
             if (otherPermission is { Length: > 0 }) parts.Add($"その他の条件 {otherPermission}");
             v.License = "VRM 0.x の利用条件: " + string.Join("、", parts);
         }
-        if (Obj(vrm, "blendShapeMaster") is JsonElement blend && blend.TryGetProperty("blendShapeGroups", out var groups) && groups.ValueKind == JsonValueKind.Array && groups.GetArrayLength() > 0) v.Skipped.Add("表情");
+        if (Obj(vrm, "blendShapeMaster") is JsonElement blend && blend.TryGetProperty("blendShapeGroups", out var groups) && groups.ValueKind == JsonValueKind.Array) ReadExpressions0(v, root, groups);
         if (Obj(vrm, "secondaryAnimation") is JsonElement secondary) ReadSprings0(v, secondary);
 
         if (vrm.TryGetProperty("materialProperties", out var props) && props.ValueKind == JsonValueKind.Array)
@@ -325,6 +413,72 @@ public sealed class Vrm
             }
         }
         return v;
+    }
+
+    /// <summary>VRM 0.x の表情のプリセットの名前と、VRM 1.0 のプリセットの名前</summary>
+    private static readonly Dictionary<string, string> Presets0 = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["neutral"] = "neutral",
+        ["a"] = "aa",
+        ["i"] = "ih",
+        ["u"] = "ou",
+        ["e"] = "ee",
+        ["o"] = "oh",
+        ["blink"] = "blink",
+        ["joy"] = "happy",
+        ["angry"] = "angry",
+        ["sorrow"] = "sad",
+        ["fun"] = "relaxed",
+        ["surprised"] = "surprised",
+        ["lookup"] = "lookUp",
+        ["lookdown"] = "lookDown",
+        ["lookleft"] = "lookLeft",
+        ["lookright"] = "lookRight",
+        ["blink_l"] = "blinkLeft",
+        ["blink_r"] = "blinkRight",
+    };
+
+    /// <summary>
+    /// blendShapeMaster の blendShapeGroups。シェイプキーはメッシュの番号で指すので、そのメッシュを持つノードすべてに当てる。重みは 0～100
+    /// </summary>
+    private static void ReadExpressions0(Vrm v, JsonElement root, JsonElement groups)
+    {
+        var nodesOfMesh = new Dictionary<int, List<int>>();
+        if (root.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array)
+        {
+            var i = 0;
+            foreach (var n in nodes.EnumerateArray())
+            {
+                if (n.ValueKind == JsonValueKind.Object && Int(n, "mesh") is int mesh)
+                {
+                    if (!nodesOfMesh.TryGetValue(mesh, out var list)) nodesOfMesh[mesh] = list = new List<int>();
+                    list.Add(i);
+                }
+                i++;
+            }
+        }
+        foreach (var g in groups.EnumerateArray())
+        {
+            if (g.ValueKind != JsonValueKind.Object) continue;
+            var preset = Presets0.TryGetValue((Text(g, "presetName") ?? "").ToLowerInvariant(), out var p) ? p : "";
+            var name = preset.Length > 0 ? PresetNames[preset] : Text(g, "name") is { Length: > 0 } n ? n : $"Expression {v.Expressions.Count}";
+            var x = new Expression(name, preset);
+            if (g.TryGetProperty("binds", out var binds) && binds.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var b in binds.EnumerateArray())
+                {
+                    if (b.ValueKind != JsonValueKind.Object || Int(b, "mesh") is not int mesh || Int(b, "index") is not int index || !nodesOfMesh.TryGetValue(mesh, out var owners))
+                    {
+                        v.Warnings.Add($"VRM の表情「{name}」に、メッシュかシェイプキーの番号が読めない指定があるので使いません");
+                        continue;
+                    }
+                    var weight = Math.Clamp((Float(b, "weight") ?? 0f) / 100f, 0f, 1f);
+                    foreach (var node in owners) x.Binds.Add((node, index, weight));
+                }
+            }
+            x.MaterialBinds = Count(g, "materialValues");
+            v.Expressions.Add(x);
+        }
     }
 
     /// <summary>secondaryAnimation の colliderGroups（ノードと球の並び）と boneGroups（値と根元の骨）。0.x の綴りは stiffiness</summary>
