@@ -21,7 +21,7 @@ namespace Keshin.Unity
     /// PhysBone のコライダーの有効、コンストレイント（Unity と VRChat Constraints）の有効・重み・source の重み。ほかは捨てて種類ごとの数を注意に出す</item>
     /// <item>取り出したクリップで名前が戻っていない部品の欄（<c>script_0x&lt;16 進&gt;_…</c>）は、部品のシリアライズされた欄の道筋の CRC32 と照らし合わせて 1 つだけ合えばその欄とする</item>
     /// <item>状態と遷移は Unity の値をそのまま写す。サブステートマシンの中の状態は 1 列に並べ、入口・出口は行き先の分かれに開く（<see cref="Layer"/>）。
-    /// 正規化した切り替え時間は元の状態の長さを掛けて秒にする</item>
+    /// 正規化した切り替え時間は、割合のまま書く（Mod が遷移を起こしたときの状態の時間で数える）</item>
     /// <item>何も動かさないレイヤー、どのレイヤーにも使われないパラメーターを動かすメニュー項目、空になったサブメニューは消す</item>
     /// <item>寝姿勢（<see cref="K.Poses"/>）: Base レイヤーの遷移のうち、整数の表情のパラメーターが値 N（1〜255）に等しいことを条件にし、
     /// クリップ 1 本の状態へ行くものを集める。行き先が値ごとに分かれていれば、いちばん多くの遷移が行く状態を使う。
@@ -296,14 +296,14 @@ namespace Keshin.Unity
                 };
                 foreach (var t in StateMachineRoutes.Active(s.transitions))
                 {
-                    var kt = Transition(m, t, m.Owners[i], StateLength(s.motion), false);
+                    var kt = Transition(m, t, m.Owners[i], false);
                     if (kt != null) state.Transitions.Add(kt);
                 }
                 k.States.Add(state);
             }
             foreach (var t in StateMachineRoutes.Active(sm.anyStateTransitions))
             {
-                var kt = Transition(m, t, sm, null, true);
+                var kt = Transition(m, t, sm, true);
                 if (kt != null) k.AnyState.Add(kt);
             }
             if (k.States.Count > 0) g.Layers.Add(k);
@@ -311,9 +311,9 @@ namespace Keshin.Unity
 
         /// <summary>
         /// Unity の遷移 1 本。行き先が開いて複数になれば、最後の条件のないものを <see cref="K.Transition.Destination"/> に、ほかを順に分かれにする。
-        /// 正規化した切り替え時間は、元の状態（Any State なら行き先）の長さを掛けて秒にする
+        /// 正規化した切り替え時間は割合のまま書く（<see cref="K.Transition.DurationRelative"/>）
         /// </summary>
-        private K.Transition? Transition(StateMachineRoutes m, AnimatorStateTransition t, AnimatorStateMachine owner, float? sourceLength, bool anyState)
+        private K.Transition? Transition(StateMachineRoutes m, AnimatorStateTransition t, AnimatorStateMachine owner, bool anyState)
         {
             var routes = StateMachineRoutes.UpToUnconditional(m.Follow(t, owner));
             if (routes.Count == 0 || routes[routes.Count - 1].Conditions.Count > 0)
@@ -322,13 +322,13 @@ namespace Keshin.Unity
                 return null;
             }
             var fallback = routes[routes.Count - 1].Destination;
-            var length = sourceLength ?? (fallback >= 0 ? StateLength(m.States[fallback].motion) : 1f);
             var k = new K.Transition
             {
                 Destination = fallback,
                 HasExitTime = t.hasExitTime,
                 ExitTime = t.exitTime,
-                Duration = Mathf.Clamp(t.hasFixedDuration ? t.duration : t.duration * length, 0f, 60f),
+                Duration = Mathf.Clamp(t.duration, 0f, 60f),
+                DurationRelative = !t.hasFixedDuration,
                 Offset = Mathf.Clamp01(t.offset),
                 Interruption = Interruption(t.interruptionSource),
                 OrderedInterruption = t.orderedInterruption,
@@ -388,21 +388,6 @@ namespace Keshin.Unity
             AnimatorConditionMode.Equals => K.ConditionMode.Equal,
             _ => K.ConditionMode.NotEqual,
         };
-
-        /// <summary>状態の長さ（秒）。ブレンドツリーはいちばん長い子</summary>
-        private float Length(UnityEngine.Motion? m) => m switch
-        {
-            AnimationClip c => fx.Clip(c).length,
-            BlendTree b => b.children.Select(ch => Length(ch.motion)).DefaultIfEmpty(0f).Max(),
-            _ => 0f,
-        };
-
-        /// <summary>状態の長さ（秒）。長さ 0 のクリップと、何も流さない状態は 1 秒（Unity と同じ）</summary>
-        private float StateLength(UnityEngine.Motion? m)
-        {
-            var length = Length(m);
-            return length > 0f ? length : 1f;
-        }
 
         private K.Motion? Motion(UnityEngine.Motion? m)
         {

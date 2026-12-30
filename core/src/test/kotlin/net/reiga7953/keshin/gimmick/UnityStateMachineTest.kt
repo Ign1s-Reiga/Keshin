@@ -63,7 +63,8 @@ class UnityStateMachineTest {
     private fun go(
         destination: Int, vararg conditions: Condition, duration: Float = 0f, exitTime: Float? = null, offset: Float = 0f,
         interruption: InterruptionSource = InterruptionSource.NONE, ordered: Boolean = false, toSelf: Boolean = false, branches: List<TransitionBranch> = emptyList(),
-    ) = Transition(destination, conditions.toList(), exitTime != null, exitTime ?: 1f, duration, offset, interruption, ordered, toSelf, branches)
+        relative: Boolean = false,
+    ) = Transition(destination, conditions.toList(), exitTime != null, exitTime ?: 1f, duration, offset, interruption, ordered, toSelf, branches, relative)
 
     private fun branch(destination: Int, vararg conditions: Condition) = TransitionBranch(destination, conditions.toList())
 
@@ -268,7 +269,7 @@ class UnityStateMachineTest {
     @Test
     fun offsetSpeedParameterAndWriteDefaults() {
         // 切り替え時間 0.25 は元の状態（2 秒）に対する割合なので 0.5 秒
-        val a = state("A", clip(2f, false, linear(0, 1f, 1f, 2f)), go(1, cond(0), duration = 0.5f, offset = 0.5f))
+        val a = state("A", clip(2f, false, linear(0, 1f, 1f, 2f)), go(1, cond(0), duration = 0.25f, offset = 0.5f, relative = true))
         val b = state("B", clip(1f, false, linear(0, 2f, 2f, 1f), linear(1, 0f, 1f, 1f)))
         compare("sm12_offset_relative_duration", listOf(bool("b")), layer(listOf(a, b)))
         clips.clear()
@@ -279,6 +280,20 @@ class UnityStateMachineTest {
             state("B", clip(1f, false, linear(1, 1f, 1f, 1f)), go(0, cond(0, ConditionMode.IF_NOT), duration = 0.5f), writeDefaults = false),
         )
         compare("sm14_blend_write_defaults", listOf(bool("b")), layer(wd))
+    }
+
+    @Test
+    fun relativeDurationsCountTheTimeOfTheStateThatStartedThem() {
+        // 切り替え時間 0.5 は A（長さ 1 秒・速さ 2）の時間で数えるので 0.25 秒
+        for (useParam in listOf(false, true)) {
+            clips.clear()
+            val a = if (useParam) state("A", mark(1f), go(1, cond(0), duration = 0.5f, relative = true), speedParam = 1) else state("A", mark(1f), go(1, cond(0), duration = 0.5f, relative = true), speed = 2f)
+            compare("rd01_relative_speed_${if (useParam) "param" else "state"}", listOf(bool("h"), float("sp", 2f)), layer(listOf(a, state("B", mark(1f, 1)))))
+        }
+        // Any State の遷移も、行き先（長さ 2 秒・速さ 4）ではなく、そのときにいた A の時間で数える
+        clips.clear()
+        val states = listOf(state("A", mark(1f)), state("B", clip(2f, false, linear(1, 1f, 1f, 2f)), speed = 4f))
+        compare("rd02_relative_any", listOf(bool("h")), layer(states, any = listOf(go(1, cond(0), duration = 0.5f, relative = true))))
     }
 
     @Test

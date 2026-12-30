@@ -161,7 +161,7 @@ public class GimmickWriterTest
         entry.Conditions.Add(new Condition(1, ConditionMode.Equal, 2f));
         layer.Entry.Add(entry);
         var idle = new AnimState("Idle") { SpeedParameter = -1 };
-        var go = new Transition { Destination = -1, Duration = 0.5f, Offset = 0.25f, Interruption = InterruptionSource.DestinationThenSource, OrderedInterruption = true, CanTransitionToSelf = true };
+        var go = new Transition { Destination = -1, Duration = 0.5f, DurationRelative = true, Offset = 0.25f, Interruption = InterruptionSource.DestinationThenSource, OrderedInterruption = true, CanTransitionToSelf = true };
         go.Conditions.Add(new Condition(0, ConditionMode.If));
         var branch = new TransitionBranch(1);
         branch.Conditions.Add(new Condition(1, ConditionMode.Greater, 0.5f));
@@ -174,7 +174,7 @@ public class GimmickWriterTest
         layer.AnyState.Add(any);
         g.Layers.Add(layer);
         Assert.Equal(
-            """{"parameters":[{"name":"Go","type":"trigger"},{"name":"Level","type":"float","animatorType":"int"}],"layers":[{"name":"FX","entry":[{"destination":1,"conditions":[{"parameter":1,"mode":"equals","threshold":2}]}],"states":[{"name":"Idle","transitions":[{"duration":0.5,"offset":0.25,"interruption":"destinationThenSource","orderedInterruption":true,"conditions":[{"parameter":0,"mode":"if"}],"branches":[{"destination":1,"conditions":[{"parameter":1,"mode":"greater","threshold":0.5}]}]}]},{"name":"S/Run"}],"anyState":[{"destination":0,"canTransitionToSelf":true,"conditions":[{"parameter":0,"mode":"if"}]}]}]}""",
+            """{"parameters":[{"name":"Go","type":"trigger"},{"name":"Level","type":"float","animatorType":"int"}],"layers":[{"name":"FX","entry":[{"destination":1,"conditions":[{"parameter":1,"mode":"equals","threshold":2}]}],"states":[{"name":"Idle","transitions":[{"duration":0.5,"durationRelative":true,"offset":0.25,"interruption":"destinationThenSource","orderedInterruption":true,"conditions":[{"parameter":0,"mode":"if"}],"branches":[{"destination":1,"conditions":[{"parameter":1,"mode":"greater","threshold":0.5}]}]}]},{"name":"S/Run"}],"anyState":[{"destination":0,"canTransitionToSelf":true,"conditions":[{"parameter":0,"mode":"if"}]}]}]}""",
             Encoding.UTF8.GetString(GimmickWriter.Write(a)));
     }
 }

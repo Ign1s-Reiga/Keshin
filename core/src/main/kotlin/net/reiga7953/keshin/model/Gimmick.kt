@@ -155,7 +155,7 @@ class Transition(
     val hasExitTime: Boolean = false,
     /** 状態の長さに対する割合。1 以下なら毎周（正規化した時間が「整数 + この値」を越えるたび）、1 より大きければその時刻を越えたときだけ */
     val exitTime: Float = 1f,
-    /** 切り替えにかける秒数 */
+    /** 切り替えにかける秒数。[durationRelative] なら状態の長さに対する割合 */
     val duration: Float = 0f,
     /** 行き先の状態を始める位置（正規化した時間、0..1） */
     val offset: Float = 0f,
@@ -166,6 +166,11 @@ class Transition(
     val canTransitionToSelf: Boolean = false,
     /** 遷移が起きたときに順に確かめる行き先（サブステートマシンの入口・出口を開いたもの）。どれも合わなければ [destination] */
     val branches: List<TransitionBranch> = emptyList(),
+    /**
+     * [duration] を状態の長さに対する割合にする（Unity の Fixed Duration が OFF）。この遷移を起こしたときの状態（Any State の遷移でも、
+     * そのときにいた状態）の正規化した時間で数えるので、その状態の長さや速さが変わると切り替えの速さも変わる（Unity で確かめた）
+     */
+    val durationRelative: Boolean = false,
 )
 
 /** 状態で流すもの: アニメーション 1 本か、1 次元のブレンドツリー */

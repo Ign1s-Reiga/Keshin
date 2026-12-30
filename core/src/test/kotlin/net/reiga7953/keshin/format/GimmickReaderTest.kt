@@ -8,6 +8,7 @@ import net.reiga7953.keshin.model.ControlType
 import net.reiga7953.keshin.model.Gimmick
 import net.reiga7953.keshin.model.ImmobileType
 import net.reiga7953.keshin.model.Integration
+import net.reiga7953.keshin.model.InterruptionSource
 import net.reiga7953.keshin.model.LimitType
 import net.reiga7953.keshin.model.Motion
 import net.reiga7953.keshin.model.MultiChild
@@ -127,6 +128,41 @@ class GimmickReaderTest {
         assertEquals(1, pose.timeParam)
         assertEquals(pose, poses.at(1))
         assertNull(poses.at(2))
+    }
+
+    @Test
+    fun readsTheStateMachinePlayback() {
+        val keshin = TestKeshin().apply {
+            gimmick.a("parameters") += obj("name" to "Go", "type" to "trigger")
+            gimmick.a("parameters").at(2)["animatorType"] = "float"
+            val face = gimmick.a("layers").at(1)
+            face["entry"] = arr(obj("destination" to 0, "conditions" to arr(obj("parameter" to 3, "mode" to "if"))))
+            face.a("states").at(0)["speedParameter"] = 1
+            face.a("anyState").at(0).apply {
+                this["durationRelative"] = true
+                this["offset"] = 0.25f
+                this["interruption"] = "sourceThenDestination"
+                this["orderedInterruption"] = true
+                this["canTransitionToSelf"] = true
+                this["branches"] = arr(obj("destination" to 0, "conditions" to arr(obj("parameter" to 0, "mode" to "ifNot"))))
+            }
+        }
+        val g = KeshinReader.read(keshin.build()).gimmick
+        assertEquals(ParamType.TRIGGER, g.parameters[3].type)
+        assertEquals(ParamType.FLOAT, g.parameters[2].animatorType)
+        val face = g.layers[1]
+        assertEquals(0, face.entry.single().destination)
+        assertEquals(3, face.entry.single().conditions.single().param)
+        assertEquals(1, face.states[0].speedParam)
+        val any = face.anyStateTransitions.single()
+        assertTrue(any.durationRelative)
+        assertEquals(0.25f, any.offset)
+        assertEquals(InterruptionSource.SOURCE_THEN_DESTINATION, any.interruption)
+        assertTrue(any.orderedInterruption)
+        assertTrue(any.canTransitionToSelf)
+        assertEquals(ConditionMode.IF_NOT, any.branches.single().conditions.single().mode)
+        // 書いていなければ秒
+        assertFalse(g.layers[0].states[0].transitions.single().durationRelative)
     }
 
     @Test
