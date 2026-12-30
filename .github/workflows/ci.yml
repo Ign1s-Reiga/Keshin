@@ -1,0 +1,56 @@
+# プルリクエストと main への push で、core のテスト・Mod の組み立て・変換ツールのテストを走らせる
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gradle:
+    name: core と Mod
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # core は Java 21、Mod は Java 25 で組み立てる（Gradle のツールチェーンがこの 2 つを見つける）
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: |
+            21
+            25
+      - uses: gradle/actions/setup-gradle@v4
+      - name: core のテストと Mod の jar
+        run: ./gradlew :core:test :mod:build --stacktrace
+      - name: テストの結果
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: |
+            core/build/reports/tests/
+            core/build/test-results/
+          if-no-files-found: ignore
+
+  dotnet:
+    name: 変換ツールと Unity アドオン
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: 変換ツールのテスト
+        run: dotnet test converter/Keshin.slnx --nologo
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Unity アドオンの .unitypackage
+        run: python3 tools/unity-addon/build_package.py
