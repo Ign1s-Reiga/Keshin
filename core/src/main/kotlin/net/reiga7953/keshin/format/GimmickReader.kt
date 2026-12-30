@@ -1,5 +1,6 @@
 package net.reiga7953.keshin.format
 
+import net.reiga7953.keshin.model.AdditiveReference
 import net.reiga7953.keshin.model.AnimClip
 import net.reiga7953.keshin.model.AnimLayer
 import net.reiga7953.keshin.model.AnimState
@@ -146,6 +147,7 @@ private class GimmickParser(
         c.float("length", 0f..3600f),
         c.bool("loop", false),
         c.arrayOrNull("tracks")?.limit(limits.maxTracksPerClip, "曲線")?.objects()?.map { readTrack(it) } ?: emptyList(),
+        c.objOrNull("additiveReference")?.let { r -> AdditiveReference(r.index("clip", clipCount, "アニメーション"), r.float("time", 0f..3600f)) },
     )
 
     private fun meshOf(t: JsonObject, node: Int, why: String): Mesh {
@@ -260,6 +262,8 @@ private class GimmickParser(
             states,
             readTransitions(l.arrayOrNull("anyState"), stateCount, anyState = true),
             readBranches(l.arrayOrNull("entry"), stateCount, allowExit = false),
+            (l.choiceOrNull("blending", BLENDINGS) ?: false),
+            l.arrayOrNull("mask")?.let { arr -> arr.namedRefs(glb.nodeNames, "ノード").also { it.requireDistinct(arr.path, "ノード") } },
         )
     }
 
@@ -381,6 +385,8 @@ private class GimmickParser(
 
     private companion object {
         val PARAM_TYPES = mapOf("bool" to ParamType.BOOL, "int" to ParamType.INT, "float" to ParamType.FLOAT, "trigger" to ParamType.TRIGGER)
+        /** レイヤーの重ね方。加算なら true */
+        val BLENDINGS = mapOf("override" to false, "additive" to true)
         val BLENDS = mapOf(
             "simpleDirectional" to BlendType.SIMPLE_DIRECTIONAL_2D, "freeformDirectional" to BlendType.FREEFORM_DIRECTIONAL_2D, "freeformCartesian" to BlendType.FREEFORM_CARTESIAN_2D,
         )

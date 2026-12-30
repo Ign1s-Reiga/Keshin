@@ -136,7 +136,17 @@ class Track(val kind: TrackKind, val target: Int, val component: Int, val keys: 
     val keyCount: Int get() = keys.size / 4
 }
 
-class AnimClip(val name: String, val length: Float, val loop: Boolean, val tracks: List<Track>)
+class AnimClip(
+    val name: String,
+    val length: Float,
+    val loop: Boolean,
+    val tracks: List<Track>,
+    /** 加算のレイヤーで差を取る基準（Unity の Additive Reference Pose）。null ならこのアニメーションの最初のフレーム */
+    val additiveReference: AdditiveReference? = null,
+)
+
+/** 加算の基準: アニメーション [clip] の時刻 [time]（秒）の値。基準のアニメーションが動かさない値の基準は 0（Unity で確かめた） */
+class AdditiveReference(val clip: Int, val time: Float)
 
 enum class ConditionMode { IF, IF_NOT, GREATER, LESS, EQUALS, NOT_EQUAL }
 
@@ -228,6 +238,13 @@ class AnimLayer(
     val anyStateTransitions: List<Transition> = emptyList(),
     /** 入口の遷移（出口へ行ったあとに順に確かめる。どれも合わなければ [defaultState]）。始めたときには確かめない（Unity と同じ） */
     val entry: List<TransitionBranch> = emptyList(),
+    /**
+     * 加算のレイヤー。下のレイヤーの値に、アニメーションの基準からの差を重みの分だけ足す（マテリアルの差し替えのように混ぜられない値は置き換える。
+     * 回転は再生しない）
+     */
+    val additive: Boolean = false,
+    /** 位置・回転・拡縮の曲線を効かせるノード（Unity の Avatar Mask）。null なら全部。ほかの曲線には効かない */
+    val mask: IntArray? = null,
 )
 
 enum class ControlType { BUTTON, TOGGLE, SUBMENU, TWO_AXIS, FOUR_AXIS, RADIAL }

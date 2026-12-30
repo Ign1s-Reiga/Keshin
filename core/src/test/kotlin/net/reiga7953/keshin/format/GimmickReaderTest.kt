@@ -228,6 +228,32 @@ class GimmickReaderTest {
     }
 
     @Test
+    fun readsAdditiveLayersMasksAndReferences() {
+        val keshin = TestKeshin().apply {
+            gimmick.a("layers").at(1)["blending"] = "additive"
+            gimmick.a("layers").at(1)["mask"] = arr("4-Head", "0-Hat")
+            gimmick.a("clips").at(2)["additiveReference"] = obj("clip" to 1, "time" to 0.5f)
+        }
+        val g = KeshinReader.read(keshin.build()).gimmick
+        assertTrue(g.layers[1].additive)
+        assertContentEquals(intArrayOf(4, 0), g.layers[1].mask)
+        assertFalse(g.layers[0].additive)
+        assertNull(g.layers[0].mask)
+        assertEquals(1, g.clips[2].additiveReference!!.clip)
+        assertEquals(0.5f, g.clips[2].additiveReference!!.time)
+        assertNull(g.clips[0].additiveReference)
+    }
+
+    @Test
+    fun rejectsBrokenAdditiveLayersMasksAndReferences() {
+        assertRejects("blending の値 \"multiply\" は使えません") { gimmick.a("layers").at(1)["blending"] = "multiply" }
+        assertRejects("mask に同じノード（0 番）が 2 回あります") { gimmick.a("layers").at(1)["mask"] = arr("0-Hat", "0-Hat") }
+        assertRejects("の名前が、ノード 4 番の名前 \"Head\" と合いません") { gimmick.a("layers").at(1)["mask"] = arr("4-Neck") }
+        assertRejects("additiveReference.clip の番号 9 が範囲外です") { gimmick.a("clips").at(2)["additiveReference"] = obj("clip" to 9, "time" to 0) }
+        assertRejects("additiveReference.time が範囲外です") { gimmick.a("clips").at(2)["additiveReference"] = obj("clip" to 1, "time" to -1) }
+    }
+
+    @Test
     fun rejectsBrokenTracks() {
         assertRejects("番号が範囲外です（ノード は 18 個）") { track(0)["node"] = "99-Hat" }
         assertRejects("の名前が、ノード 0 番の名前 \"Hat\" と合いません") { track(0)["node"] = "0-Cap" }

@@ -75,6 +75,7 @@ namespace Keshin.Format.Writing
                 var o = new JsonObject { { "name", c.Name }, { "length", c.Length } };
                 if (c.Loop) o.Add("loop", true);
                 AddList(o, "tracks", c.Tracks, Track);
+                if (c.AdditiveReference != null) o.Add("additiveReference", new JsonObject { { "clip", c.AdditiveReference.Clip }, { "time", c.AdditiveReference.Time } });
                 return o;
             }
 
@@ -124,6 +125,13 @@ namespace Keshin.Format.Writing
             {
                 var o = new JsonObject { { "name", l.Name } };
                 if (l.Weight != 1f) o.Add("weight", l.Weight);
+                if (l.Blending == LayerBlending.Additive) o.Add("blending", "additive");
+                if (l.Mask != null)
+                {
+                    var mask = new List<object?>(l.Mask.Count);
+                    foreach (var node in l.Mask) mask.Add(Refs.Node(a, node));
+                    o.Add("mask", mask);
+                }
                 // 状態のないレイヤーには書かない
                 if (l.States.Count > 0 && l.DefaultState != 0) o.Add("defaultState", l.DefaultState);
                 AddList(o, "entry", l.Entry, Branch);
