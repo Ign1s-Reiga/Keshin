@@ -191,21 +191,49 @@ public class VrmImportTest
         Close(0.55f, k.ShadeBorder);
         Close(0.1f, k.ShadeBlur);
         Close(1f, k.ShadeStrength);
+        // 影のテクスチャが基本のテクスチャと同じなら、影の側のテクスチャは要らない
+        Assert.Equal(-1, k.ShadeImage);
         Assert.DoesNotContain(warnings, w => w.Contains("MToon"));
     }
 
+    /// <summary>MToon の影のテクスチャが無ければ白なので、影の側は 1×1 の白い画像にする（基本のテクスチャの模様を影に出さない）</summary>
     [Fact]
-    public void MToonWithoutTheBaseTextureAsItsShadeTextureIsWarned()
+    public void MToonWithoutAShadeTextureShadesWithWhite()
     {
         var mtoon = new JsonObject { ["specVersion"] = "1.0", ["shadeColorFactor"] = TestGltf.Numbers(0.9f, 0.9f, 0.9f), ["shadingShiftFactor"] = 0.5f };
         var (a, warnings) = Import(WithMToon1(mtoon, new[] { 0.6f, 0.6f, 0.6f, 1f }));
         // 影が基本の色より明るければ、基本の色と同じまで
         Close(Vector3.One, a.Materials[0].ShadeColor!.Value);
         Assert.Contains(warnings, w => w.Contains("MToon の影の色が基本の色より明るい"));
-        Assert.Contains(warnings, w => w.Contains("MToon の影のテクスチャは使いません"));
+        Assert.DoesNotContain(warnings, w => w.Contains("影のテクスチャ"));
+        var white = a.Images[a.Materials[0].ShadeImage];
+        Assert.Equal((1, 1), (white.Width, white.Height));
+        Assert.Equal(ImageFormat.Png, white.Format);
         // 既定の toony 0.9 と shift 0.5 で 0.2～0.3
         Close(0.25f, a.Materials[0].ShadeBorder);
         Close(0.1f, a.Materials[0].ShadeBlur);
+    }
+
+    /// <summary>MToon の影のテクスチャが基本のテクスチャと違えば、影の側のテクスチャとして、そのサンプラーと一緒に持たせる</summary>
+    [Fact]
+    public void MToonKeepsItsOwnShadeTexture()
+    {
+        var mtoon = new JsonObject
+        {
+            ["specVersion"] = "1.0",
+            ["shadeColorFactor"] = TestGltf.Numbers(0.3f, 0.3f, 0.3f),
+            ["shadeMultiplyTexture"] = new JsonObject { ["index"] = 1 },
+        };
+        var g = WithMToon1(mtoon, new[] { 0.6f, 0.6f, 0.6f, 1f });
+        g.Json["samplers"] = new JsonArray(new JsonObject { ["magFilter"] = 9728, ["minFilter"] = 9728 });
+        ((JsonArray)g.Json["textures"]!).Add(new JsonObject { ["source"] = g.Image(TestImages.Png(2, 2), "image/png"), ["sampler"] = 0 });
+        var (a, warnings) = Import(g);
+        var k = a.Materials[0];
+        Assert.Equal(1, k.ShadeImage);
+        Assert.Equal((2, 2), (a.Images[1].Width, a.Images[1].Height));
+        Assert.Equal(new Sampler(9728, 9728, Sampler.Repeat, Sampler.Repeat), k.ShadeSampler);
+        Close(new Vector3(0.5f, 0.5f, 0.5f), k.ShadeColor!.Value);
+        Assert.DoesNotContain(warnings, w => w.Contains("影のテクスチャ"));
     }
 
     /// <summary>

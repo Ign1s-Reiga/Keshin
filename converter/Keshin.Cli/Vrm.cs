@@ -146,12 +146,13 @@ public sealed class Vrm
     /// </summary>
     public sealed class Shade
     {
-        public Shade(Vector3 color, float lo, float hi, int image)
+        public Shade(Vector3 color, float lo, float hi, int image, int texture = -1)
         {
             Color = color;
             Border = Math.Clamp((lo + hi) / 2f, 0f, 1f);
             Blur = Math.Clamp(hi - lo, 0f, 1f);
             Image = image;
+            Texture = image >= 0 ? texture : -1;
             OutOfRange = lo < 0f || hi > 1f;
         }
 
@@ -163,6 +164,9 @@ public sealed class Vrm
 
         /// <summary>影のテクスチャの画像（glTF の images の番号）。無ければ -1</summary>
         public int Image { get; }
+
+        /// <summary>影のテクスチャ（glTF の textures の番号。サンプラーを読むのに使う）。無ければ -1</summary>
+        public int Texture { get; }
 
         /// <summary>影から光へ変わる範囲が 0～1 をはみ出していて、Keshin では端（真裏か真正面の近く）の明るさが少し違う</summary>
         public bool OutOfRange { get; }
@@ -222,9 +226,10 @@ public sealed class Vrm
                     var color = Vector(mtoon, "shadeColorFactor") ?? Vector3.Zero;
                     var shift = Float(mtoon, "shadingShiftFactor") ?? 0f;
                     var toony = Float(mtoon, "shadingToonyFactor") ?? 0.9f;
-                    var image = Obj(mtoon, "shadeMultiplyTexture") is JsonElement t && Int(t, "index") is int texture ? ImageOf(root, texture) : -1;
+                    var texture = Obj(mtoon, "shadeMultiplyTexture") is JsonElement t && Int(t, "index") is int index ? index : -1;
+                    var image = texture >= 0 ? ImageOf(root, texture) : -1;
                     // shading = linearstep(−1 + toony, 1 − toony, dot(N, L) + shift) を、v = dot(N, L) × 0.5 + 0.5 の上の範囲にする
-                    v.MToon[m] = new Shade(color, (toony - shift) / 2f, 1f - (toony + shift) / 2f, image);
+                    v.MToon[m] = new Shade(color, (toony - shift) / 2f, 1f - (toony + shift) / 2f, image, texture);
                 }
                 m++;
             }
@@ -476,10 +481,11 @@ public sealed class Vrm
                 color = new Vector3(SrgbToLinear(color.X), SrgbToLinear(color.Y), SrgbToLinear(color.Z));
                 var shift = (floats is JsonElement fs ? Float(fs, "_ShadeShift") : null) ?? 0f;
                 var toony = (floats is JsonElement ft ? Float(ft, "_ShadeToony") : null) ?? 0.9f;
-                var image = textures is JsonElement ts && Int(ts, "_ShadeTexture") is int texture ? ImageOf(root, texture) : -1;
+                var texture = textures is JsonElement ts && Int(ts, "_ShadeTexture") is int shadeIndex ? shadeIndex : -1;
+                var image = texture >= 0 ? ImageOf(root, texture) : -1;
                 // lightIntensity = saturate((dot(N, L) − shift) / (lerp(1, shift, toony) − shift)) を、v = dot(N, L) × 0.5 + 0.5 の上の範囲にする
                 var high = 1f + (shift - 1f) * toony;
-                v.MToon[m] = new Shade(color, (shift + 1f) / 2f, (high + 1f) / 2f, image);
+                v.MToon[m] = new Shade(color, (shift + 1f) / 2f, (high + 1f) / 2f, image, texture);
             }
         }
         return v;
