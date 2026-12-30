@@ -506,6 +506,11 @@ namespace Keshin.Format.Writing
                 Range($"{what}の長さ（秒）", c.Length, 0f, 3600f);
                 Count($"{what}の曲線", c.Tracks.Count, l.MaxTracksPerClip, "本");
                 for (var t = 0; t < c.Tracks.Count; t++) Track($"{what}の曲線 {t} 番", c.Tracks[t]);
+                if (c.AdditiveReference != null)
+                {
+                    Index($"{what}の加算の基準のアニメーション", c.AdditiveReference.Clip, a.Gimmick.Clips.Count, "アニメーション");
+                    Range($"{what}の加算の基準の時刻（秒）", c.AdditiveReference.Time, 0f, 3600f);
+                }
             }
 
             private void Track(string what, Track t)
@@ -618,6 +623,11 @@ namespace Keshin.Format.Writing
                 var what = $"レイヤー {Label(index, layer.Name ?? "")}";
                 Text($"レイヤー {index} 番の名前", layer.Name, false);
                 Range($"{what}の重み", layer.Weight, 0f, 1f);
+                if (layer.Mask != null)
+                {
+                    for (var i = 0; i < layer.Mask.Count; i++) Index($"{what}のマスクの {i} 番目", layer.Mask[i], a.Nodes.Count, "ノード");
+                    Distinct($"{what}のマスク", layer.Mask, "ノード");
+                }
                 Count($"{what}の状態", layer.States.Count, l.MaxStatesPerLayer, "個");
                 if (layer.States.Count > 0) Index($"{what}の最初の状態", layer.DefaultState, layer.States.Count, "状態");
                 Count($"{what}の入口の遷移", layer.Entry.Count, l.MaxTransitions, "個");

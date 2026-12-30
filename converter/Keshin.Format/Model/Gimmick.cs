@@ -131,6 +131,37 @@ namespace Keshin.Format.Model
 
         public bool Loop { get; set; }
         public List<Track> Tracks { get; } = new List<Track>();
+
+        /// <summary>加算のレイヤーで差を取る基準（Unity の Additive Reference Pose）。null ならこのアニメーションの最初のフレーム</summary>
+        public AdditiveReference? AdditiveReference { get; set; }
+    }
+
+    /// <summary>
+    /// 加算の基準: アニメーション <see cref="Clip"/> の時刻 <see cref="Time"/>（秒）の値。基準のアニメーションが動かさない値の基準は 0（Unity で確かめた）
+    /// </summary>
+    public sealed class AdditiveReference
+    {
+        public AdditiveReference(int clip, float time)
+        {
+            Clip = clip;
+            Time = time;
+        }
+
+        public int Clip { get; set; }
+        public float Time { get; set; }
+    }
+
+    /// <summary>レイヤーの重ね方（Unity の Blending）</summary>
+    public enum LayerBlending
+    {
+        /// <summary>下のレイヤーの値を重みの分だけ置き換える</summary>
+        Override,
+
+        /// <summary>
+        /// 下のレイヤーの値に、アニメーションの基準（<see cref="AnimClip.AdditiveReference"/>）からの差を重みの分だけ足す。
+        /// マテリアルの差し替えのように混ぜられない値は置き換える。回転は再生しない
+        /// </summary>
+        Additive,
     }
 
     /// <summary>曲線が何を動かすか</summary>
@@ -240,6 +271,14 @@ namespace Keshin.Format.Model
 
         /// <summary>0～1</summary>
         public float Weight { get; set; } = 1f;
+
+        public LayerBlending Blending { get; set; } = LayerBlending.Override;
+
+        /// <summary>
+        /// 位置・回転・拡縮の曲線を効かせるノード（Unity の Avatar Mask で有効な Transform）。null なら全部。
+        /// ほかの曲線（表示・シェイプキーなど）には効かない（Unity で確かめた）
+        /// </summary>
+        public List<int>? Mask { get; set; }
 
         /// <summary>最初の状態。状態がなければ使わない</summary>
         public int DefaultState { get; set; }

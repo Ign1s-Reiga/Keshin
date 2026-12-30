@@ -367,6 +367,15 @@ public class KeshinValidatorTest
     }
 
     [Fact]
+    public void ChecksMasksAndAdditiveReferences()
+    {
+        Rejects("レイヤー 0 番「Hat」のマスクの 0 番目の番号 99 が範囲外です", a => a.Gimmick.Layers[0].Mask = new List<int> { 99 });
+        Rejects("レイヤー 0 番「Hat」のマスクに同じノード（1 番）が 2 回あります", a => a.Gimmick.Layers[0].Mask = new List<int> { 1, 1 });
+        Rejects("アニメーション 0 番「HatOn」の加算の基準のアニメーションの番号 9 が範囲外です（アニメーションは 3 個）", a => a.Gimmick.Clips[0].AdditiveReference = new AdditiveReference(9, 0f));
+        Rejects("アニメーション 0 番「HatOn」の加算の基準の時刻（秒） -1 が範囲外です（0～3600）", a => a.Gimmick.Clips[0].AdditiveReference = new AdditiveReference(1, -1f));
+    }
+
+    [Fact]
     public void ChecksSprings()
     {
         Rejects("コライダー 1 番「Floor」は平面なので global にできません", a => a.Springs.Colliders[1].Global = true);

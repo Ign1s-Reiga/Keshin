@@ -202,4 +202,19 @@ public class GimmickWriterTest
             """{"parameters":[{"name":"X","type":"float"},{"name":"Y","type":"float"}],"layers":[{"name":"FX","states":[{"name":"Tree","motion":{"type":"direct","normalized":true,"children":[{"parameter":0,"clip":0,"timeScale":2},{"parameter":1,"motion":{"type":"blend2d","blend":"freeformCartesian","parameter":0,"parameterY":1,"children":[{"position":[0,0],"clip":0},{"position":[1,0.5],"clip":0,"cycleOffset":0.25}]}},{"parameter":0,"motion":{"type":"blend1d","parameter":1,"children":[{"threshold":-1,"clip":0}]}}]}}]}]}""",
             Encoding.UTF8.GetString(GimmickWriter.Write(a)));
     }
+
+    /// <summary>加算のレイヤー・マスク・加算の基準</summary>
+    [Fact]
+    public void WritesMasksAdditiveLayersAndReferences()
+    {
+        var a = TestAvatars.TwoBone();
+        var g = a.Gimmick;
+        g.Clips.Add(new AnimClip("Pose", 1f) { AdditiveReference = new AdditiveReference(1, 0.5f) });
+        g.Clips.Add(new AnimClip("Ref", 1f));
+        g.Layers.Add(new AnimLayer("Add") { Blending = LayerBlending.Additive, Mask = new List<int> { 2, 1 } });
+        g.Layers.Add(new AnimLayer("None") { Mask = new List<int>() });
+        Assert.Equal(
+            """{"clips":[{"name":"Pose","length":1,"additiveReference":{"clip":1,"time":0.5}},{"name":"Ref","length":1}],"layers":[{"name":"Add","blending":"additive","mask":["2-plate","1-tip"]},{"name":"None","mask":[]}]}""",
+            Encoding.UTF8.GetString(GimmickWriter.Write(a)));
+    }
 }
