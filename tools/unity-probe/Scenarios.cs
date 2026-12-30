@@ -15,6 +15,7 @@ public static partial class Scenarios
         foreach (var s in BlendTrees()) yield return s;
         foreach (var s in BlendTrees2()) yield return s;
         foreach (var s in Layers()) yield return s;
+        foreach (var s in Layers2()) yield return s;
         foreach (var s in Discrete()) yield return s;
     }
 

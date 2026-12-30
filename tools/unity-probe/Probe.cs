@@ -55,6 +55,9 @@ public static class Probe
         /// <summary>prop に MeshRenderer を付け、材質の 0 番を記録する</summary>
         public bool Renderers;
 
+        /// <summary>prop の回転（クォータニオン、q）と拡縮の x（s）も記録する</summary>
+        public bool Transforms;
+
         /// <summary>ProbeValues.v の最初の値（prop ごと。無ければ 0）</summary>
         public float[] Defaults = new float[0];
         public readonly List<(int Frame, string Param, float Value)> Events = new List<(int, string, float)>();
@@ -89,7 +92,10 @@ public static class Probe
     public static AnimationClip Clip(string name, float length, bool loop, params (int Prop, float From, float To)[] curves) =>
         Curves(name, length, loop, curves.Select(c => (c.Prop, 'v', c.From, c.To)).ToArray());
 
-    /// <summary>kind は 'v'（ProbeValues.v）・'x'（Transform の位置 x）・'a'（GameObject の表示）・'e'（ProbeValues の有効）</summary>
+    /// <summary>
+    /// kind は 'v'（ProbeValues.v）・'x'（Transform の位置 x）・'a'（GameObject の表示）・'e'（ProbeValues の有効）・
+    /// 'X'・'Y'・'Z'（Transform のオイラー角、度）・'S'（Transform の拡縮 x）
+    /// </summary>
     public static AnimationClip Curves(string name, float length, bool loop, params (int Prop, char Kind, float From, float To)[] curves)
     {
         var clip = new AnimationClip { name = name };
@@ -101,6 +107,10 @@ public static class Probe
                 'x' => EditorCurveBinding.FloatCurve($"P{prop}", typeof(Transform), "m_LocalPosition.x"),
                 'a' => EditorCurveBinding.FloatCurve($"P{prop}", typeof(GameObject), "m_IsActive"),
                 'e' => EditorCurveBinding.FloatCurve($"P{prop}", typeof(ProbeValues), "m_Enabled"),
+                'X' => EditorCurveBinding.FloatCurve($"P{prop}", typeof(Transform), "localEulerAnglesRaw.x"),
+                'Y' => EditorCurveBinding.FloatCurve($"P{prop}", typeof(Transform), "localEulerAnglesRaw.y"),
+                'Z' => EditorCurveBinding.FloatCurve($"P{prop}", typeof(Transform), "localEulerAnglesRaw.z"),
+                'S' => EditorCurveBinding.FloatCurve($"P{prop}", typeof(Transform), "m_LocalScale.x"),
                 _ => EditorCurveBinding.FloatCurve($"P{prop}", typeof(ProbeValues), "v"),
             };
             AnimationUtility.SetEditorCurve(clip, binding, curve);
@@ -224,6 +234,11 @@ public static class Probe
             sb.Append(",\"x\":[").Append(string.Join(",", props.Select(p => F(p.transform.localPosition.x)))).Append("]");
             sb.Append(",\"a\":[").Append(string.Join(",", props.Select(p => p.gameObject.activeSelf ? "1" : "0"))).Append("]");
             sb.Append(",\"e\":[").Append(string.Join(",", props.Select(p => p.enabled ? "1" : "0"))).Append("]");
+            if (s.Transforms)
+            {
+                sb.Append(",\"q\":[").Append(string.Join(",", props.Select(p => { var q = p.transform.localRotation; return $"[{F(q.x)},{F(q.y)},{F(q.z)},{F(q.w)}]"; }))).Append("]");
+                sb.Append(",\"s\":[").Append(string.Join(",", props.Select(p => F(p.transform.localScale.x)))).Append("]");
+            }
             if (s.Renderers) sb.Append(",\"m\":[").Append(string.Join(",", props.Select(p => Q(p.GetComponent<MeshRenderer>().sharedMaterial is Material m ? m.name : "")))).Append("]");
             sb.Append(",\"p\":[");
             for (var k = 0; k < parameters.Length; k++)
