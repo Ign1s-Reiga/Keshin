@@ -7,7 +7,8 @@ Unity アドオン ConvertVRCAtoKeshin（converter/Keshin.Unity）を .unitypack
 .meta の GUID はリポジトリのものをそのまま使う。いちばん上のフォルダだけは .meta が無いので、GUID をここで決めている。
 ファイルの時刻はリポジトリのファイルの時刻をそのまま入れる。Unity は読み込んだファイルにこの時刻を付け、時刻が前と同じファイルは変わっていないと見なして
 読み込み直さない（コンパイルもし直さない）ので、時刻は固定しない。
-出力は build/unity-addon/ConvertVRCAtoKeshin-<版>.unitypackage。確かめるときは Unity を -importPackage <ファイル> で起動して入れる。
+出力は build/unity-addon/ConvertVRCAtoKeshin-<版>.unitypackage。版は package.json のものか、--version で渡したもの（リリースではタグの版を渡す）。
+確かめるときは Unity を -importPackage <ファイル> で起動して入れる。
 """
 import argparse
 import gzip
@@ -108,12 +109,13 @@ def write_unitypackage(path: Path, items: list[Item]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.parse_args()
+    parser.add_argument("--version", help="ファイルの名前に付ける版（省くと package.json の版）")
+    args = parser.parse_args()
 
     build_dll()
     manifest = json.loads((ADDON / "package.json").read_text(encoding="utf-8"))
     items = entries()
-    path = OUT / f"{manifest['displayName']}-{manifest['version']}.unitypackage"
+    path = OUT / f"{manifest['displayName']}-{args.version or manifest['version']}.unitypackage"
     write_unitypackage(path, items)
     print(f"unitypackage: {path}（{len(items)} 件）")
     print(f"sha256: {hashlib.sha256(path.read_bytes()).hexdigest()}")
