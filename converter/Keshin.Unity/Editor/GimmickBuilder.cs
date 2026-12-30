@@ -271,11 +271,17 @@ namespace Keshin.Unity
             }
             var sm = layer.stateMachine;
             if (sm == null) return;
-            if (layer.blendingMode == AnimatorLayerBlendingMode.Additive) Drop("加算のレイヤー（上書きとして扱う）");
+            var additive = layer.blendingMode == AnimatorLayerBlendingMode.Additive;
             var m = new StateMachineRoutes(sm, why => Drop(why));
             if (m.SubAnyStates > 0) Drop("サブステートマシンの Any State の遷移（Unity でも使われない）", m.SubAnyStates);
             // Unity は最初のレイヤーの重みを常に 1 として扱う
-            var k = new K.AnimLayer(layer.name) { Weight = index == 0 ? 1f : Mathf.Clamp01(layer.defaultWeight), DefaultState = Math.Max(0, m.States.IndexOf(sm.defaultState)) };
+            var k = new K.AnimLayer(layer.name)
+            {
+                Weight = index == 0 ? 1f : Mathf.Clamp01(layer.defaultWeight),
+                DefaultState = Math.Max(0, m.States.IndexOf(sm.defaultState)),
+                Blending = additive ? K.LayerBlending.Additive : K.LayerBlending.Override,
+                Mask = Mask(layer.avatarMask),
+            };
             foreach (var r in StateMachineRoutes.UpToUnconditional(m.Enter(sm, withDefault: false)))
             {
                 var branch = new K.TransitionBranch(r.Destination);
@@ -306,7 +312,25 @@ namespace Keshin.Unity
                 var kt = Transition(m, t, sm, true);
                 if (kt != null) k.AnyState.Add(kt);
             }
+            if (additive && k.States.Any(s => Clips(s.Motion).Any(c => g.Clips[c.Clip].Tracks.Any(t => t.Kind == K.TrackKind.Rotation || t.Kind == K.TrackKind.Euler)))) Drop("加算のレイヤーの回転（再生しない）");
             if (k.States.Count > 0) g.Layers.Add(k);
+        }
+
+        /// <summary>
+        /// Avatar Mask の有効な Transform のノード（位置・回転・拡縮の曲線だけに効く）。Transform が 1 つも無いマスクは何も止めない（Unity で確かめた）ので null。
+        /// アバターのノードにならない道筋（アバターのいちばん上など）は捨てる
+        /// </summary>
+        private List<int>? Mask(AvatarMask? mask)
+        {
+            if (mask == null || mask.transformCount == 0) return null;
+            var nodes = new List<int>();
+            for (var t = 0; t < mask.transformCount; t++)
+            {
+                if (!mask.GetTransformActive(t)) continue;
+                var node = reader.Find(mask.GetTransformPath(t));
+                if (node >= 0 && !nodes.Contains(node)) nodes.Add(node);
+            }
+            return nodes;
         }
 
         /// <summary>
@@ -536,6 +560,10 @@ namespace Keshin.Unity
             i = g.Clips.Count;
             clipIndex[source] = i;
             g.Clips.Add(k);
+            // 加算の基準（加算のレイヤーでだけ使う）。番号を決めてからたどるので、基準どうしが指し合っても止まる
+            var settings = AnimationUtility.GetAnimationClipSettings(clip);
+            if (settings.hasAdditiveReferencePose && settings.additiveReferencePoseClip != null)
+                k.AdditiveReference = new K.AdditiveReference(ClipIndex(settings.additiveReferencePoseClip), Mathf.Clamp(settings.additiveReferencePoseTime, 0f, 3600f));
             return i;
         }
 
@@ -1090,7 +1118,15 @@ namespace Keshin.Unity
                     foreach (var c in Clips(s.Motion)) clips.Add(c.Clip);
                 }
             }
+            // 加算の基準にするアニメーションも残す
+            var pending = new Stack<int>(clips);
+            while (pending.Count > 0)
+            {
+                var r = g.Clips[pending.Pop()].AdditiveReference;
+                if (r != null && clips.Add(r.Clip)) pending.Push(r.Clip);
+            }
             var clipMap = Compact(g.Clips, clips.Contains);
+            foreach (var c in g.Clips) if (c.AdditiveReference != null) c.AdditiveReference.Clip = clipMap[c.AdditiveReference.Clip];
             foreach (var l in g.Layers)
             {
                 foreach (var s in l.States)
