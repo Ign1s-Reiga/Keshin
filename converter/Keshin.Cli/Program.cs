@@ -100,6 +100,7 @@ public static class Program
         var s = a.Springs;
         if (s.Springs.Count + s.Colliders.Count + s.HandColliders.Count > 0) w.WriteLine($"  揺れもの {s.Springs.Count}、コライダー {s.Colliders.Count}、手と指のコライダー {s.HandColliders.Count}");
         if (s.VrmSprings.Count > 0) w.WriteLine($"  VRM の揺れもの {s.VrmSprings.Count}（関節 {s.VrmSprings.Sum(v => v.Joints.Count)}）、コライダー {s.VrmColliders.Count}");
+        if (a.Gimmick.Expressions.Count > 0) w.WriteLine($"  表情 {a.Gimmick.Expressions.Count}{(a.Gimmick.Layers.Any(l => l.Name == "VRM blink") ? "、自動のまばたき" : "")}");
         if (!a.Constraints.IsEmpty) w.WriteLine($"  コンストレイント {a.Constraints.Constraints.Count}");
     }
 

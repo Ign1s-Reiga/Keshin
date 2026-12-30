@@ -104,6 +104,7 @@ public sealed class GltfImporter
         if (vrm?.Version == 0) TurnAround();
         Humanoid();
         VrmSprings();
+        VrmExpressions();
         if (options.Springs != null)
         {
             // 骨が見つからないか、いくつも当てはまるものは入れない（SpringsImport が警告する）
@@ -836,6 +837,100 @@ public sealed class GltfImporter
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------ VRM の表情
+
+    /// <summary>ActionMenu の表情に並べる VRM のプリセット（この順。カスタムの表情はこのあと、まばたきは最後）</summary>
+    private static readonly string[] MenuPresets = { "happy", "angry", "sad", "relaxed", "surprised" };
+
+    /// <summary>自動のまばたきの周期（秒）と、目を閉じていく・閉じた・開いた時刻</summary>
+    private const float BlinkPeriod = 4f;
+    private static readonly float[] BlinkTimes = { 3.82f, 3.9f, 3.98f };
+
+    /// <summary>
+    /// VRM の表情をギミックにする（設計書「CLI の読み込み（glTF・VRM）」）。
+    /// 喜び・怒り・悲しみ・安らぎ・驚きとカスタムの表情、まばたきを ActionMenu の表情に並べる（表情ごとに、シェイプキーを決めた重みにするアニメーション）。
+    /// まばたきの表情があれば、4 秒ごとにまばたきするレイヤーを足す。まばたきを止める表情（overrideBlink が block）は、まばたきのシェイプキーを 0 にする。
+    /// 口の形（aa など）・視線・neutral は ActionMenu に出さない。色とテクスチャの変化は入れない
+    /// </summary>
+    private void VrmExpressions()
+    {
+        if (vrm == null || vrm.Expressions.Count == 0) return;
+        var g = avatar.Gimmick;
+        var unreadable = new HashSet<string>(StringComparer.Ordinal);
+
+        // 表情のシェイプキーの重み（Keshin のノードとシェイプキーの番号ごと。同じシェイプキーを何度も指していれば足して 1 まで）
+        Dictionary<(int Node, int Morph), float> Weights(Vrm.Expression e)
+        {
+            var weights = new Dictionary<(int Node, int Morph), float>();
+            foreach (var (gNode, morph, weight) in e.Binds)
+            {
+                if (!nodeMap.TryGetValue(gNode, out var node) || avatar.Nodes[node].Mesh < 0 || morph < 0 || morph >= avatar.Meshes[avatar.Nodes[node].Mesh].MorphNames.Count)
+                {
+                    unreadable.Add(e.Name);
+                    continue;
+                }
+                weights[(node, morph)] = Math.Min(1f, weights.GetValueOrDefault((node, morph)) + weight);
+            }
+            return weights;
+        }
+
+        K.Track Morph(int node, int morph, float[] keys) => new K.Track(K.TrackKind.Morph, node, keys) { Morph = morph };
+
+        var blink = vrm.Expressions.FirstOrDefault(e => e.Preset == "blink") is Vrm.Expression b ? Weights(b) : new Dictionary<(int Node, int Morph), float>();
+        var shown = vrm.Expressions.Where(e => Array.IndexOf(MenuPresets, e.Preset) >= 0).OrderBy(e => Array.IndexOf(MenuPresets, e.Preset))
+            .Concat(vrm.Expressions.Where(e => e.Preset.Length == 0))
+            .Concat(vrm.Expressions.Where(e => e.Preset == "blink"))
+            .ToList();
+        var empty = new List<string>();
+        foreach (var e in shown)
+        {
+            if (g.Expressions.Count >= new Keshin.Format.KeshinLimits().MaxExpressions)
+            {
+                Warn($"VRM の表情が多いので、{g.Expressions.Count} 個目までを入れました");
+                break;
+            }
+            var weights = e.Preset == "blink" ? blink : Weights(e);
+            if (weights.Count == 0)
+            {
+                empty.Add(e.Name);
+                continue;
+            }
+            var clip = new K.AnimClip("vrm.expression." + (e.Preset.Length > 0 ? e.Preset : e.Name), 0f);
+            foreach (var kv in weights) clip.Tracks.Add(Morph(kv.Key.Node, kv.Key.Morph, new[] { 0f, kv.Value, 0f, 0f }));
+            if (e.BlocksBlink)
+            {
+                foreach (var kv in blink) if (!weights.ContainsKey(kv.Key)) clip.Tracks.Add(Morph(kv.Key.Node, kv.Key.Morph, new[] { 0f, 0f, 0f, 0f }));
+            }
+            g.Clips.Add(clip);
+            g.Expressions.Add(new K.Expression(e.Name) { Clip = g.Clips.Count - 1 });
+        }
+
+        if (blink.Count > 0)
+        {
+            var auto = new K.AnimClip("vrm.blink.auto", BlinkPeriod) { Loop = true };
+            foreach (var kv in blink)
+            {
+                auto.Tracks.Add(Morph(kv.Key.Node, kv.Key.Morph, new[]
+                {
+                    0f, 0f, 0f, 0f,
+                    BlinkTimes[0], 0f, 0f, 0f,
+                    BlinkTimes[1], kv.Value, 0f, 0f,
+                    BlinkTimes[2], 0f, 0f, 0f,
+                    BlinkPeriod, 0f, 0f, 0f,
+                }));
+            }
+            g.Clips.Add(auto);
+            var layer = new K.AnimLayer("VRM blink");
+            layer.States.Add(new K.AnimState("Blink") { Motion = new K.ClipMotion(g.Clips.Count - 1) });
+            g.Layers.Add(layer);
+        }
+
+        if (unreadable.Count > 0) Warn($"VRM の表情（{string.Join("・", unreadable)}）に、無いノードかシェイプキーを指す指定があるので、そこは使いません");
+        if (empty.Count > 0) Warn($"VRM の表情（{string.Join("・", empty)}）は、シェイプキーを動かさないので入れません");
+        var materials = vrm.Expressions.Where(e => e.MaterialBinds > 0).Select(e => e.Name).ToList();
+        if (materials.Count > 0) Warn($"VRM の表情（{string.Join("・", materials)}）の色とテクスチャの変化は入れません（シェイプキーだけを入れます）");
     }
 
     // ------------------------------------------------------------ Humanoid と身長

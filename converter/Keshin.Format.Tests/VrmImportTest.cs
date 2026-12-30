@@ -351,6 +351,132 @@ public class VrmImportTest
         Assert.DoesNotContain("手と指のコライダー", output.ToString());
     }
 
+    /// <summary>HumanoidAvatar の体（15 番のノード、メッシュ 0 番）に、シェイプキー Smile・Blink・Mouth を足す</summary>
+    private static void AddMorphs(TestGltf g)
+    {
+        var mesh = (JsonObject)((JsonArray)g.Json["meshes"]!)[0]!;
+        mesh["primitives"]![0]!["targets"] = new JsonArray(
+            new JsonObject { ["POSITION"] = g.Floats("VEC3", 0, 0.01f, 0, 0, 0, 0, 0, 0, 0) },
+            new JsonObject { ["POSITION"] = g.Floats("VEC3", 0, 0, 0, 0, 0.01f, 0, 0, 0, 0) },
+            new JsonObject { ["POSITION"] = g.Floats("VEC3", 0, 0, 0, 0, 0, 0, 0, 0.01f, 0) });
+        mesh["extras"] = new JsonObject { ["targetNames"] = new JsonArray("Smile", "Blink", "Mouth") };
+    }
+
+    private static JsonObject Bind1(int node, int index, float weight) => new JsonObject { ["node"] = node, ["index"] = index, ["weight"] = weight };
+
+    private static TestGltf Vrm1WithExpressions()
+    {
+        var g = Vrm1();
+        AddMorphs(g);
+        ((JsonObject)((JsonObject)g.Json["extensions"]!)["VRMC_vrm"]!)["expressions"] = new JsonObject
+        {
+            ["preset"] = new JsonObject
+            {
+                ["blink"] = new JsonObject { ["morphTargetBinds"] = new JsonArray(Bind1(15, 1, 1f)) },
+                ["aa"] = new JsonObject { ["morphTargetBinds"] = new JsonArray(Bind1(15, 2, 1f)) },
+                ["happy"] = new JsonObject
+                {
+                    ["morphTargetBinds"] = new JsonArray(Bind1(15, 0, 1f)),
+                    ["materialColorBinds"] = new JsonArray(new JsonObject { ["material"] = 0, ["type"] = "color", ["targetValue"] = TestGltf.Numbers(1, 0, 0, 1) }),
+                    ["overrideBlink"] = "block",
+                },
+            },
+            ["custom"] = new JsonObject
+            {
+                ["Wink"] = new JsonObject { ["morphTargetBinds"] = new JsonArray(Bind1(15, 1, 0.5f), Bind1(15, 1, 0.7f)) },
+                ["Ghost"] = new JsonObject { ["morphTargetBinds"] = new JsonArray(Bind1(3, 0, 1f)) },
+            },
+        };
+        return g;
+    }
+
+    /// <summary>
+    /// VRM 1.0 の表情は、喜び・怒り・悲しみ・安らぎ・驚き、カスタム、まばたきの順に ActionMenu の表情になる。口の形は出さない。
+    /// まばたきがあれば 4 秒ごとにまばたきするレイヤーを足し、overrideBlink が block の表情はまばたきのシェイプキーを 0 にする
+    /// </summary>
+    [Fact]
+    public void Vrm1ExpressionsBecomeMenuExpressionsWithAutoBlink()
+    {
+        var (a, warnings) = Import(Vrm1WithExpressions());
+        var g = a.Gimmick;
+        Assert.Equal(new[] { "Happy", "Wink", "Blink" }, g.Expressions.Select(e => e.Name));
+        (int Node, int Morph, float Value)[] Morphs(Expression e) =>
+            g.Clips[e.Clip].Tracks.Select(t => (t.Node, t.Morph, t.Keys[1])).OrderBy(t => t.Morph).ToArray();
+        // 喜びはまばたきを止める
+        Assert.Equal(new[] { (15, 0, 1f), (15, 1, 0f) }, Morphs(g.Expressions[0]));
+        // 同じシェイプキーを 2 回指せば足して 1 まで
+        Assert.Equal(new[] { (15, 1, 1f) }, Morphs(g.Expressions[1]));
+        Assert.Equal(new[] { (15, 1, 1f) }, Morphs(g.Expressions[2]));
+        Assert.All(g.Expressions, e => Assert.Equal(0f, g.Clips[e.Clip].Length));
+
+        var layer = Assert.Single(g.Layers);
+        Assert.Equal("VRM blink", layer.Name);
+        var state = Assert.Single(layer.States);
+        var auto = g.Clips[((ClipMotion)state.Motion!).Clip];
+        Assert.True(auto.Loop);
+        Assert.Equal(4f, auto.Length);
+        var track = Assert.Single(auto.Tracks);
+        Assert.Equal((TrackKind.Morph, 15, 1), (track.Kind, track.Node, track.Morph));
+        Assert.Equal(new[] { 0f, 3.82f, 3.9f, 3.98f, 4f }, Enumerable.Range(0, track.Keys.Length / 4).Select(k => track.Keys[k * 4]));
+        Assert.Equal(new[] { 0f, 0f, 1f, 0f, 0f }, Enumerable.Range(0, track.Keys.Length / 4).Select(k => track.Keys[k * 4 + 1]));
+
+        Assert.Contains(warnings, w => w.Contains("VRM の表情（Ghost）に、無いノードかシェイプキーを指す指定がある"));
+        Assert.Contains(warnings, w => w.Contains("VRM の表情（Ghost）は、シェイプキーを動かさないので入れません"));
+        Assert.Contains(warnings, w => w.Contains("VRM の表情（Happy）の色とテクスチャの変化は入れません"));
+        Assert.DoesNotContain(warnings, w => w.Contains("VRM の表情は入れません") || w.Contains("VRM の表情・"));
+    }
+
+    /// <summary>VRM 0.x の表情は、プリセットの名前を 1.0 の名前に直し、メッシュの番号で指したシェイプキーをそのメッシュのノードに当てる。重みは 0～100</summary>
+    [Fact]
+    public void Vrm0ExpressionsAreReadFromBlendShapeGroups()
+    {
+        var g = TestGltf.HumanoidAvatar();
+        AddMorphs(g);
+        JsonObject Group(string name, string preset, int index, float weight) => new JsonObject
+        {
+            ["name"] = name,
+            ["presetName"] = preset,
+            ["binds"] = new JsonArray(new JsonObject { ["mesh"] = 0, ["index"] = index, ["weight"] = weight }),
+        };
+        g.Json["extensionsUsed"] = new JsonArray("VRM");
+        g.Json["extensions"] = new JsonObject
+        {
+            ["VRM"] = new JsonObject
+            {
+                ["humanoid"] = new JsonObject
+                {
+                    ["humanBones"] = new JsonArray(TestGltf.HumanoidNames.Select((n, i) => (JsonNode?)new JsonObject { ["bone"] = char.ToLowerInvariant(n[0]) + n.Substring(1), ["node"] = i }).ToArray()),
+                },
+                ["blendShapeMaster"] = new JsonObject
+                {
+                    ["blendShapeGroups"] = new JsonArray(Group("Blink", "Blink", 1, 50f), Group("Smirk", "unknown", 2, 100f), Group("Joy", "Joy", 0, 100f), Group("A", "A", 2, 100f)),
+                },
+            },
+        };
+        var (a, _) = Import(g);
+        var e = a.Gimmick.Expressions;
+        Assert.Equal(new[] { "Happy", "Smirk", "Blink" }, e.Select(x => x.Name));
+        var happy = Assert.Single(a.Gimmick.Clips[e[0].Clip].Tracks);
+        Assert.Equal((15, 0, 1f), (happy.Node, happy.Morph, happy.Keys[1]));
+        var blink = Assert.Single(a.Gimmick.Clips[e[2].Clip].Tracks);
+        Assert.Equal((15, 1, 0.5f), (blink.Node, blink.Morph, blink.Keys[1]));
+        Assert.Equal("VRM blink", Assert.Single(a.Gimmick.Layers).Name);
+    }
+
+    /// <summary>表情を入れた VRM を書き出せて（検査を通り）、変換の結果に表情の数を出す</summary>
+    [Fact]
+    public void TheCommandWritesVrmExpressions()
+    {
+        var dir = Directory.CreateTempSubdirectory("keshin-cli-").FullName;
+        var input = Path.Combine(dir, "avatar.vrm");
+        File.WriteAllBytes(input, Vrm1WithExpressions().Build());
+        var output = new StringWriter();
+        var error = new StringWriter();
+        Assert.True(Program.Run(new[] { input }, output, error) == 0, error.ToString());
+        Assert.Contains("表情 3、自動のまばたき", output.ToString());
+        Assert.True(File.Exists(Path.Combine(dir, "avatar.keshin")));
+    }
+
     /// <summary>
     /// VRM 0.x の揺れものは、UniVRM 0.x と同じく根元から下のすべての骨を関節にする。最初の子をたどった鎖と、2 番目からの子の鎖に分け、末端には親からの向きに 7 cm の仮の先を付ける。
     /// 値はすべての関節に boneGroup のものを入れ、向きを回したのでコライダーの位置と重力の向きの X・Z の符号も変える
