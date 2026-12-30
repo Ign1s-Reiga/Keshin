@@ -14,6 +14,7 @@ public static partial class Scenarios
         foreach (var s in StateMachines2()) yield return s;
         foreach (var s in BlendTrees()) yield return s;
         foreach (var s in Layers()) yield return s;
+        foreach (var s in Discrete()) yield return s;
     }
 
     private static (AnimatorController C, AnimatorStateMachine Sm) New(string name, params (string Name, PT Type, float Value)[] ps)

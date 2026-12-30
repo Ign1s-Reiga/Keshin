@@ -26,6 +26,7 @@ public static class Probe
         Directory.CreateDirectory(outDir);
         if (AssetDatabase.IsValidFolder(Dir)) AssetDatabase.DeleteAsset(Dir);
         AssetDatabase.CreateFolder("Assets", "ProbeOut");
+        materials.Clear();
         foreach (var s in Scenarios.All())
         {
             if (only != null && !s.Name.StartsWith(only, StringComparison.Ordinal)) continue;
@@ -50,6 +51,9 @@ public static class Probe
         public int Frames = 120;
         public int Props = 2;
         public AnimatorController Controller = null!;
+
+        /// <summary>prop に MeshRenderer を付け、材質の 0 番を記録する</summary>
+        public bool Renderers;
 
         /// <summary>ProbeValues.v の最初の値（prop ごと。無ければ 0）</summary>
         public float[] Defaults = new float[0];
@@ -85,7 +89,7 @@ public static class Probe
     public static AnimationClip Clip(string name, float length, bool loop, params (int Prop, float From, float To)[] curves) =>
         Curves(name, length, loop, curves.Select(c => (c.Prop, 'v', c.From, c.To)).ToArray());
 
-    /// <summary>kind は 'v'（ProbeValues.v）・'x'（Transform の位置 x）・'a'（GameObject の表示）</summary>
+    /// <summary>kind は 'v'（ProbeValues.v）・'x'（Transform の位置 x）・'a'（GameObject の表示）・'e'（ProbeValues の有効）</summary>
     public static AnimationClip Curves(string name, float length, bool loop, params (int Prop, char Kind, float From, float To)[] curves)
     {
         var clip = new AnimationClip { name = name };
@@ -96,12 +100,40 @@ public static class Probe
             {
                 'x' => EditorCurveBinding.FloatCurve($"P{prop}", typeof(Transform), "m_LocalPosition.x"),
                 'a' => EditorCurveBinding.FloatCurve($"P{prop}", typeof(GameObject), "m_IsActive"),
+                'e' => EditorCurveBinding.FloatCurve($"P{prop}", typeof(ProbeValues), "m_Enabled"),
                 _ => EditorCurveBinding.FloatCurve($"P{prop}", typeof(ProbeValues), "v"),
             };
             AnimationUtility.SetEditorCurve(clip, binding, curve);
         }
         var settings = AnimationUtility.GetAnimationClipSettings(clip);
         settings.loopTime = loop;
+        AnimationUtility.SetAnimationClipSettings(clip, settings);
+        AssetDatabase.CreateAsset(clip, $"{Dir}/{name}-{counter++}.anim");
+        return clip;
+    }
+
+    private static readonly Dictionary<string, Material> materials = new Dictionary<string, Material>();
+
+    /// <summary>名前 [name] の材質（記録では名前で見分ける）</summary>
+    public static Material ProbeMaterial(string name)
+    {
+        if (materials.TryGetValue(name, out var m) && m != null) return m;
+        var shader = Shader.Find("Unlit/Color") ?? Shader.Find("Hidden/InternalErrorShader");
+        m = new Material(shader) { name = name };
+        AssetDatabase.CreateAsset(m, $"{Dir}/{name}.mat");
+        materials[name] = m;
+        return m;
+    }
+
+    /// <summary>prop の MeshRenderer の材質 0 番を [material] にし続ける、長さ [length] 秒のクリップ</summary>
+    public static AnimationClip MaterialClip(string name, float length, int prop, string material)
+    {
+        var clip = new AnimationClip { name = name };
+        var binding = EditorCurveBinding.PPtrCurve($"P{prop}", typeof(MeshRenderer), "m_Materials.Array.data[0]");
+        var m = ProbeMaterial(material);
+        AnimationUtility.SetObjectReferenceCurve(clip, binding, new[] { new ObjectReferenceKeyframe { time = 0f, value = m }, new ObjectReferenceKeyframe { time = length, value = m } });
+        var settings = AnimationUtility.GetAnimationClipSettings(clip);
+        settings.loopTime = true;
         AnimationUtility.SetAnimationClipSettings(clip, settings);
         AssetDatabase.CreateAsset(clip, $"{Dir}/{name}-{counter++}.anim");
         return clip;
@@ -139,6 +171,7 @@ public static class Probe
             child.transform.SetParent(root.transform, false);
             var pv = child.AddComponent<ProbeValues>();
             pv.v = k < s.Defaults.Length ? s.Defaults[k] : 0f;
+            if (s.Renderers) child.AddComponent<MeshRenderer>().sharedMaterial = ProbeMaterial("start");
             props.Add(pv);
         }
         var animator = root.AddComponent<Animator>();
@@ -190,6 +223,8 @@ public static class Probe
             sb.Append(",\"v\":[").Append(string.Join(",", props.Select(p => F(p.v)))).Append("]");
             sb.Append(",\"x\":[").Append(string.Join(",", props.Select(p => F(p.transform.localPosition.x)))).Append("]");
             sb.Append(",\"a\":[").Append(string.Join(",", props.Select(p => p.gameObject.activeSelf ? "1" : "0"))).Append("]");
+            sb.Append(",\"e\":[").Append(string.Join(",", props.Select(p => p.enabled ? "1" : "0"))).Append("]");
+            if (s.Renderers) sb.Append(",\"m\":[").Append(string.Join(",", props.Select(p => Q(p.GetComponent<MeshRenderer>().sharedMaterial is Material m ? m.name : "")))).Append("]");
             sb.Append(",\"p\":[");
             for (var k = 0; k < parameters.Length; k++)
             {
