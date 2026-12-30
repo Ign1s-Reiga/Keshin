@@ -7,6 +7,7 @@ import net.reiga7953.keshin.model.AnimClip
 import net.reiga7953.keshin.model.AnimLayer
 import net.reiga7953.keshin.model.AnimState
 import net.reiga7953.keshin.model.Avatar
+import net.reiga7953.keshin.model.BlendType
 import net.reiga7953.keshin.model.Condition
 import net.reiga7953.keshin.model.ConditionMode
 import net.reiga7953.keshin.model.InterruptionSource
@@ -18,9 +19,14 @@ import net.reiga7953.keshin.model.TrackKind
 import net.reiga7953.keshin.model.Transition
 import net.reiga7953.keshin.skin.Skinner
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.floor
 import kotlin.math.round
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+private const val PI_F = 3.1415927f
+private const val TWO_PI = 6.2831855f
 
 /**
  * アバターのギミック（FX レイヤー）を再生する。Unity の Animator の動きを、よく使われる範囲で真似る（動きは Unity で確かめたもの。tools/unity-probe）。
@@ -35,7 +41,9 @@ import kotlin.math.roundToInt
  * - Write Defaults が ON の状態は、動かしていない値を初期値に戻す。OFF なら、そのレイヤーが最後に書いた値を保つ
  * - 上のレイヤーから順に重ね、下のレイヤーほど優先される（Unity と同じ）
  *
- * 対応しないもの: 2 次元のブレンドツリー、レイヤーのマスクと加算合成。
+ * - 状態はアニメーション 1 本か、ブレンドツリー（1 次元・2 次元・ダイレクト、入れ子も）を流す（[StateMotion]）
+ *
+ * 対応しないもの: レイヤーのマスクと加算合成。
  *
  * 何人分も毎フレーム回すので、再生の途中では表を作らない。動かす値（[props]）に通し番号を振り、
  * レイヤーごとに「書く値の並び」と、状態ごとに「曲線 → 並びの中の位置」の表を最初に作っておく。
@@ -187,26 +195,312 @@ class GimmickRuntime(val avatar: Avatar) {
 
     // ------------------------------------------------------------------ レイヤー
 
-    private fun clipLength(ci: Int): Float = gimmick.clips[ci].length
+    /** [update] のたびに増える。ブレンドツリーの重みを 1 回の更新で 1 度だけ求めるため */
+    private var frame = 0
 
-    /** 状態の長さ（秒）。長さ 0 のクリップと、何も流さない状態は 1 秒（Unity と同じ） */
-    private fun stateLength(s: AnimState): Float {
-        val length = when (val m = s.motion) {
-            null -> 0f
-            is Motion.Clip -> clipLength(m.clip)
-            is Motion.Blend1D -> m.clips.maxOfOrNull { clipLength(it) } ?: 0f
-        }
-        return if (length > 0f) length else 1f
-    }
+    /** 状態 [s] の長さ（秒）。ブレンドツリーではパラメーターの値で変わる（[StateMotion.length]）。何も流さない状態は 1 秒 */
+    private fun lengthOf(ls: LayerState, s: Int): Float = ls.motions[s]?.let { it.evaluate(); it.length } ?: 1f
 
     /** 状態の速さ。速さのパラメーターがあれば掛ける */
     private fun speedOf(s: AnimState): Float = if (s.speedParam >= 0) s.speed * animatorValue(s.speedParam) else s.speed
 
     /** 状態 [s] が [dt] 秒で進む、正規化した時間 */
-    private fun step(ls: LayerState, s: Int, dt: Float): Float = dt * speedOf(ls.layer.states[s]) / ls.lengths[s]
+    private fun step(ls: LayerState, s: Int, dt: Float): Float = dt * speedOf(ls.layer.states[s]) / lengthOf(ls, s)
 
     /** 状態 [s] の正規化した時間 [norm] を秒にする */
-    private fun seconds(ls: LayerState, s: Int, norm: Float): Float = norm * ls.lengths[s] / maxOf(abs(speedOf(ls.layer.states[s])), 1e-6f)
+    private fun seconds(ls: LayerState, s: Int, norm: Float): Float = norm * lengthOf(ls, s) / maxOf(abs(speedOf(ls.layer.states[s])), 1e-6f)
+
+    // ------------------------------------------------------------------ 状態で流すもの（ブレンドツリー）
+
+    /**
+     * ブレンドツリーの節。子 k は葉（アニメーション。[leaf] の k 番がその番号）か、下の節（[sub] の k 番）。
+     * [w] は最後に求めた子の重み（この節の中での割合）
+     */
+    private class BlendNode(val blend: Motion.Blend, val leaf: IntArray, val sub: Array<BlendNode?>) {
+        val n = blend.children.size
+        val w = FloatArray(n)
+
+        /** 1 次元: しきい値の小さい順の子の番号 */
+        val order: IntArray = blend.children.indices.sortedBy { blend.children[it].threshold }.toIntArray()
+
+        /** 2 次元: 子の点の大きさと向き（ラジアン） */
+        val mag = FloatArray(n) { sqrt(blend.children[it].x * blend.children[it].x + blend.children[it].y * blend.children[it].y) }
+        val ang = FloatArray(n) { atan2(blend.children[it].y, blend.children[it].x) }
+
+        /** 単純な方向: 真ん中（0, 0）の子。なければ -1 */
+        val center = (0 until n).firstOrNull { mag[it] == 0f } ?: -1
+    }
+
+    /**
+     * 状態で流すものを、アニメーション（葉）の並びに平らにしたもの。葉ごとの重み・状態の長さ・既定の姿の重みを、パラメーターの値から求める
+     * （Unity で確かめた決まり。tools/unity-probe の ScenariosMore.cs・ScenariosBlend.cs）。
+     *
+     * - 重みは入れ子のブレンドツリーの重みを掛けたもの。重みが 0 の子は再生しない
+     * - ダイレクトのブレンドツリーは、重みの和 W が 0 と 1 の間なら、残りの 1 - W に既定の姿（初期値）を混ぜる。W が 0 なら何も出さない
+     * - 状態の長さは、葉の長さ（子の速さで割る）を重みで混ぜ、重みの和が 1 より小さければ和で割る。0 秒なら 1 秒
+     */
+    private inner class StateMotion(motion: Motion) {
+        private val clipList = ArrayList<Int>()
+        private val offsetList = ArrayList<Float>()
+        private val scaleList = ArrayList<Float>()
+        private val root: BlendNode? = (motion as? Motion.Blend)?.let { build(it, 0f, 1f) }
+
+        init {
+            if (motion is Motion.Clip) addLeaf(motion.clip, 0f, 1f)
+        }
+
+        /** 葉のアニメーションの番号 */
+        val clips: IntArray = clipList.toIntArray()
+
+        /** 葉の再生位置のずれ（正規化した時間。入れ子の Cycle Offset を足したもの） */
+        val offsets: FloatArray = offsetList.toFloatArray()
+
+        /** 葉の速さ（入れ子の Time Scale を掛けたもの。長さだけに効く） */
+        private val scales: FloatArray = scaleList.toFloatArray()
+
+        /** 最後に求めた葉の重み */
+        val weight = FloatArray(clips.size)
+
+        /** 最後に求めた既定の姿の重み（ダイレクトのブレンドツリーの重みの和が 1 より小さいとき） */
+        var defaultWeight = 0f
+
+        /** 最後に求めた状態の長さ（秒） */
+        var length = 1f
+
+        private var evaluated = -1
+
+        private fun addLeaf(clip: Int, offset: Float, scale: Float): Int {
+            clipList += clip
+            offsetList += offset
+            scaleList += scale
+            return clipList.size - 1
+        }
+
+        private fun build(b: Motion.Blend, offset: Float, scale: Float): BlendNode {
+            val leaf = IntArray(b.children.size) { -1 }
+            val sub = arrayOfNulls<BlendNode>(b.children.size)
+            for ((k, c) in b.children.withIndex()) {
+                val o = offset + c.cycleOffset
+                val sc = scale * c.timeScale
+                when (val m = c.motion) {
+                    is Motion.Clip -> leaf[k] = addLeaf(m.clip, o, sc)
+                    is Motion.Blend -> sub[k] = build(m, o, sc)
+                }
+            }
+            return BlendNode(b, leaf, sub)
+        }
+
+        /** いまのパラメーターの値で重みと長さを求める（1 回の [update] で 1 度だけ） */
+        fun evaluate() {
+            if (evaluated == frame) return
+            evaluated = frame
+            weight.fill(0f)
+            defaultWeight = 0f
+            val r = root
+            if (r == null) {
+                if (weight.isNotEmpty()) weight[0] = 1f
+            } else {
+                spread(r, 1f)
+            }
+            var sum = 0f
+            var len = 0f
+            for (i in weight.indices) {
+                val w = weight[i]
+                if (w <= 0f) continue
+                sum += w
+                len += w * gimmick.clips[clips[i]].length / scales[i]
+            }
+            if (sum > 0f && sum < 1f) len /= sum
+            length = if (len > 0f) len else 1f
+        }
+
+        private fun spread(node: BlendNode, parent: Float) {
+            weigh(node)
+            for (k in 0 until node.n) {
+                val w = parent * node.w[k]
+                if (w <= 0f) continue
+                val l = node.leaf[k]
+                if (l >= 0) weight[l] = w else spread(node.sub[k]!!, w)
+            }
+            if (node.blend.type == BlendType.DIRECT) {
+                var total = 0f
+                for (k in 0 until node.n) total += node.w[k]
+                if (total > 0f && total < 1f) defaultWeight += parent * (1f - total)
+            }
+        }
+    }
+
+    /** 節 [node] の子の重み [BlendNode.w] を、いまのパラメーターの値で求める */
+    private fun weigh(node: BlendNode) {
+        val b = node.blend
+        val w = node.w
+        w.fill(0f)
+        if (node.n == 0) return
+        when (b.type) {
+            BlendType.SIMPLE_1D -> weigh1D(node, animatorValue(b.param))
+            BlendType.DIRECT -> {
+                var total = 0f
+                for (k in 0 until node.n) {
+                    val v = maxOf(0f, animatorValue(b.children[k].param))
+                    w[k] = v
+                    total += v
+                }
+                if (b.normalized && total > 1f) for (k in 0 until node.n) w[k] /= total
+            }
+            BlendType.SIMPLE_DIRECTIONAL_2D -> simpleDirectional(node, animatorValue(b.param), animatorValue(b.paramY))
+            BlendType.FREEFORM_DIRECTIONAL_2D -> freeform(node, animatorValue(b.param), animatorValue(b.paramY), true)
+            BlendType.FREEFORM_CARTESIAN_2D -> freeform(node, animatorValue(b.param), animatorValue(b.paramY), false)
+        }
+    }
+
+    /** 1 次元: しきい値の隣り合う 2 つの子をまっすぐ混ぜる。両端の外は端の子だけ */
+    private fun weigh1D(node: BlendNode, v: Float) {
+        val o = node.order
+        val c = node.blend.children
+        val w = node.w
+        if (v <= c[o[0]].threshold) {
+            w[o[0]] = 1f
+            return
+        }
+        if (v >= c[o[o.size - 1]].threshold) {
+            w[o[o.size - 1]] = 1f
+            return
+        }
+        for (i in 0 until o.size - 1) {
+            val lo = c[o[i]].threshold
+            val hi = c[o[i + 1]].threshold
+            if (v < lo || v > hi) continue
+            val t = if (hi > lo) (v - lo) / (hi - lo) else 0f
+            w[o[i]] = 1f - t
+            w[o[i + 1]] = t
+            return
+        }
+    }
+
+    /**
+     * 単純な方向: 点の向きの両隣（時計回りに近い子と、反時計回りに近い子）で点を表し（p = a·p_i + b·p_j）、a + b が 1 を超えれば
+     * a と b を和で割る。超えなければ残りを真ん中の子へ、真ん中が無ければすべての子へ等しく分ける。点が (0, 0) なら真ん中か、すべての子へ等しく
+     */
+    private fun simpleDirectional(node: BlendNode, x: Float, y: Float) {
+        val w = node.w
+        val c = node.blend.children
+        val center = node.center
+        val n = node.n
+        val others = if (center >= 0) n - 1 else n
+        if (others == 0) {
+            w[center] = 1f
+            return
+        }
+        if (x == 0f && y == 0f) {
+            if (center >= 0) w[center] = 1f else for (k in 0 until n) w[k] = 1f / others
+            return
+        }
+        val angle = atan2(y, x)
+        var i = -1
+        var j = -1
+        var di = Float.MAX_VALUE
+        var dj = Float.MAX_VALUE
+        for (k in 0 until n) {
+            if (k == center) continue
+            val cw = turn(angle - node.ang[k])
+            if (cw < di) {
+                di = cw
+                i = k
+            }
+            val ccw = turn(node.ang[k] - angle).let { if (it == 0f) TWO_PI else it }
+            if (ccw < dj) {
+                dj = ccw
+                j = k
+            }
+        }
+        val det = c[i].x * c[j].y - c[j].x * c[i].y
+        var a: Float
+        var b: Float
+        if (i == j || abs(det) < 1e-9f) {
+            // 子が 1 つか、両隣が真反対（Unity でも混ぜ方が決まらない並び）: 向きの近さで両隣を分け、大きさは点の大きさに合わせる
+            val m = sqrt(x * x + y * y)
+            val t = if (i == j) 0f else di / (di + dj)
+            a = (1f - t) * m / node.mag[i]
+            b = if (i == j) 0f else t * m / node.mag[j]
+        } else {
+            a = (x * c[j].y - c[j].x * y) / det
+            b = (c[i].x * y - x * c[i].y) / det
+        }
+        a = maxOf(a, 0f)
+        b = maxOf(b, 0f)
+        val rest = 1f - a - b
+        if (rest < 0f) {
+            w[i] += a / (a + b)
+            w[j] += b / (a + b)
+        } else {
+            w[i] += a
+            w[j] += b
+            if (center >= 0) w[center] += rest else for (k in 0 until n) w[k] += rest / others
+        }
+    }
+
+    /**
+     * 自由な直交・自由な方向: 勾配の帯（Johansen の Gradient Bands）。子 i の重みは、ほかの子 j ごとの「i から j へどれだけ近づいたか」の
+     * 1 からの残りの最小（0 より小さければ 0）を、和で割ったもの。方向（[polar]）では大きさの差（2 つの子の大きさの平均で割る）と向きの差で測る。
+     * 大きさ 0 の子の向きは点の向きにする。Unity と 1e-6 ほどで合う（子の点から大きく外れた点では 1% ほど違うことがある）
+     */
+    private fun freeform(node: BlendNode, x: Float, y: Float, polar: Boolean) {
+        val w = node.w
+        val c = node.blend.children
+        val n = node.n
+        val mp = sqrt(x * x + y * y)
+        val ap = atan2(y, x)
+        var total = 0f
+        for (i in 0 until n) {
+            var h = 1e9f
+            for (j in 0 until n) {
+                if (i == j) continue
+                val v = if (polar) polarBand(node, i, j, mp, ap) else {
+                    val dx = c[j].x - c[i].x
+                    val dy = c[j].y - c[i].y
+                    val d = dx * dx + dy * dy
+                    if (d == 0f) Float.NaN else 1f - ((x - c[i].x) * dx + (y - c[i].y) * dy) / d
+                }
+                if (v < h) h = v
+            }
+            w[i] = maxOf(h, 0f)
+            total += w[i]
+        }
+        if (total > 0f) for (i in 0 until n) w[i] /= total
+    }
+
+    /** 自由な方向の、子 [i] から子 [j] への帯（[mp]・[ap] は点の大きさと向き）。決まらなければ NaN */
+    private fun polarBand(node: BlendNode, i: Int, j: Int, mp: Float, ap: Float): Float {
+        val mi = node.mag[i]
+        val mj = node.mag[j]
+        val avg = (mi + mj) / 2f
+        if (avg == 0f) return Float.NaN
+        // 大きさ 0 のものの向きは点の向き。点も大きさ 0 なら j の向き
+        var p = if (mp > 0f) ap else Float.NaN
+        var ai = if (mi > 0f) node.ang[i] else p
+        var aj = if (mj > 0f) node.ang[j] else p
+        if (p.isNaN()) p = if (aj.isNaN()) 0f else aj
+        if (ai.isNaN()) ai = p
+        if (aj.isNaN()) aj = p
+        val ijm = (mj - mi) / avg
+        val ija = wrap(aj - ai)
+        val ipm = (mp - mi) / avg
+        val ipa = wrap(p - ai)
+        val d = ijm * ijm + ija * ija
+        if (d == 0f) return Float.NaN
+        return 1f - (ipm * ijm + ipa * ija) / d
+    }
+
+    /** 角度を 0..2π に */
+    private fun turn(a: Float): Float = a - TWO_PI * floor(a / TWO_PI)
+
+    /** 角度を -π..π に */
+    private fun wrap(a: Float): Float {
+        var v = a
+        while (v > PI_F) v -= TWO_PI
+        while (v < -PI_F) v += TWO_PI
+        return v
+    }
 
     /**
      * レイヤー 1 つの再生の状態と、そのレイヤーが書く値の入れ物。
@@ -235,31 +529,28 @@ class GimmickRuntime(val avatar: Avatar) {
         /** 切り替えの進み（0..1） */
         var progress = 0f
 
-        /** 状態の長さ（秒） */
-        val lengths = FloatArray(layer.states.size) { stateLength(layer.states[it]) }
+        /** 状態ごとの流すもの。何も流さない状態は null */
+        val motions: Array<StateMotion?> = Array(layer.states.size) { s -> layer.states[s].motion?.let { StateMotion(it) } }
 
         /** このレイヤーのどれかの状態が書く値の番号 */
         val pids: IntArray
 
-        /** 状態 → 流すアニメーション（ブレンドツリーなら子の順）→ 曲線 → [pids] の中の位置 */
+        /** 状態 → 葉（[StateMotion.clips] の順）→ 曲線 → [pids] の中の位置 */
         val slots: Array<Array<IntArray>>
 
-        /** ブレンドツリーの状態の、しきい値の小さい順の子の番号 */
-        val order: Array<IntArray?> = Array(layer.states.size) { s ->
-            (layer.states[s].motion as? Motion.Blend1D)?.let { m -> m.thresholds.indices.sortedBy { m.thresholds[it] }.toIntArray() }
+        init {
+            val local = LinkedHashMap<Int, Int>()
+            for (m in motions) if (m != null) for (c in m.clips) for (pid in clipProps[c]) local.getOrPut(pid) { local.size }
+            pids = local.keys.toIntArray()
+            slots = Array(layer.states.size) { s ->
+                val clips = motions[s]?.clips ?: IntArray(0)
+                Array(clips.size) { k -> IntArray(clipProps[clips[k]].size) { local.getValue(clipProps[clips[k]][it]) } }
+            }
         }
 
-        init {
-            fun clipsOf(s: AnimState): IntArray = when (val m = s.motion) {
-                null -> IntArray(0)
-                is Motion.Clip -> intArrayOf(m.clip)
-                is Motion.Blend1D -> m.clips
-            }
-            val local = LinkedHashMap<Int, Int>()
-            for (s in layer.states) for (c in clipsOf(s)) for (pid in clipProps[c]) local.getOrPut(pid) { local.size }
-            pids = local.keys.toIntArray()
-            slots = Array(layer.states.size) { s -> clipsOf(layer.states[s]).map { c -> IntArray(clipProps[c].size) { local.getValue(clipProps[c][it]) } }.toTypedArray() }
-        }
+        /** 取り出すときの、値ごとの重みの和と、混ぜられない値の採った重み */
+        val cover = FloatArray(pids.size)
+        val best = FloatArray(pids.size)
 
         /** 最後に出した値（重みを掛ける前）。割り込まれたときはこれから切り替える */
         val cur = FloatArray(pids.size)
@@ -276,17 +567,11 @@ class GimmickRuntime(val avatar: Avatar) {
 
     private val layerStates = gimmick.layers.filter { it.states.isNotEmpty() }.map { LayerState(it) }
 
-    /** ブレンドツリーの 2 つの子を取り出す置き場（どのレイヤーにも足りる大きさ） */
-    private val scratchSize = layerStates.maxOfOrNull { it.pids.size } ?: 0
-    private val scratchA = FloatArray(scratchSize)
-    private val scratchASet = BooleanArray(scratchSize)
-    private val scratchB = FloatArray(scratchSize)
-    private val scratchBSet = BooleanArray(scratchSize)
-
     /** 表情の上書き用（設定ファイルで作った表情）。-1 ならなし */
     var expressionClip = -1
 
     fun update(dt: Float) {
+        frame++
         val step = dt.coerceIn(0f, 0.25f)
         for (ls in layerStates) advance(ls, step)
         defaults.copyInto(values)
@@ -499,58 +784,79 @@ class GimmickRuntime(val avatar: Avatar) {
         ls.progress = progressOf(ls, t, overshoot)
     }
 
-    private fun clipTime(clip: AnimClip, s: AnimState, norm: Float): Float {
-        if (s.timeParam >= 0) return animatorValue(s.timeParam).coerceIn(0f, 1f) * clip.length
+    /**
+     * アニメーション [clip] を流す時刻（秒）。ブレンドツリーの子も状態と同じ割合で進め、[offset]（Cycle Offset）を足す。
+     * 再生位置のパラメーターがあれば、その値（0..1）を正規化した時間にする
+     */
+    private fun clipTime(clip: AnimClip, s: AnimState, norm: Float, offset: Float): Float {
+        var n = norm
+        if (s.timeParam >= 0) {
+            val v = animatorValue(s.timeParam).coerceIn(0f, 1f)
+            if (offset == 0f) return v * clip.length
+            n = v
+        }
         if (clip.length <= 0f) return 0f
-        // ブレンドツリーの子は同じ割合で進める
-        val t = norm * clip.length
+        val t = (n + offset) * clip.length
         return if (clip.loop) t - floor(t / clip.length) * clip.length else t.coerceIn(0f, clip.length)
     }
 
-    /** アニメーション 1 本を、レイヤーの並びの位置 [slot] へ取り出す */
-    private fun sampleClip(ci: Int, time: Float, slot: IntArray, out: FloatArray, set: BooleanArray) {
-        val tracks = gimmick.clips[ci].tracks
-        for (ti in tracks.indices) {
-            val i = slot[ti]
-            out[i] = Curves.evaluate(tracks[ti].keys, time)
-            set[i] = true
-        }
-    }
-
-    /** 状態 [s] の値を、レイヤーの並びで [out] に書く（書いたところの [set] を真にする。[set] は呼ぶ側で消しておく） */
+    /**
+     * 状態 [s] の値を、レイヤーの並びで [out] に書く（書いたところの [set] を真にする。[set] は呼ぶ側で消しておく）。
+     * 葉の値を重みで混ぜ、重みの和が 1 に足りない値は、Write Defaults が ON なら初期値、OFF ならこのレイヤーが最後に書いた値で埋める
+     * （Unity で確かめた。OFF のブレンドツリーで子が動かさない値は、前のフレームの値に寄っていく）。
+     * マテリアルの差し替えのように混ぜられない値は、それを動かす葉のうち重みのいちばん大きいもの（同じなら前の子）を採る
+     */
     private fun sampleState(ls: LayerState, s: Int, norm: Float, out: FloatArray, set: BooleanArray) {
+        val sm = ls.motions[s] ?: return
+        sm.evaluate()
         val state = ls.layer.states[s]
         val slots = ls.slots[s]
-        when (val m = state.motion) {
-            null -> Unit
-            is Motion.Clip -> sampleClip(m.clip, clipTime(gimmick.clips[m.clip], state, norm), slots[0], out, set)
-            is Motion.Blend1D -> {
-                if (m.clips.isEmpty()) return
-                val v = animatorValue(m.param)
-                val order = ls.order[s]!!
-                var lo = order[0]
-                for (k in order) if (m.thresholds[k] <= v) lo = k
-                var hi = order[order.size - 1]
-                var k = order.size - 1
-                while (k >= 0) {
-                    if (m.thresholds[order[k]] >= v) hi = order[k]
-                    k--
-                }
-                val w = if (lo == hi) 0f else ((v - m.thresholds[lo]) / (m.thresholds[hi] - m.thresholds[lo])).coerceIn(0f, 1f)
-                val n = ls.pids.size
-                scratchASet.fill(false, 0, n)
-                scratchBSet.fill(false, 0, n)
-                sampleClip(m.clips[lo], clipTime(gimmick.clips[m.clips[lo]], state, norm), slots[lo], scratchA, scratchASet)
-                sampleClip(m.clips[hi], clipTime(gimmick.clips[m.clips[hi]], state, norm), slots[hi], scratchB, scratchBSet)
-                for (i in 0 until n) {
-                    if (!scratchASet[i] && !scratchBSet[i]) continue
-                    val pid = ls.pids[i]
-                    val va = if (scratchASet[i]) scratchA[i] else defaults[pid]
-                    val vb = if (scratchBSet[i]) scratchB[i] else defaults[pid]
-                    out[i] = va + (vb - va) * w
-                    set[i] = true
+        val n = ls.pids.size
+        val cover = ls.cover
+        val best = ls.best
+        cover.fill(0f, 0, n)
+        best.fill(0f, 0, n)
+        out.fill(0f, 0, n)
+        for (leaf in sm.clips.indices) {
+            val w = sm.weight[leaf]
+            if (w <= 0f) continue
+            val clip = gimmick.clips[sm.clips[leaf]]
+            val time = clipTime(clip, state, norm, sm.offsets[leaf])
+            val slot = slots[leaf]
+            val tracks = clip.tracks
+            for (ti in tracks.indices) {
+                val i = slot[ti]
+                val v = Curves.evaluate(tracks[ti].keys, time)
+                if (picked[ls.pids[i]]) {
+                    if (w > best[i]) {
+                        best[i] = w
+                        out[i] = v
+                    }
+                    cover[i] = 1f
+                } else {
+                    out[i] += w * v
+                    cover[i] += w
                 }
             }
+        }
+        val dw = sm.defaultWeight
+        if (dw > 0f) {
+            for (i in 0 until n) {
+                val pid = ls.pids[i]
+                if (picked[pid]) continue
+                out[i] += dw * defaults[pid]
+                cover[i] += dw
+            }
+        }
+        val wd = state.writeDefaults
+        for (i in 0 until n) {
+            val c = cover[i]
+            if (c <= 0f) continue
+            if (c < 1f) {
+                val pid = ls.pids[i]
+                out[i] += (1f - c) * (if (wd) defaults[pid] else if (ls.hasWritten[i]) ls.written[i] else values[pid])
+            }
+            set[i] = true
         }
     }
 

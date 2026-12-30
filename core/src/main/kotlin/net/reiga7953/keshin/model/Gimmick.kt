@@ -173,12 +173,38 @@ class Transition(
     val durationRelative: Boolean = false,
 )
 
-/** 状態で流すもの: アニメーション 1 本か、1 次元のブレンドツリー */
+/** 状態で流すもの: アニメーション 1 本か、ブレンドツリー（子にブレンドツリーを入れられる） */
 sealed interface Motion {
     class Clip(val clip: Int) : Motion
 
-    /** param の値で children（しきい値, アニメーションの番号）を混ぜる */
-    class Blend1D(val param: Int, val thresholds: FloatArray, val clips: IntArray) : Motion
+    /**
+     * パラメーターの値で [children] を混ぜる。[param] は混ぜるパラメーター（2 次元なら横。ダイレクトでは -1）、[paramY] は 2 次元の縦。
+     * [normalized] はダイレクトで、重みの和が 1 を超えたら和で割る
+     */
+    class Blend(val type: BlendType, val param: Int, val paramY: Int, val normalized: Boolean, val children: List<BlendChild>) : Motion
+}
+
+/** ブレンドツリーの混ぜ方（Unity の BlendTreeType） */
+enum class BlendType { SIMPLE_1D, SIMPLE_DIRECTIONAL_2D, FREEFORM_DIRECTIONAL_2D, FREEFORM_CARTESIAN_2D, DIRECT }
+
+/**
+ * ブレンドツリーの子。[threshold] は 1 次元のしきい値、[x]・[y] は 2 次元の点、[param] はダイレクトで重みにするパラメーター（ほかは -1）。
+ * [timeScale] は状態の長さだけに効き（子の長さをこれで割る）、[cycleOffset] は正規化した時間に足す
+ */
+class BlendChild(
+    val motion: Motion,
+    val threshold: Float = 0f,
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val param: Int = -1,
+    val timeScale: Float = 1f,
+    val cycleOffset: Float = 0f,
+) {
+    companion object {
+        const val MIN_TIME_SCALE = 0.001f
+        const val MAX_TIME_SCALE = 1000f
+        const val MAX_CYCLE_OFFSET = 1000f
+    }
 }
 
 class AnimState(

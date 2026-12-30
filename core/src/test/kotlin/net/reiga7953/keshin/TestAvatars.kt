@@ -73,6 +73,8 @@ object TestAvatars {
         images: List<Image> = emptyList(),
         icons: List<Image> = emptyList(),
         gimmick: Gimmick = Gimmick.EMPTY,
+        /** シェイプキーの初期の重み。null なら 0 */
+        morphWeights: FloatArray? = null,
     ): Avatar {
         val globals = ArrayList<Mat4>()
         for ((i, s) in specs.withIndex()) {
@@ -83,7 +85,7 @@ object TestAvatars {
             Node(s.name, s.parent, specs.indices.filter { specs[it].parent == i }.toIntArray(), s.rest, if (i == meshNode) 0 else -1)
         }
         val skins = if (joints.isEmpty()) emptyList() else listOf(Skin(joints, joints.map { globals[it].inverse() }))
-        val mesh = Mesh(meshNode, if (joints.isEmpty()) -1 else 0, listOf(primitive), morphNames, FloatArray(morphNames.size), 0, 0)
+        val mesh = Mesh(meshNode, if (joints.isEmpty()) -1 else 0, listOf(primitive), morphNames, morphWeights ?: FloatArray(morphNames.size), 0, 0)
         val human = IntArray(HumanBone.entries.size) { -1 }
         for ((bone, node) in humanoid) human[bone.ordinal] = node
         return Avatar(
