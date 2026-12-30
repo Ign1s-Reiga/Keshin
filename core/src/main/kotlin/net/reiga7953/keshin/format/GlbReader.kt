@@ -276,18 +276,25 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
             val baseColor = pbr?.fixedFloatsOrNull("baseColorFactor", 4, 0f..1f) ?: floatArrayOf(1f, 1f, 1f, 1f)
             var image = -1
             var sampler = Sampler.DEFAULT
-            pbr?.objOrNull("baseColorTexture")?.let { info ->
+            /** textureInfo（index と texCoord 0）の画像とサンプラー */
+            fun texture(info: JsonObject): Pair<Int, Sampler> {
                 checkExtensions(info, emptySet())
                 val texture = textures[info.index("index", textures.size, "テクスチャ")]
                 info.intOrNull("texCoord", 0..0)
-                image = texture.first
-                sampler = texture.second
+                return texture
+            }
+            pbr?.objOrNull("baseColorTexture")?.let { info ->
+                val (i, s) = texture(info)
+                image = i
+                sampler = s
             }
             val emissive = m.fixedFloatsOrNull("emissiveFactor", 3, 0f..1f) ?: floatArrayOf(0f, 0f, 0f)
+            val emissiveTexture = m.objOrNull("emissiveTexture")?.let { texture(it) }
             val alphaMode = m.choiceOrNull("alphaMode", ALPHA_MODES) ?: AlphaMode.OPAQUE
             val cutoff = m.floatOrNull("alphaCutoff", 0f..Float.MAX_VALUE) ?: 0.5f
             val ext = checkExtensions(m, setOf(GlbReader.EXT_UNLIT, GlbReader.EXT_TOON))
             val unlit = ext?.objOrNull(GlbReader.EXT_UNLIT) != null
+            val shadeTexture = ext?.objOrNull(GlbReader.EXT_TOON)?.objOrNull("shadeMultiplyTexture")?.let { texture(it) }
             val shadow = ext?.objOrNull(GlbReader.EXT_TOON)?.let { t ->
                 val d = ToonShadow(floatArrayOf(0f, 0f, 0f))
                 ToonShadow(
@@ -305,6 +312,8 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
             Material(
                 name, if (unlit) Shading.UNLIT else Shading.TOON, baseColor, shadow, image, sampler,
                 alphaMode, cutoff, emissive, m.bool("doubleSided", false),
+                shadeTexture?.first ?: -1, shadeTexture?.second ?: Sampler.DEFAULT,
+                emissiveTexture?.first ?: -1, emissiveTexture?.second ?: Sampler.DEFAULT,
             )
         }
     }

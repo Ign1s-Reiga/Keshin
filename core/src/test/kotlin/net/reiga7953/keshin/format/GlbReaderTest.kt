@@ -177,4 +177,28 @@ class GlbReaderTest {
         kotlin.test.assertContentEquals(delta, p.morphs[0].tangents)
         kotlin.test.assertNull(KeshinReader.read(TestKeshin().build()).meshes[1].primitives[0].tangents)
     }
+
+    /** 発光の画像（emissiveTexture）と影の画像（トゥーンの拡張の shadeMultiplyTexture）を、テクスチャのサンプラーと一緒に読む */
+    @Test
+    fun readsShadeAndEmissiveTextures() {
+        val materials = { k: TestKeshin -> k.glb.json.a("materials") }
+        val a = KeshinReader.read(TestKeshin().apply {
+            materials(this).at(0)["emissiveTexture"] = obj("index" to 1)
+            materials(this).at(0).o("extensions").o(GlbReader.EXT_TOON)["shadeMultiplyTexture"] = obj("index" to 0)
+        }.build())
+        val m = a.materials[0]
+        kotlin.test.assertEquals(1, m.emissiveImage)
+        kotlin.test.assertEquals(net.reiga7953.keshin.model.Sampler.DEFAULT, m.emissiveSampler)
+        kotlin.test.assertEquals(0, m.shadeImage)
+        kotlin.test.assertEquals(net.reiga7953.keshin.model.MagFilter.NEAREST, m.shadeSampler.magFilter)
+        // 基本・影・発光の順（同じ画像なら何度でも出る）
+        kotlin.test.assertEquals(listOf(0, 0, 1), m.usedImages)
+        val plain = KeshinReader.read(TestKeshin().build()).materials[0]
+        kotlin.test.assertEquals(-1, plain.emissiveImage)
+        kotlin.test.assertEquals(-1, plain.shadeImage)
+        assertRejects("texCoord が範囲外です") { materials(this).at(0)["emissiveTexture"] = obj("index" to 1, "texCoord" to 1) }
+        assertRejects("の番号 3 が範囲外です（テクスチャ は 2 個）") {
+            materials(this).at(0).o("extensions").o(GlbReader.EXT_TOON)["shadeMultiplyTexture"] = obj("index" to 3)
+        }
+    }
 }

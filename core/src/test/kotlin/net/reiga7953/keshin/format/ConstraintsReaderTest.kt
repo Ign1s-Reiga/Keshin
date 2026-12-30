@@ -93,6 +93,42 @@ class ConstraintsReaderTest {
     }
 
     @Test
+    fun readsVrmConstraints() {
+        val k = TestKeshin().apply {
+            constraints = obj(
+                "constraints" to arr(
+                    obj("name" to "Roll", "type" to "vrmRoll", "node" to "4-Head", "weight" to 0.5, "sources" to arr(obj("node" to "7-LeftHand", "weight" to 1)), "axis" to "+y"),
+                    obj("name" to "Aim", "type" to "vrmAim", "node" to "4-Head", "weight" to 1, "sources" to arr(obj("node" to "3-Spine", "weight" to 1)), "axis" to "-z"),
+                    obj("name" to "Copy", "type" to "vrmRotation", "node" to "0-Hat", "weight" to 1, "sources" to arr(obj("node" to "4-Head", "weight" to 1))),
+                ),
+            )
+        }
+        val (roll, aim, copy) = KeshinReader.read(k.build()).constraints.list
+        assertEquals(ConstraintType.VRM_ROLL, roll.type)
+        assertEquals(Vec3(0f, 1f, 0f), roll.vrmAxis)
+        assertEquals(0.5f, roll.weight)
+        assertEquals(listOf(7), roll.sources.map { it.node })
+        assertEquals(ConstraintType.VRM_AIM, aim.type)
+        assertEquals(Vec3(0f, 0f, -1f), aim.vrmAxis)
+        assertEquals(ConstraintType.VRM_ROTATION, copy.type)
+        assertEquals(0, copy.node)
+    }
+
+    @Test
+    fun rejectsBrokenVrmConstraints() {
+        fun TestKeshin.add(vararg pairs: Pair<String, Any?>) = constraints.a("constraints").add(obj("name" to "V", "node" to "4-Head", "weight" to 1, *pairs))
+        val one = arr(obj("node" to "7-LeftHand", "weight" to 1))
+        assertRejects("type の値 \"vrmTwist\" は使えません") { add("type" to "vrmTwist", "sources" to one) }
+        assertRejects("axis の値 \"-x\" は使えません") { add("type" to "vrmRoll", "sources" to one, "axis" to "-x") }
+        assertRejects("axis がありません") { add("type" to "vrmAim", "sources" to one) }
+        assertRejects("は VRM のコンストレイントなので 1 つにします（2 個あります）") {
+            add("type" to "vrmRotation", "sources" to arr(obj("node" to "7-LeftHand", "weight" to 1), obj("node" to "3-Spine", "weight" to 1)))
+        }
+        assertRejects("node に自分のノードは指せません") { add("type" to "vrmRotation", "sources" to arr(obj("node" to "4-Head", "weight" to 1))) }
+        assertRejects("localSpace・freezeToWorld・smoothing を使えません") { add("type" to "vrmRotation", "sources" to one, "smoothing" to 1) }
+    }
+
+    @Test
     fun rejectsBrokenConstraints() {
         assertRejects("type の値 \"follow\" は使えません") { constraint(0)["type"] = "follow" }
         assertRejects("weight がありません") { constraint(0).remove("weight") }

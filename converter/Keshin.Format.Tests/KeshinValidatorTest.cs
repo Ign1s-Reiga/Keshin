@@ -15,6 +15,23 @@ public class KeshinValidatorTest
         Assert.True(problems.Any(p => p.Contains(expected)), $"「{expected}」がありません:\n{string.Join("\n", problems)}");
     }
 
+    [Fact]
+    public void ChecksVrmConstraints()
+    {
+        Constraint Add(Avatar a, ConstraintType type, Vector3 axis, params int[] sources)
+        {
+            var c = new Constraint("V", type, 6) { VrmAxis = axis };
+            foreach (var s in sources) c.Sources.Add(new ConstraintSource(s, 1f));
+            a.Constraints.Constraints.Add(c);
+            return c;
+        }
+        Rejects("の source は 1 つにします（2 個あります）", a => Add(a, ConstraintType.VrmRotation, Vector3.UnitX, 1, 2));
+        Rejects("の source が自分のノードを指しています", a => Add(a, ConstraintType.VrmRotation, Vector3.UnitX, 6));
+        Rejects("の軸が +X・+Y・+Z のどれかではありません", a => Add(a, ConstraintType.VrmRoll, -Vector3.UnitX, 1));
+        Rejects("の軸が ±X・±Y・±Z のどれかではありません", a => Add(a, ConstraintType.VrmAim, Vector3.One, 1));
+        Rejects("localSpace・freezeToWorld・smoothing を使えません", a => Add(a, ConstraintType.VrmAim, Vector3.UnitY, 1).Smoothing = 1f);
+    }
+
     /// <summary>Full() を直して検査し、問題が無いことを確かめる</summary>
     private static void Accepts(Action<Avatar> edit)
     {
@@ -113,6 +130,9 @@ public class KeshinValidatorTest
         Rejects("マテリアル 0 番「Body」の切り抜きのしきい値 -1 が範囲外です（0 以上）", a => a.Materials[0].AlphaCutoff = -1f);
         Rejects("マテリアル 1 番「Hat」の拡大の方法 1 は使えません", a => a.Materials[1].Sampler = new Sampler(1, null, Sampler.Repeat, Sampler.Repeat));
         Rejects("マテリアル 1 番「Hat」の繰り返しの方法（0, 10497）は使えません", a => a.Materials[1].Sampler = new Sampler(null, null, 0, Sampler.Repeat));
+        Rejects("マテリアル 2 番「Hat-Blue」に影の色が無いのに、影の画像があります", a => a.Materials[2].ShadeImage = 0);
+        Rejects("マテリアル 0 番「Body」の影の画像の拡大の方法 1 は使えません", a => a.Materials[0].ShadeSampler = new Sampler(1, null, Sampler.Repeat, Sampler.Repeat));
+        Rejects("マテリアル 0 番「Body」の発光の画像の縮小の方法 2 は使えません", a => a.Materials[0].EmissiveSampler = new Sampler(null, 2, Sampler.Repeat, Sampler.Repeat));
         Rejects("メッシュ 0 番のシェイプキー 0 番の最初の重み 1.5 が範囲外です（0～1）", a => a.Meshes[0].MorphWeights.Add(1.5f));
         Rejects("ノード 1 番の回転が正しいクォータニオンではありません", a => a.Nodes[1].Rotation = new Quaternion(0, 0, 0, 0));
     }

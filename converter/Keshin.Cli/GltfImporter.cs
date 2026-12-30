@@ -25,6 +25,9 @@ public sealed class GltfImporter
     private readonly Vrm? vrm;
     private readonly K.Avatar avatar = new K.Avatar();
 
+    /// <summary>足した 1×1 の白い画像の番号（<see cref="WhiteImage"/>）。まだなら -1</summary>
+    private int whiteImage = -1;
+
     /// <summary>glTF のノードの番号 → 書き出すノードの番号</summary>
     private readonly Dictionary<int, int> nodeMap = new Dictionary<int, int>();
 
@@ -105,6 +108,7 @@ public sealed class GltfImporter
         Humanoid();
         VrmSprings();
         VrmExpressions();
+        VrmConstraints();
         if (options.Springs != null)
         {
             // 骨が見つからないか、いくつも当てはまるものは入れない（SpringsImport が警告する）
@@ -247,11 +251,12 @@ public sealed class GltfImporter
                     }
                 }
             }
+            var mtoon = vrm != null && vrm.MToon.ContainsKey(m.LogicalIndex);
             if (m.FindChannel("Emissive") is G.MaterialChannel emissive)
             {
                 var c = Clamp01($"マテリアル「{name}」の発光の色", new Vector4(emissive.Color.X, emissive.Color.Y, emissive.Color.Z, 0f));
                 k.Emissive = new Vector3(c.X, c.Y, c.Z);
-                if (emissive.Texture != null) Warn($"マテリアル「{name}」の発光のテクスチャは使いません");
+                if (emissive.Texture != null && k.Emissive != Vector3.Zero) EmissiveTexture(k, m, emissive, name, mtoon);
             }
             if (vrm != null && vrm.MToon.TryGetValue(m.LogicalIndex, out var shade))
             {
@@ -265,7 +270,7 @@ public sealed class GltfImporter
     /// <summary>
     /// MToon の影を Keshin の影にする。MToon は KHR_materials_unlit を一緒に持つが、トゥーンとして描く。
     /// Keshin の影は「元の色 × 影の色」なので、MToon の影（影の色 × 影のテクスチャ）を基本の色で割って影の色にする。
-    /// 影のテクスチャが基本のテクスチャと違えば（無ければ）、影の側にも基本のテクスチャの模様が出るので警告する
+    /// 影のテクスチャが基本のテクスチャと違えば（無ければ）、影の側のテクスチャとして持たせる（<see cref="ShadeTexture"/>）
     /// </summary>
     private void MToon(K.Material k, Vrm.Shade shade, int baseImage)
     {
@@ -278,8 +283,74 @@ public sealed class GltfImporter
         k.ShadeBorder = shade.Border;
         k.ShadeBlur = shade.Blur;
         k.ShadeStrength = 1f;
-        if (shade.Image != baseImage) Warn($"マテリアル「{k.Name}」の MToon の影のテクスチャは使いません（影の色だけを、基本の色に対する比で写しました）");
+        if (shade.Image != baseImage) ShadeTexture(k, shade);
         if (shade.OutOfRange) Warn($"マテリアル「{k.Name}」の MToon の影の境目が範囲をはみ出すので、真裏か真正面に近いところの明るさが少し違います");
+    }
+
+    /// <summary>
+    /// MToon の影のテクスチャが基本のテクスチャと違う時、影の側でそのテクスチャ（無ければ白）を使う。
+    /// Mod は影の色を「影の色の比 × 影のテクスチャ ÷ 基本のテクスチャ」にするので、影は MToon と同じ「影の色 × 影のテクスチャ」になる。
+    /// MToon はどのテクスチャも基本のテクスチャの拡大・ずらしで読むので、UV はそのまま使える
+    /// </summary>
+    private void ShadeTexture(K.Material k, Vrm.Shade shade)
+    {
+        if (shade.Texture < 0)
+        {
+            k.ShadeImage = WhiteImage();
+            return;
+        }
+        var texture = model.LogicalTextures[shade.Texture];
+        var image = ImageOf(texture, k.Name);
+        if (image < 0)
+        {
+            Warn($"マテリアル「{k.Name}」の MToon の影のテクスチャが読めないので、影の色だけを、基本の色に対する比で写しました");
+            return;
+        }
+        k.ShadeImage = image;
+        k.ShadeSampler = SamplerOf(texture.Sampler);
+    }
+
+    /// <summary>
+    /// 発光のテクスチャ（発光の色に掛ける）。UV は基本のテクスチャの拡大・ずらしで焼いてあるので、拡大・ずらしが基本のテクスチャと同じ時だけ使える
+    /// （MToon はどのテクスチャも基本のテクスチャの拡大・ずらしで読むので、いつでも使える）。使えない時は、光りすぎないように発光を入れない
+    /// </summary>
+    private void EmissiveTexture(K.Material k, G.Material m, G.MaterialChannel emissive, string name, bool mtoon)
+    {
+        if (emissive.TextureCoordinate != 0) Warn($"マテリアル「{name}」の発光のテクスチャは 2 つ目の UV を使っていますが、1 つ目の UV として扱います");
+        var baseTransform = m.FindChannel("BaseColor") is G.MaterialChannel b && b.Texture != null ? b.TextureTransform : null;
+        if (!mtoon && !SameTransform(emissive.TextureTransform, baseTransform))
+        {
+            Warn($"マテリアル「{name}」の発光は、テクスチャの拡大・ずらしが基本のテクスチャと違うので入れませんでした");
+            k.Emissive = Vector3.Zero;
+            return;
+        }
+        var image = ImageOf(emissive.Texture, name);
+        if (image < 0)
+        {
+            Warn($"マテリアル「{name}」の発光は、テクスチャが読めないので入れませんでした");
+            k.Emissive = Vector3.Zero;
+            return;
+        }
+        k.EmissiveImage = image;
+        k.EmissiveSampler = SamplerOf(emissive.TextureSampler ?? emissive.Texture.Sampler);
+    }
+
+    private static bool SameTransform(G.TextureTransform? a, G.TextureTransform? b)
+    {
+        static (Vector2, Vector2, float) Of(G.TextureTransform? t) => t == null ? (Vector2.Zero, Vector2.One, 0f) : (t.Offset, t.Scale, t.Rotation);
+        return Of(a) == Of(b);
+    }
+
+    /// <summary>1×1 の白い画像（影のテクスチャが無い MToon の、影の側のテクスチャ）。初めてなら足す</summary>
+    private int WhiteImage()
+    {
+        if (whiteImage < 0)
+        {
+            var png = new SkiaImageCodec().EncodePng(new Keshin.Format.Images.RgbaImage(1, 1, new byte[] { 255, 255, 255, 255 }));
+            avatar.Images.Add(new K.Image(K.ImageFormat.Png, png, 1, 1));
+            whiteImage = avatar.Images.Count - 1;
+        }
+        return whiteImage;
     }
 
     private Vector4 Clamp01(string what, Vector4 v)
@@ -931,6 +1002,39 @@ public sealed class GltfImporter
         if (empty.Count > 0) Warn($"VRM の表情（{string.Join("・", empty)}）は、シェイプキーを動かさないので入れません");
         var materials = vrm.Expressions.Where(e => e.MaterialBinds > 0).Select(e => e.Name).ToList();
         if (materials.Count > 0) Warn($"VRM の表情（{string.Join("・", materials)}）の色とテクスチャの変化は入れません（シェイプキーだけを入れます）");
+    }
+
+    // ------------------------------------------------------------ VRM のコンストレイント
+
+    /// <summary>
+    /// VRM 1.0 のコンストレイント（VRMC_node_constraint）を、VRM の計算のまま解くコンストレイント（vrmRoll・vrmAim・vrmRotation）にする。
+    /// 初期姿勢は Keshin のノードの初期姿勢（glTF のまま）を使うので、ここでは軸と weight と source だけを写す
+    /// </summary>
+    private void VrmConstraints()
+    {
+        if (vrm == null || vrm.Constraints.Count == 0) return;
+        foreach (var c in vrm.Constraints)
+        {
+            if (!nodeMap.TryGetValue(c.Node, out var node) || !nodeMap.TryGetValue(c.Source, out var source))
+            {
+                Warn($"VRM のコンストレイント（ノード {c.Node} 番）は、ノードか source がシーンから辿れないので入れません");
+                continue;
+            }
+            if (node == source)
+            {
+                Warn($"VRM のコンストレイント（ノード「{avatar.Nodes[node].Name}」）は、source が自分自身なので入れません");
+                continue;
+            }
+            var type = c.Kind switch
+            {
+                "roll" => K.ConstraintType.VrmRoll,
+                "aim" => K.ConstraintType.VrmAim,
+                _ => K.ConstraintType.VrmRotation,
+            };
+            var k = new K.Constraint($"VRM {c.Kind} {avatar.Nodes[node].Name}", type, node) { Weight = c.Weight, VrmAxis = c.Axis };
+            k.Sources.Add(new K.ConstraintSource(source, 1f));
+            avatar.Constraints.Constraints.Add(k);
+        }
     }
 
     // ------------------------------------------------------------ Humanoid と身長

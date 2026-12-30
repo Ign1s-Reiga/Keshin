@@ -188,6 +188,64 @@ public class GltfImporterTest
         Assert.Contains(warnings, w => w.Contains("検査を省いて読みました"));
     }
 
+    /// <summary>
+    /// 発光のテクスチャは、拡大・ずらしが基本のテクスチャと同じ時だけ使う（UV は基本のテクスチャに合わせて焼くため）。
+    /// 違う時は、テクスチャの無い発光で全体が光らないように、発光を入れない
+    /// </summary>
+    [Fact]
+    public void UsesTheEmissiveTextureOnlyWhenItSharesTheBaseUv()
+    {
+        var g = new TestGltf();
+        g.Json["nodes"] = new JsonArray(new JsonObject { ["name"] = "N" });
+        g.Scene(0);
+        g.Json["extensionsUsed"] = new JsonArray("KHR_texture_transform");
+        JsonObject Moved() => new JsonObject { ["KHR_texture_transform"] = new JsonObject { ["scale"] = TestGltf.Numbers(2, 2) } };
+        g.Json["materials"] = new JsonArray(
+            new JsonObject
+            {
+                ["name"] = "Glow",
+                ["pbrMetallicRoughness"] = new JsonObject { ["baseColorTexture"] = new JsonObject { ["index"] = 0 } },
+                ["emissiveFactor"] = TestGltf.Numbers(0, 1, 0.5f),
+                ["emissiveTexture"] = new JsonObject { ["index"] = 1 },
+            },
+            new JsonObject
+            {
+                ["name"] = "Moved",
+                ["pbrMetallicRoughness"] = new JsonObject { ["baseColorTexture"] = new JsonObject { ["index"] = 0 } },
+                ["emissiveFactor"] = TestGltf.Numbers(1, 1, 1),
+                ["emissiveTexture"] = new JsonObject { ["index"] = 1, ["extensions"] = Moved() },
+            },
+            new JsonObject
+            {
+                ["name"] = "BothMoved",
+                ["pbrMetallicRoughness"] = new JsonObject { ["baseColorTexture"] = new JsonObject { ["index"] = 0, ["extensions"] = Moved() } },
+                ["emissiveFactor"] = TestGltf.Numbers(1, 1, 1),
+                ["emissiveTexture"] = new JsonObject { ["index"] = 1, ["extensions"] = Moved() },
+            });
+        g.Json["samplers"] = new JsonArray(new JsonObject { ["magFilter"] = 9728, ["wrapS"] = 33071 });
+        g.Json["textures"] = new JsonArray(
+            new JsonObject { ["source"] = g.Image(TestImages.Png(4, 4), "image/png") },
+            new JsonObject { ["source"] = g.Image(TestImages.Png(2, 2), "image/png"), ["sampler"] = 0 });
+        var (a, warnings) = Import(g);
+
+        var glow = a.Materials[0];
+        Assert.Equal(new Vector3(0, 1, 0.5f), glow.Emissive);
+        Assert.Equal(1, glow.EmissiveImage);
+        Assert.Equal(new Sampler(9728, null, Sampler.ClampToEdge, Sampler.Repeat), glow.EmissiveSampler);
+        Assert.Equal((2, 2), (a.Images[1].Width, a.Images[1].Height));
+
+        var moved = a.Materials[1];
+        Assert.Equal(Vector3.Zero, moved.Emissive);
+        Assert.Equal(-1, moved.EmissiveImage);
+        Assert.Contains(warnings, w => w.Contains("マテリアル「Moved」の発光は、テクスチャの拡大・ずらしが基本のテクスチャと違うので入れませんでした"));
+
+        var both = a.Materials[2];
+        Assert.Equal(Vector3.One, both.Emissive);
+        Assert.Equal(1, both.EmissiveImage);
+        Assert.DoesNotContain(warnings, w => w.Contains("BothMoved"));
+        Assert.Equal(2, a.Images.Count);
+    }
+
     [Fact]
     public void MapsHumanoidBonesByNodeName()
     {

@@ -108,7 +108,7 @@ object KeshinReader {
                 shaderSources.isNotEmpty() -> reject("shaders/ の GLSL があるのに shaders.json がありません")
                 else -> ConvertedShaders.EMPTY
             }
-            checkTextureMemory(images, converted.onlyImages(glb.materials.map { it.image }.filter { it >= 0 }.toSet()), limits)
+            checkTextureMemory(images, converted.onlyImages(glb.materials.flatMap { it.usedImages }.toSet()), limits)
             return Avatar(
                 manifest.meta, glb.nodes, glb.nodeOrder, glb.skins, glb.meshes, glb.materials,
                 images, icons, humanoid, gimmick, springs, constraints, motions, converted,

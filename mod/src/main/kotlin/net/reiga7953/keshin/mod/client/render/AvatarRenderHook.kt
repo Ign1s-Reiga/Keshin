@@ -172,15 +172,22 @@ object AvatarRenderHook {
             if (!avatar.driver.skinned.meshVisible[part.mesh]) continue
             val index = avatar.driver.materialOf(part.primitive)
             val material = avatar.avatar.materials.getOrNull(index)
-            val texture = when {
-                material == null || material.image < 0 -> AvatarTextures.white()
-                else -> AvatarTextures.texture(avatar, material.image, material.sampler) ?: continue
-            }
+            val textures = textures(avatar, material) ?: continue
             val row = if (material == null) AvatarTextures.noMaterialRow(avatar) else index
-            collector.submitCustomGeometry(poseStack, renderType(material, texture, materials)) { pose, buffer ->
+            collector.submitCustomGeometry(poseStack, renderType(material, textures, materials)) { pose, buffer ->
                 arm.emit(part, VertexConsumerSink(pose, buffer, light, OverlayTexture.NO_OVERLAY, row))
             }
         }
+    }
+
+    /** マテリアルのテクスチャ（基本・影・発光）。無いものは白。このフレームでまだ作れないものがあれば null */
+    private fun textures(avatar: LoadedAvatar, material: Material?): Triple<Identifier, Identifier, Identifier>? {
+        fun of(image: Int, sampler: net.reiga7953.keshin.model.Sampler): Identifier? = if (image < 0) AvatarTextures.white() else AvatarTextures.texture(avatar, image, sampler)
+        if (material == null) return Triple(AvatarTextures.white(), AvatarTextures.white(), AvatarTextures.white())
+        val base = of(material.image, material.sampler) ?: return null
+        val shade = of(material.shadeImage, material.shadeSampler) ?: return null
+        val emissive = of(material.emissiveImage, material.emissiveSampler) ?: return null
+        return Triple(base, shade, emissive)
     }
 
     /** 素手のほかでバニラが腕を描くとき（地図を持っているとき）は、アバターを着ていればバニラの腕（スキン）を出さない */
@@ -256,12 +263,9 @@ object AvatarRenderHook {
             wanted?.noteVisible(index)
             if (converted != null && converted.submit(primitive, index, poseStack, collector, light, overlay)) continue
             val material = a.materials.getOrNull(index)
-            val texture = when {
-                material == null || material.image < 0 -> AvatarTextures.white()
-                else -> AvatarTextures.texture(avatar, material.image, material.sampler) ?: continue
-            }
+            val textures = textures(avatar, material) ?: continue
             val row = if (material == null) AvatarTextures.noMaterialRow(avatar) else index
-            collector.submitCustomGeometry(poseStack, renderType(material, texture, materials)) { pose, buffer ->
+            collector.submitCustomGeometry(poseStack, renderType(material, textures, materials)) { pose, buffer ->
                 skinned.emitPrimitive(primitive, VertexConsumerSink(pose, buffer, light, overlay, row))
             }
         }
@@ -416,7 +420,7 @@ object AvatarRenderHook {
      * 半透明でも片面なら裏面を消す（裏向きの面を重ねたメッシュ、たとえば外向きと内向きの 2 枚を重ねたサングラスのレンズを、Unity と同じく見ている側だけ描く）。
      * 切り抜きのしきい値はバニラと同じ 0.1（マテリアルの alphaCutoff は使わない）
      */
-    private fun renderType(material: Material?, texture: Identifier, materials: Identifier): RenderType {
+    private fun renderType(material: Material?, textures: Triple<Identifier, Identifier, Identifier>, materials: Identifier): RenderType {
         val doubleSided = material?.doubleSided == true
         val kind = when {
             material?.alphaMode == AlphaMode.BLEND && doubleSided -> AvatarRenderTypes.Kind.TRANSLUCENT
@@ -424,7 +428,7 @@ object AvatarRenderHook {
             doubleSided -> AvatarRenderTypes.Kind.CUTOUT
             else -> AvatarRenderTypes.Kind.CUTOUT_CULL
         }
-        return AvatarRenderTypes.of(kind, texture, materials)
+        return AvatarRenderTypes.of(kind, textures.first, textures.second, textures.third, materials)
     }
 
     /**

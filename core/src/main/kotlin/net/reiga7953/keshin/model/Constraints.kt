@@ -14,7 +14,11 @@ class Constraints(val list: List<Constraint>) {
     }
 }
 
-enum class ConstraintType { POSITION, ROTATION, SCALE, PARENT, AIM, LOOK_AT }
+/**
+ * 種類。VRM_ROLL・VRM_AIM・VRM_ROTATION は VRM の VRMC_node_constraint の roll・aim・rotation で、VRM の仕様の式で解く
+ * （source は 1 つ、初期姿勢はノードの初期姿勢）
+ */
+enum class ConstraintType { POSITION, ROTATION, SCALE, PARENT, AIM, LOOK_AT, VRM_ROLL, VRM_AIM, VRM_ROTATION }
 
 /** aim の上の向きの決め方 */
 enum class WorldUp { SCENE, VECTOR, NODE, NODE_ROTATION, NONE }
@@ -52,6 +56,8 @@ class Constraint(
     val upNode: Int = -1,
     /** lookAt: [upNode] がないときの、狙う軸（+Z）の周りの回転（度） */
     val roll: Float = 0f,
+    /** vrmRoll: ねじれを写す軸（+X・+Y・+Z）。vrmAim: source へ向ける軸（±X・±Y・±Z）。どちらも自分の局所の軸 */
+    val vrmAxis: Vec3 = Vec3(1f, 0f, 0f),
     /** VRChat の Solve In Local Space。source などの局所の値を使い、求めた値をそのまま局所の値にする */
     val localSpace: Boolean = false,
     /** VRChat の Freeze To World。初めて解いたときの世界の姿勢にとどめる（source・weight・rest は使わない。source は無くてもよい） */

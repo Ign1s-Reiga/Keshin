@@ -86,6 +86,12 @@ namespace Keshin.Format.Writing
                     o.Add("roll", c.Roll);
                     if (c.UpNode >= 0) o.Add("upNode", Refs.Node(a, c.UpNode));
                     break;
+                case ConstraintType.VrmRoll:
+                case ConstraintType.VrmAim:
+                    o.Add("axis", AxisName(c.VrmAxis) ?? throw new ArgumentOutOfRangeException(nameof(c), "VrmAxis"));
+                    break;
+                case ConstraintType.VrmRotation:
+                    break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(c));
             }
@@ -93,6 +99,18 @@ namespace Keshin.Format.Writing
         }
 
         private static List<object?> Axes(bool[] axes) => new List<object?> { axes[0], axes[1], axes[2] };
+
+        /// <summary>VRM のコンストレイントの軸の名前（+x・-x・+y・-y・+z・-z）。軸でなければ null</summary>
+        public static string? AxisName(System.Numerics.Vector3 v)
+        {
+            if (v == System.Numerics.Vector3.UnitX) return "+x";
+            if (v == -System.Numerics.Vector3.UnitX) return "-x";
+            if (v == System.Numerics.Vector3.UnitY) return "+y";
+            if (v == -System.Numerics.Vector3.UnitY) return "-y";
+            if (v == System.Numerics.Vector3.UnitZ) return "+z";
+            if (v == -System.Numerics.Vector3.UnitZ) return "-z";
+            return null;
+        }
 
         /// <summary>aim で worldUpVector を使う決め方</summary>
         public static bool UsesVector(WorldUp w) => w == WorldUp.Vector || w == WorldUp.NodeRotation;
@@ -108,6 +126,9 @@ namespace Keshin.Format.Writing
             ConstraintType.Parent => "parent",
             ConstraintType.Aim => "aim",
             ConstraintType.LookAt => "lookAt",
+            ConstraintType.VrmRoll => "vrmRoll",
+            ConstraintType.VrmAim => "vrmAim",
+            ConstraintType.VrmRotation => "vrmRotation",
             _ => throw new ArgumentOutOfRangeException(nameof(t)),
         };
 

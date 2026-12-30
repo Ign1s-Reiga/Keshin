@@ -195,7 +195,7 @@ namespace Keshin.Unity
             var codec = new UnityImageCodec();
             var limits = KeshinLimits.Default;
             var a = reader.Avatar;
-            var shaderOnly = a.Shaders.OnlyImages(a.Materials.Select(m => m.Image).Where(i => i >= 0));
+            var shaderOnly = a.Shaders.OnlyImages(a.Materials.SelectMany(m => m.UsedImages));
             var fitted = new (int Width, int Height)[reader.Textures.Count];
             foreach (var group in new[] { false, true })
             {

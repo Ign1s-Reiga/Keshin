@@ -476,4 +476,45 @@ class ConstraintSolverTest {
         close(Vec3(-3f, 0f, 1f), s.at(5))
         close(yaw(87.1875f), s.pose[5].r)
     }
+
+    // ------------------------------------------------------------ VRM（VRMC_node_constraint）
+
+    private fun around(axis: Vec3, degrees: Float) = Quat.axisAngle(axis, (degrees * PI / 180).toFloat())
+
+    @Test
+    fun vrmRotationAddsTheSourceTurnToTheRest() {
+        // driven（初期姿勢で 10° 回っている）が、a の初期姿勢からの 30° を足して 40°
+        val c = Constraint("r", ConstraintType.VRM_ROTATION, 4, 1f, listOf(ConstraintSource(1, 1f)))
+        val a = avatar(listOf(c), mapOf(4 to Transform(r = yaw(10f))))
+        close(yaw(40f), solve(a) { pose[1] = Transform(Vec3(1f, 0f, 0f), yaw(30f)) }.pose[4].r)
+        // weight 0.5 なら初期姿勢（10°）との間
+        val half = avatar(listOf(Constraint("r", ConstraintType.VRM_ROTATION, 4, 0.5f, listOf(ConstraintSource(1, 1f)))), mapOf(4 to Transform(r = yaw(10f))))
+        close(yaw(25f), solve(half) { pose[1] = Transform(Vec3(1f, 0f, 0f), yaw(30f)) }.pose[4].r)
+    }
+
+    @Test
+    fun vrmRollTakesOnlyTheTwistAroundTheAxis() {
+        // a は Y 軸まわりに 20° 振れてから X 軸まわりに 40° ねじれている。driven は X 軸まわりのねじれ 40° だけを写す
+        val x = Vec3(1f, 0f, 0f)
+        val c = Constraint("roll", ConstraintType.VRM_ROLL, 4, 1f, listOf(ConstraintSource(1, 1f)), vrmAxis = x)
+        val s = solve(avatar(listOf(c))) { pose[1] = Transform(Vec3(1f, 0f, 0f), around(up, 20f) * around(x, 40f)) }
+        close(around(x, 40f), s.pose[4].r)
+        // 振れだけなら、ねじれは無い
+        val swing = solve(avatar(listOf(c))) { pose[1] = Transform(Vec3(1f, 0f, 0f), around(up, 20f)) }
+        close(Quat.IDENTITY, swing.pose[4].r)
+    }
+
+    @Test
+    fun vrmAimTurnsTheAxisTowardTheSource() {
+        // driven（原点）の +X を target（(0, 0, 2)）へ向ける: Y 軸まわりに −90°
+        val c = Constraint("aim", ConstraintType.VRM_AIM, 4, 1f, listOf(ConstraintSource(3, 1f)), vrmAxis = Vec3(1f, 0f, 0f))
+        val s = solve(avatar(listOf(c)))
+        close(yaw(-90f), s.pose[4].r)
+        close(Vec3(0f, 0f, 1f), s.globals[4].rotation().rotate(Vec3(1f, 0f, 0f)))
+        // 親（root）が 90° 回っても、+X は target を向く（局所の回転は同じ −90°）
+        val turned = solve(avatar(listOf(c))) { pose[0] = Transform(r = yaw(90f)) }
+        close(yaw(-90f), turned.pose[4].r)
+        val toward = (turned.at(3) - turned.at(4)).normalized()
+        close(toward, turned.globals[4].rotation().rotate(Vec3(1f, 0f, 0f)))
+    }
 }
