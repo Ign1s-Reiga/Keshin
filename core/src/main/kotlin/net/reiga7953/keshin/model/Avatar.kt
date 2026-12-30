@@ -30,6 +30,8 @@ class Avatar(
     val motions: AvatarMotions = AvatarMotions.EMPTY,
     /** 書き出しのときにマテリアルのシェーダーを変換したもの（`shaders.json`。無ければ空） */
     val shaders: ConvertedShaders = ConvertedShaders.EMPTY,
+    /** 音（`sounds.json` と `sounds/`。無ければ空） */
+    val sounds: Sounds = Sounds.EMPTY,
 ) {
     /** プリミティブの通し番号の数（ギミックのマテリアルの差し替えはこの番号で指す） */
     val primitiveCount: Int get() = meshes.sumOf { it.primitives.size }

@@ -1,9 +1,11 @@
 package net.reiga7953.keshin.format
 
+import net.reiga7953.keshin.audio.ImaAdpcm
 import net.reiga7953.keshin.humanoid.HumanBone
 import net.reiga7953.keshin.model.AvatarMotions
 import net.reiga7953.keshin.model.Constraints
 import net.reiga7953.keshin.model.Gimmick
+import net.reiga7953.keshin.model.Sounds
 import net.reiga7953.keshin.model.Springs
 import java.io.File
 import kotlin.test.Test
@@ -38,6 +40,13 @@ class SampleFilesTest {
         ConstraintsReaderTest().checkConstraints(a.constraints)
         MotionsReaderTest().checkMotions(a.motions)
         ShadersReaderTest().checkShaders(a.shaders)
+        SoundsReaderTest().checkSounds(a)
+        // C# の見本の音は三角波（周期 18 サンプル、振幅 16000）。IMA ADPCM の決まりの復号（Python の audioop）と同じサンプルになる
+        val clip = a.sounds.clips.single()
+        val pcm = ImaAdpcm.decode(clip.wav, clip.info)
+        assertEquals(27973L, pcm.sumOf { it.toLong() })
+        assertEquals(91679099219L, pcm.sumOf { it.toLong() * it })
+        assertContentEquals(shortArrayOf(0, 3043, 6917, 10439, 14556, 14003, 10481, 7279, 3537, 15, -3187, -6929), pcm.copyOf(12))
     }
 
     @Test
@@ -62,5 +71,6 @@ class SampleFilesTest {
         assertSame(Springs.EMPTY, a.springs)
         assertSame(Constraints.EMPTY, a.constraints)
         assertSame(AvatarMotions.EMPTY, a.motions)
+        assertSame(Sounds.EMPTY, a.sounds)
     }
 }

@@ -81,6 +81,16 @@ data class KeshinLimits(
     val maxShaderValues: Int = 2048,
     /** 1 つのプログラムのテクスチャの欄の数（lilToonMultiOutline で 57 個） */
     val maxShaderTextures: Int = 256,
+    /** sounds.json の大きさ */
+    val maxSoundsBytes: Int = 1024 * 1024,
+    /** 音を鳴らす場所（AudioSource）の数 */
+    val maxSoundSources: Int = 128,
+    /** sounds/<番号>.wav の数 */
+    val maxSoundClips: Int = 128,
+    /** sounds/<番号>.wav の 1 つの大きさ（44.1 kHz・1 チャンネルの IMA ADPCM は 1 秒 約 22 KB なので、12 分ほど） */
+    val maxSoundClipBytes: Int = 16 * 1024 * 1024,
+    /** sounds/<番号>.wav の合計の大きさ */
+    val maxSoundClipsBytes: Long = 64L * 1024 * 1024,
 ) {
     companion object {
         val DEFAULT = KeshinLimits()

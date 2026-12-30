@@ -1,4 +1,5 @@
 using System.Numerics;
+using Keshin.Format.Audio;
 using Keshin.Format.Model;
 using Keshin.Format.Writing;
 
@@ -219,6 +220,62 @@ public class KeshinValidatorTest
             a.Gimmick.Clips[0].Tracks[1].Keys[1] = 0.5f;
         });
         Rejects("アニメーション 0 番「HatOn」の曲線 0 番は kind が active なので spring は書けません", a => a.Gimmick.Clips[0].Tracks[0].Spring = 0);
+    }
+
+    [Fact]
+    public void ChecksSoundsAndSoundTracks()
+    {
+        // 音 0 番「Hat」はノード 6 番で鳴る場所から聞こえる音、1 番「Head」はノード 5 番で鳴る音。どちらも音のファイル 0 番（1 チャンネル）
+        static void Add(Avatar a)
+        {
+            a.Sounds.Clips.Add(new SoundClip("tone", TestAvatars.Tone()));
+            a.Sounds.Sources.Add(new SoundSource("Hat", 6, 0) { SpatialBlend = 1f, Rolloff = SoundRolloff.Linear, MinDistance = 0f, MaxDistance = 0f });
+            a.Sounds.Sources.Add(new SoundSource("Head", 5, 0));
+        }
+        Track On(int node, float value, int sound = 1) => new Track(TrackKind.SoundEnabled, node, new[] { 0f, value, float.PositiveInfinity, float.PositiveInfinity }) { Sound = sound };
+        var full = TestAvatars.Full();
+        Add(full);
+        full.Gimmick.DisabledSounds.Add(1);
+        full.Gimmick.Clips[0].Tracks.Add(On(5, 1f));
+        Assert.Empty(KeshinValidator.Check(full));
+
+        void Bad(string expected, Action<Avatar> edit) => Rejects(expected, a =>
+        {
+            Add(a);
+            edit(a);
+        });
+        Bad("音 0 番「Hat」の音のファイルの番号 1 が範囲外です（音のファイルは 1 個）", a => a.Sounds.Sources[0].Clip = 1);
+        Bad("音 0 番「Hat」のノードの番号 99 が範囲外です（ノードは 22 個）", a => a.Sounds.Sources[0].Node = 99);
+        Bad("音 0 番「Hat」の volume 1.5 が範囲外です（0～1）", a => a.Sounds.Sources[0].Volume = 1.5f);
+        Bad("音 0 番「Hat」の pitch 3 が範囲外です（0.5～2）", a => a.Sounds.Sources[0].Pitch = 3f);
+        Bad("音 0 番「Hat」の pitch 0.25 が範囲外です（0.5～2）", a => a.Sounds.Sources[0].Pitch = 0.25f);
+        Bad("音 0 番「Hat」の spatialBlend -0.5 が範囲外です（0～1）", a => a.Sounds.Sources[0].SpatialBlend = -0.5f);
+        Bad("音 0 番「Hat」の minDistance NaN が範囲外です", a => a.Sounds.Sources[0].MinDistance = float.NaN);
+        Bad("音 0 番「Hat」の maxDistance 1 が minDistance 2 より小さいです", a =>
+        {
+            a.Sounds.Sources[0].MinDistance = 2f;
+            a.Sounds.Sources[0].MaxDistance = 1f;
+        });
+        Bad("音のファイル 0 番「tone」が決まりどおりの IMA ADPCM の WAV ではありません（1 か 2 チャンネル、8,000～96,000 Hz）", a => a.Sounds.Clips[0].Wav = TestImages.Png(2, 2));
+        Bad("音 0 番「Hat」は場所から聞こえる音（spatialBlend が 0 より大きい）なので、音のファイルを 1 チャンネルにします", a =>
+            a.Sounds.Clips[0].Wav = ImaAdpcm.Encode(new[] { new short[100], new short[100] }, 8000));
+        Bad("音のファイル 1 番「spare」をどの音も使っていません", a => a.Sounds.Clips.Add(new SoundClip("spare", TestAvatars.Tone())));
+        Bad("ギミックの disabledSounds の 0 番目の番号 2 が範囲外です（音は 2 個）", a => a.Gimmick.DisabledSounds.Add(2));
+        Bad("ギミックの disabledSounds に同じ音（1 番）が 2 回あります", a => a.Gimmick.DisabledSounds.AddRange(new[] { 1, 1 }));
+        Bad("アニメーション 0 番「HatOn」の曲線 1 番の音の番号 2 が範囲外です（音は 2 個）", a => a.Gimmick.Clips[0].Tracks.Add(On(5, 1f, 2)));
+        Bad("アニメーション 0 番「HatOn」の曲線 1 番のノード 6 番は、音 1 番「Head」を鳴らすノード（5 番）ではありません", a => a.Gimmick.Clips[0].Tracks.Add(On(6, 1f)));
+        Bad("アニメーション 0 番「HatOn」の曲線 1 番の 0 番目のキーの値 0.5 は 0 か 1 にします", a => a.Gimmick.Clips[0].Tracks.Add(On(5, 0.5f)));
+        Bad("アニメーション 0 番「HatOn」の曲線 0 番は kind が active なので sound は書けません", a => a.Gimmick.Clips[0].Tracks[0].Sound = 0);
+
+        var limits = new KeshinLimits { MaxSoundSources = 1, MaxSoundClips = 0, MaxSoundClipBytes = 10, MaxSoundClipsBytes = 10 };
+        var b = TestAvatars.Full();
+        Add(b);
+        var (problems, over) = KeshinValidator.Inspect(b, limits);
+        Assert.Empty(problems);
+        Assert.Contains("音を鳴らす場所が多すぎます（2 個。1 個まで）", over);
+        Assert.Contains("音のファイルが多すぎます（1 個。0 個まで）", over);
+        Assert.Contains(over, m => m.StartsWith("音のファイル 0 番「tone」が大きすぎます（") && m.EndsWith("10 バイトまで）"));
+        Assert.Contains(over, m => m.StartsWith("音のファイルの合計が大きすぎます（"));
     }
 
     [Fact]

@@ -24,7 +24,7 @@ public class SampleFilesTest
     [MemberData(nameof(Names))]
     public void SampleFileIsUpToDate(string name)
     {
-        var path = Path.Combine(RepositoryRoot(), "samples", name + ".keshin");
+        var path = Path.Combine(TestAvatars.RepositoryRoot(), "samples", name + ".keshin");
         var avatar = Build(name);
         if (Environment.GetEnvironmentVariable("KESHIN_WRITE_SAMPLES") == "1")
         {
@@ -42,15 +42,5 @@ public class SampleFilesTest
         using var raw = new MemoryStream();
         gz.CopyTo(raw);
         return raw.ToArray();
-    }
-
-    /// <summary>settings.gradle.kts のあるフォルダ</summary>
-    private static string RepositoryRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "settings.gradle.kts"))) return dir.FullName;
-        }
-        throw new InvalidOperationException("リポジトリのフォルダが見つかりません");
     }
 }

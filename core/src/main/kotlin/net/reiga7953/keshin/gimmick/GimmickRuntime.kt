@@ -72,6 +72,9 @@ class GimmickRuntime(val avatar: Avatar) {
     /** 最初に有効なコライダー（gimmick.json の disabledColliders にないもの） */
     private val colliderByDefault = BooleanArray(avatar.springs.colliders.size) { true }.also { a -> for (c in gimmick.disabledColliders) a[c] = false }
 
+    /** 最初に有効な音（gimmick.json の disabledSounds にないもの） */
+    private val soundByDefault = BooleanArray(avatar.sounds.sources.size) { true }.also { a -> for (s in gimmick.disabledSounds) a[s] = false }
+
     /** シェイプキーの通し番号順の最初の重み */
     private val morphDefaults = FloatArray(avatar.morphCount).also { out ->
         for (m in avatar.meshes) m.morphWeights.copyInto(out, m.firstMorph)
@@ -173,6 +176,7 @@ class GimmickRuntime(val avatar: Avatar) {
         TrackKind.CONSTRAINT_SOURCE_WEIGHT -> avatar.constraints.list[p.target].sources[p.component].weight
         TrackKind.COLLIDER_ENABLED -> if (colliderByDefault[p.target]) 1f else 0f
         TrackKind.SPRING_COLLISION -> SpringCollisionCode.code(avatar.springs.springs[p.target].allowCollision).toFloat()
+        TrackKind.SOUND_ENABLED -> if (soundByDefault[p.target]) 1f else 0f
     }
 
     /** 対象（ノード・シェイプキー・プリミティブ・揺れもの・コンストレイント）の番号から値の番号。曲線が無ければ -1 */
@@ -188,6 +192,7 @@ class GimmickRuntime(val avatar: Avatar) {
     private val constraintWeightProp = lookup(TrackKind.CONSTRAINT_WEIGHT, avatar.constraints.list.size)
     private val colliderProp = lookup(TrackKind.COLLIDER_ENABLED, avatar.springs.colliders.size)
     private val collisionProp = lookup(TrackKind.SPRING_COLLISION, avatar.springs.springs.size)
+    private val soundProp = lookup(TrackKind.SOUND_ENABLED, avatar.sounds.sources.size)
 
     /** コンストレイントの番号 → source の番号 → 値の番号。曲線が無ければ -1（曲線を持たないコンストレイントは null） */
     private val sourceWeightProp: Array<IntArray?> = arrayOfNulls<IntArray>(avatar.constraints.list.size).also { out ->
@@ -1011,6 +1016,12 @@ class GimmickRuntime(val avatar: Avatar) {
     fun colliderEnabled(collider: Int): Boolean {
         val p = colliderProp[collider]
         return if (p >= 0) values[p] > 0f else colliderByDefault[collider]
+    }
+
+    /** 音（sounds.json の sources の番号）の部品が有効か。鳴らすノードが隠れているかは見ない。混ぜた値が 0 より大きければ有効 */
+    fun soundEnabled(sound: Int): Boolean {
+        val p = soundProp[sound]
+        return if (p >= 0) values[p] > 0f else soundByDefault[sound]
     }
 
     /** 揺れもの（springs.json の番号）の allowCollision。曲線が無ければ springs.json の値 */

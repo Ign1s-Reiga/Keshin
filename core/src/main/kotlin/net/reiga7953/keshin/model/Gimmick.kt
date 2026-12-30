@@ -25,6 +25,8 @@ class Gimmick(
     val disabledConstraints: IntArray = IntArray(0),
     /** 最初は無効なコライダー（springs.json の colliders の中の番号。Unity で部品が無効で、FX のクリップで有効にできるもの） */
     val disabledColliders: IntArray = IntArray(0),
+    /** 最初は無効な音（sounds.json の sources の中の番号。Unity で AudioSource が無効で、FX のクリップで有効にできるもの） */
+    val disabledSounds: IntArray = IntArray(0),
 ) {
     fun paramIndex(name: String): Int = parameters.indexOfFirst { it.name == name }
 
@@ -115,6 +117,9 @@ enum class TrackKind {
      * 値は [Permission] の番号（[SpringCollisionCode]: 0 が NONE、1 が ALL、2 が SELF、3 が OTHERS）
      */
     SPRING_COLLISION,
+
+    /** 音の有効・無効（AudioSource の m_Enabled）。target は音の番号（sounds.json の sources）、値は 0 か 1 */
+    SOUND_ENABLED,
 }
 
 /** [TrackKind.SPRING_COLLISION] の値と [Permission] の対応（gimmick.json の値） */

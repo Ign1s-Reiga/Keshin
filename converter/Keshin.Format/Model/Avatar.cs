@@ -41,6 +41,9 @@ namespace Keshin.Format.Model
 
         /// <summary>空なら shaders.json と shaders/ を書かない</summary>
         public ConvertedShaderSet Shaders { get; } = new ConvertedShaderSet();
+
+        /// <summary>空なら sounds.json と sounds/ を書かない</summary>
+        public SoundSet Sounds { get; } = new SoundSet();
     }
 
     public sealed class AvatarMeta

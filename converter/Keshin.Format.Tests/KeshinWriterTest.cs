@@ -17,6 +17,24 @@ public class KeshinWriterTest
     }
 
     [Fact]
+    public void PutsTheSoundsAfterTheIcons()
+    {
+        var a = TestAvatars.Full();
+        a.Sounds.Clips.Add(new SoundClip("a", TestAvatars.Tone()));
+        a.Sounds.Clips.Add(new SoundClip("b", TestAvatars.Tone()));
+        a.Sounds.Sources.Add(new SoundSource("A", 5, 0));
+        a.Sounds.Sources.Add(new SoundSource("B", 6, 1));
+        var entries = KeshinWriter.Entries(a);
+        Assert.Equal(new[] { "icons/0.png", "sounds.json", "sounds/0.wav", "sounds/1.wav" }, entries.Skip(entries.Count - 4).Select(e => e.Key));
+        Assert.Equal(TestAvatars.Tone(), entries[^1].Value);
+        var swapped = entries.ToList();
+        (swapped[^1], swapped[^2]) = (swapped[^2], swapped[^1]);
+        Assert.Contains("sounds/0.wav の並びが決まりと違います（sounds/1.wav の後ろに置けません）", Assert.Throws<KeshinWriteException>(() => KeshinWriter.CheckOrder(swapped)).Message);
+        Assert.Contains("sounds/01.wav は .keshin に入れられないファイルです",
+            Assert.Throws<KeshinWriteException>(() => KeshinWriter.CheckOrder(entries.Append(new KeyValuePair<string, byte[]>("sounds/01.wav", Array.Empty<byte>())).ToList())).Message);
+    }
+
+    [Fact]
     public void WritesTheEntriesIntoATarGz()
     {
         var a = TestAvatars.Full();

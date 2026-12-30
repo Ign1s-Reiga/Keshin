@@ -109,5 +109,20 @@ namespace Keshin.Format
         public int MaxGlobalColliders { get; set; } = 4;
         public int MaxConstraints { get; set; } = 256;
         public int MaxConstraintSources { get; set; } = 16;
+
+        /// <summary>sounds.json の大きさ</summary>
+        public int MaxSoundsBytes { get; set; } = 1024 * 1024;
+
+        /// <summary>音を鳴らす場所（AudioSource）の数</summary>
+        public int MaxSoundSources { get; set; } = 128;
+
+        /// <summary>sounds/&lt;番号&gt;.wav の数</summary>
+        public int MaxSoundClips { get; set; } = 128;
+
+        /// <summary>sounds/&lt;番号&gt;.wav の 1 つの大きさ（44.1 kHz・1 チャンネルの IMA ADPCM は 1 秒 約 22 KB なので、12 分ほど）</summary>
+        public int MaxSoundClipBytes { get; set; } = 16 * 1024 * 1024;
+
+        /// <summary>sounds/&lt;番号&gt;.wav の合計の大きさ</summary>
+        public long MaxSoundClipsBytes { get; set; } = 64L * 1024 * 1024;
     }
 }
