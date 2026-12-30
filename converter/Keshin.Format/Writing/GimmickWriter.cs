@@ -64,6 +64,7 @@ namespace Keshin.Format.Writing
                 if (p.Default != 0f) o.Add("default", p.Default);
                 if (p.Saved) o.Add("saved", true);
                 if (p.Synced) o.Add("synced", true);
+                if (p.AnimatorType is ParamType animator) o.Add("animatorType", TypeName(animator));
                 return o;
             }
 
@@ -125,8 +126,9 @@ namespace Keshin.Format.Writing
                 if (l.Weight != 1f) o.Add("weight", l.Weight);
                 // 状態のないレイヤーには書かない
                 if (l.States.Count > 0 && l.DefaultState != 0) o.Add("defaultState", l.DefaultState);
+                AddList(o, "entry", l.Entry, Branch);
                 AddList(o, "states", l.States, State);
-                AddList(o, "anyState", l.AnyState, Transition);
+                AddList(o, "anyState", l.AnyState, t => Transition(t, true));
                 return o;
             }
 
@@ -136,8 +138,9 @@ namespace Keshin.Format.Writing
                 if (s.Speed != 1f) o.Add("speed", s.Speed);
                 if (!s.WriteDefaults) o.Add("writeDefaults", false);
                 if (s.TimeParameter >= 0) o.Add("timeParameter", s.TimeParameter);
+                if (s.SpeedParameter >= 0) o.Add("speedParameter", s.SpeedParameter);
                 if (s.Motion != null) o.Add("motion", Motion(s.Motion));
-                AddList(o, "transitions", s.Transitions, Transition);
+                AddList(o, "transitions", s.Transitions, t => Transition(t, false));
                 return o;
             }
 
@@ -156,14 +159,27 @@ namespace Keshin.Format.Writing
                 }
             }
 
-            private JsonObject Transition(Transition t)
+            private static JsonObject Transition(Transition t, bool anyState)
             {
                 var o = new JsonObject();
                 if (t.Destination >= 0) o.Add("destination", t.Destination);
                 if (t.HasExitTime) o.Add("hasExitTime", true);
                 if (t.ExitTime != 1f) o.Add("exitTime", t.ExitTime);
                 if (t.Duration != 0f) o.Add("duration", t.Duration);
+                if (t.Offset != 0f) o.Add("offset", t.Offset);
+                if (t.Interruption != InterruptionSource.None) o.Add("interruption", InterruptionName(t.Interruption));
+                if (t.OrderedInterruption) o.Add("orderedInterruption", true);
+                if (anyState && t.CanTransitionToSelf) o.Add("canTransitionToSelf", true);
                 AddList(o, "conditions", t.Conditions, Condition);
+                AddList(o, "branches", t.Branches, Branch);
+                return o;
+            }
+
+            private static JsonObject Branch(TransitionBranch b)
+            {
+                var o = new JsonObject();
+                if (b.Destination >= 0) o.Add("destination", b.Destination);
+                AddList(o, "conditions", b.Conditions, Condition);
                 return o;
             }
 
@@ -222,7 +238,18 @@ namespace Keshin.Format.Writing
             ParamType.Bool => "bool",
             ParamType.Int => "int",
             ParamType.Float => "float",
+            ParamType.Trigger => "trigger",
             _ => throw new ArgumentOutOfRangeException(nameof(t)),
+        };
+
+        public static string InterruptionName(InterruptionSource s) => s switch
+        {
+            InterruptionSource.None => "none",
+            InterruptionSource.Source => "source",
+            InterruptionSource.Destination => "destination",
+            InterruptionSource.SourceThenDestination => "sourceThenDestination",
+            InterruptionSource.DestinationThenSource => "destinationThenSource",
+            _ => throw new ArgumentOutOfRangeException(nameof(s)),
         };
 
         public static string KindName(TrackKind k) => k switch
