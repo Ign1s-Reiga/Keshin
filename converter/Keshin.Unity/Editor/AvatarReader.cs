@@ -331,6 +331,8 @@ namespace Keshin.Unity
             if (materials.TryGetValue(m, out var known)) return known;
             var info = MaterialReader.Read(m);
             if (info.MainTexture != null || info.AlphaMask != null) info.Material.Image = ImageOf(new TextureSource(info.MainTexture, info.AlphaMaskTexture, info.AlphaMask));
+            if (info.EmissionTexture != null) info.Material.EmissiveImage = ImageOf(new TextureSource(info.EmissionTexture));
+            warnings.AddRange(info.Warnings);
             Avatar.Materials.Add(info.Material);
             var entry = (Avatar.Materials.Count - 1, info);
             materials[m] = entry;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Keshin.Format.Images;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -29,6 +30,12 @@ namespace Keshin.Unity
         public Vector2 Offset { get; }
         public Texture? AlphaMaskTexture { get; }
         public AlphaMaskSettings? AlphaMask { get; }
+
+        /// <summary>発光の画像（マテリアルの発光の色に掛ける）。無ければ null</summary>
+        public Texture? EmissionTexture { get; set; }
+
+        /// <summary>このマテリアルで再現できなかったことの知らせ</summary>
+        public List<string> Warnings { get; } = new List<string>();
     }
 
     /// <summary>
@@ -49,44 +56,120 @@ namespace Keshin.Unity
             if (m.HasProperty("_Color")) k.BaseColor = Linear4(m.GetColor("_Color"));
             k.AlphaMode = lil ? LilAlpha(m, shader) : m.HasProperty("_Mode") && shader.StartsWith("Standard", StringComparison.Ordinal) ? StandardAlpha(m) : OtherAlpha(m);
             if (m.HasProperty("_Cutoff")) k.AlphaCutoff = Mathf.Max(0f, m.GetFloat("_Cutoff"));
+            Texture? main = m.HasProperty("_MainTex") ? m.GetTexture("_MainTex") : null;
+            var warnings = new List<string>();
+            Texture? emission = null;
             if (lil)
             {
-                if (On(m, "_UseEmission") && m.HasProperty("_EmissionColor")) k.Emissive = Linear3(m.GetColor("_EmissionColor"));
+                if (On(m, "_UseEmission") && m.HasProperty("_EmissionColor")) emission = LilEmission(m, k, main, warnings);
+                if (On(m, "_UseEmission2nd")) warnings.Add($"マテリアル「{m.name}」の 2 つ目の発光は入れませんでした");
                 if (On(m, "_UseShadow") && m.HasProperty("_ShadowColor")) ReadShadow(m, k);
                 else NoShadow(k);
             }
             else if (m.IsKeywordEnabled("_EMISSION") && m.HasProperty("_EmissionColor"))
             {
-                k.Emissive = Linear3(m.GetColor("_EmissionColor"));
+                emission = OtherEmission(m, k, main, shader.StartsWith("Standard", StringComparison.Ordinal), warnings);
             }
             k.DoubleSided = m.HasProperty("_Cull") && Mathf.RoundToInt(m.GetFloat("_Cull")) == (int)CullMode.Off;
 
-            Texture? main = m.HasProperty("_MainTex") ? m.GetTexture("_MainTex") : null;
             var scale = Vector2.one;
             var offset = Vector2.zero;
             if (main != null)
             {
                 scale = m.GetTextureScale("_MainTex");
                 offset = m.GetTextureOffset("_MainTex");
-                k.Sampler = new K.Sampler(
-                    main.filterMode == FilterMode.Point ? K.Sampler.Nearest : (int?)null,
-                    main.filterMode == FilterMode.Point ? K.Sampler.Nearest : (int?)null,
-                    Wrap(main.wrapModeU),
-                    Wrap(main.wrapModeV));
+                k.Sampler = SamplerOf(main);
             }
+            if (emission != null) k.EmissiveSampler = SamplerOf(emission);
+            MaterialInfo info;
             if (lilRender > 0 && k.AlphaMode != K.AlphaMode.Opaque && m.HasProperty("_AlphaMaskMode"))
             {
                 var mode = Mathf.RoundToInt(m.GetFloat("_AlphaMaskMode"));
                 if (mode >= 1 && mode <= 4)
                 {
                     var (maskTexture, settings) = ReadAlphaMask(m, mode, k, main);
-                    return new MaterialInfo(k, main, scale, offset, maskTexture, settings);
+                    info = new MaterialInfo(k, main, scale, offset, maskTexture, settings);
                 }
+                else info = new MaterialInfo(k, main, scale, offset);
             }
-            return new MaterialInfo(k, main, scale, offset);
+            else info = new MaterialInfo(k, main, scale, offset);
+            info.EmissionTexture = emission;
+            info.Warnings.AddRange(warnings);
+            return info;
         }
 
         private static bool On(Material m, string name) => m.HasProperty(name) && m.GetFloat(name) > 0.5f;
+
+        private static float FloatOr(Material m, string name, float fallback) => m.HasProperty(name) ? m.GetFloat(name) : fallback;
+
+        private static K.Sampler SamplerOf(Texture t) => new K.Sampler(
+            t.filterMode == FilterMode.Point ? K.Sampler.Nearest : (int?)null,
+            t.filterMode == FilterMode.Point ? K.Sampler.Nearest : (int?)null,
+            Wrap(t.wrapModeU),
+            Wrap(t.wrapModeV));
+
+        /// <summary>
+        /// 画像 [name] が、基本の画像と同じ UV で読めるか。UV は基本の画像の拡大・ずらし（_MainTex_ST）で焼いてあるので、拡大・ずらしが同じ時だけ読める
+        /// </summary>
+        private static bool SameUv(Material m, string name, Texture? main)
+        {
+            var mainScale = main != null ? m.GetTextureScale("_MainTex") : Vector2.one;
+            var mainOffset = main != null ? m.GetTextureOffset("_MainTex") : Vector2.zero;
+            return m.GetTextureScale(name) == mainScale && m.GetTextureOffset(name) == mainOffset;
+        }
+
+        /// <summary>
+        /// lilToon の発光（lil_common_frag.hlsl の lilEmission）。色（_EmissionColor）× 発光の画像（_EmissionMap）を、強さ（_EmissionBlend × 色の A）で足す。
+        /// 発光の画像は UV0 で、拡大・ずらしが基本の画像と同じで、流れも回りもしない時だけ使える。使えない時と、範囲を絞るマスク（_EmissionBlendMask）がある時は、
+        /// 光りすぎないように発光を入れない。点滅・グラデーション・基本の色との混ぜ・足す以外の混ぜ方は、知らせて止まった色で足す
+        /// </summary>
+        private static Texture? LilEmission(Material m, K.Material k, Texture? main, List<string> warnings)
+        {
+            var map = m.HasProperty("_EmissionMap") ? m.GetTexture("_EmissionMap") : null;
+            if (map != null)
+            {
+                var uvMode = Mathf.RoundToInt(FloatOr(m, "_EmissionMap_UVMode", 0f));
+                var moves = m.HasProperty("_EmissionMap_ScrollRotate") && m.GetVector("_EmissionMap_ScrollRotate") != Vector4.zero;
+                if (uvMode != 0 || moves || !SameUv(m, "_EmissionMap", main))
+                {
+                    warnings.Add($"マテリアル「{m.name}」の発光は、画像の UV が基本の画像と違うので入れませんでした");
+                    return null;
+                }
+            }
+            if (m.HasProperty("_EmissionBlendMask") && m.GetTexture("_EmissionBlendMask") != null)
+            {
+                warnings.Add($"マテリアル「{m.name}」の発光は、範囲を絞るマスクがあるので入れませんでした");
+                return null;
+            }
+            var c = m.GetColor("_EmissionColor");
+            var strength = Mathf.Clamp01(FloatOr(m, "_EmissionBlend", 1f) * c.a);
+            var l = c.linear;
+            k.Emissive = new N.Vector3(Mathf.Clamp01(l.r * strength), Mathf.Clamp01(l.g * strength), Mathf.Clamp01(l.b * strength));
+            var changes = new List<string>();
+            if (m.HasProperty("_EmissionBlink") && m.GetVector("_EmissionBlink").x > 0f) changes.Add("点滅");
+            if (On(m, "_EmissionUseGrad")) changes.Add("色のグラデーション");
+            if (FloatOr(m, "_EmissionMainStrength", 0f) > 0f) changes.Add("基本の色との混ぜ");
+            if (FloatOr(m, "_EmissionFluorescence", 0f) > 0f) changes.Add("蛍光");
+            if (Mathf.RoundToInt(FloatOr(m, "_EmissionBlendMode", 1f)) != 1) changes.Add("足す以外の混ぜ方");
+            if (changes.Count > 0) warnings.Add($"マテリアル「{m.name}」の発光の{string.Join("・", changes)}は再現せず、止まった色で足します");
+            return map;
+        }
+
+        /// <summary>
+        /// lilToon 以外の発光。色（_EmissionColor）× 発光の画像（_EmissionMap）。Standard はどの画像も基本の画像の UV で読むのでそのまま使い、
+        /// ほかのシェーダーは拡大・ずらしが基本の画像と同じ時だけ使う。使えない時は、光りすぎないように発光を入れない
+        /// </summary>
+        private static Texture? OtherEmission(Material m, K.Material k, Texture? main, bool standard, List<string> warnings)
+        {
+            var map = m.HasProperty("_EmissionMap") ? m.GetTexture("_EmissionMap") : null;
+            if (map != null && !standard && !SameUv(m, "_EmissionMap", main))
+            {
+                warnings.Add($"マテリアル「{m.name}」の発光は、画像の UV が基本の画像と違うので入れませんでした");
+                return null;
+            }
+            k.Emissive = Linear3(m.GetColor("_EmissionColor"));
+            return map;
+        }
 
         /// <summary>
         /// lilToon のアルファマスク（lil_common_frag.hlsl の OVERRIDE_ALPHAMASK）。lilToon は不透明の描き方（LIL_RENDER 0）では使わないので、切り抜きと半透明だけで読む。
