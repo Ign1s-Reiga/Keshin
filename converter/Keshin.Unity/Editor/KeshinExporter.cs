@@ -113,10 +113,11 @@ namespace Keshin.Unity
                     var placed = UnityConstraints.Apply(UnityConstraints.Parse(ComponentTrees.Constraints(clone, canShow, canEnable, constraintComponents), "コンストレイント"), a, reader.Find, warnings);
                     for (var i = 0; i < placed.Length; i++) constraintOf[constraintComponents[i]] = placed[i];
                 });
+                var soundOf = UnitySounds.Apply(clone, reader, canShow, canEnable, warnings);
 
-                // FX のクリップが揺れものとコンストレイントの有効を切り替えるので、それらを読んでから作る
+                // FX のクリップが揺れもの・コンストレイント・音の有効を切り替えるので、それらを読んでから作る
                 IReadOnlyList<PoseSource> poses = Array.Empty<PoseSource>();
-                if (fx != null && (fx.Fx != null || fx.Menu != null)) poses = GimmickBuilder.Build(fx, reader, springOf, colliderOf, constraintOf, warnings);
+                if (fx != null && (fx.Fx != null || fx.Menu != null)) poses = GimmickBuilder.Build(fx, reader, springOf, colliderOf, constraintOf, soundOf, warnings);
 
                 if (settings.Motions.Any(m => m != null)) MotionBaker.Bake(clone, reader, settings.Motions, warnings);
                 if (fx != null) HandShapeBaker.Bake(clone, reader, fx, warnings);
