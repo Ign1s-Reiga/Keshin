@@ -34,6 +34,8 @@ namespace Keshin.Format.Writing
                 if (g.DisabledConstraints.Count > 0) o.Add("disabledConstraints", Refs.Ints(g.DisabledConstraints));
                 if (g.DisabledColliders.Count > 0) o.Add("disabledColliders", Refs.Ints(g.DisabledColliders));
                 if (g.DisabledSounds.Count > 0) o.Add("disabledSounds", Refs.Ints(g.DisabledSounds));
+                if (g.DisabledParticleEmissions.Count > 0) o.Add("disabledParticleEmissions", Refs.Ints(g.DisabledParticleEmissions));
+                if (g.DisabledParticleRenderers.Count > 0) o.Add("disabledParticleRenderers", Refs.Ints(g.DisabledParticleRenderers));
                 AddList(o, "parameters", g.Parameters, Parameter);
                 AddList(o, "clips", g.Clips, Clip);
                 AddList(o, "layers", g.Layers, Layer);
@@ -109,6 +111,10 @@ namespace Keshin.Format.Writing
                         break;
                     case TrackKind.SoundEnabled:
                         o.Add("sound", t.Sound);
+                        break;
+                    case TrackKind.ParticleEmission:
+                    case TrackKind.ParticleRenderer:
+                        o.Add("particle", t.Particle);
                         break;
                     case TrackKind.ConstraintEnabled:
                     case TrackKind.ConstraintWeight:
@@ -328,6 +334,8 @@ namespace Keshin.Format.Writing
             TrackKind.ConstraintSourceWeight => "constraintSourceWeight",
             TrackKind.ColliderEnabled => "colliderEnabled",
             TrackKind.SoundEnabled => "soundEnabled",
+            TrackKind.ParticleEmission => "particleEmission",
+            TrackKind.ParticleRenderer => "particleRenderer",
             TrackKind.SpringCollision => "springCollision",
             _ => throw new ArgumentOutOfRangeException(nameof(k)),
         };

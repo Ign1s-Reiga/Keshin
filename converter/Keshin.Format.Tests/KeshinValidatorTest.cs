@@ -279,6 +279,87 @@ public class KeshinValidatorTest
     }
 
     [Fact]
+    public void ChecksParticlesAndParticleTracks()
+    {
+        // パーティクル 0 番「Sparks」はノード 6 番で画像 1 番を貼り、1 番「Dust」はノード 5 番
+        static void Add(Avatar a)
+        {
+            var sparks = new ParticleSystemDef("Sparks", 6)
+            {
+                Image = 1, Shape = new ParticleShape(ParticleShapeType.Cone), ColorOverLifetime = new ParticleGradient(), SizeOverLifetime = new[] { 0f, 1f, 0f, 0f, 1f, 0f, 0f, 0f },
+            };
+            sparks.Bursts.Add(new ParticleBurst(0f, 1, 2));
+            sparks.ColorOverLifetime.Colors.Add((0f, Vector3.One));
+            sparks.ColorOverLifetime.Alphas.Add((0f, 1f));
+            a.Particles.Systems.Add(sparks);
+            a.Particles.Systems.Add(new ParticleSystemDef("Dust", 5));
+        }
+        const float inf = float.PositiveInfinity;
+        Track On(int node, float value, int particle = 1, TrackKind kind = TrackKind.ParticleEmission) => new Track(kind, node, new[] { 0f, value, inf, inf }) { Particle = particle };
+        var full = TestAvatars.Full();
+        Add(full);
+        full.Gimmick.DisabledParticleEmissions.Add(1);
+        full.Gimmick.DisabledParticleRenderers.Add(0);
+        full.Gimmick.Clips[0].Tracks.Add(On(5, 1f));
+        full.Gimmick.Clips[0].Tracks.Add(On(6, 0f, 0, TrackKind.ParticleRenderer));
+        Assert.Empty(KeshinValidator.Check(full));
+
+        void Bad(string expected, Action<Avatar> edit) => Rejects(expected, a =>
+        {
+            Add(a);
+            edit(a);
+        });
+        ParticleSystemDef S(Avatar a) => a.Particles.Systems[0];
+        Bad("パーティクル 0 番「Sparks」のノードの番号 99 が範囲外です（ノードは 22 個）", a => S(a).Node = 99);
+        Bad("パーティクル 0 番「Sparks」の duration 0 が範囲外です（0 より大きく 100000 まで）", a => S(a).Duration = 0f);
+        Bad("パーティクル 0 番「Sparks」の startDelay -1 が範囲外です（0～100000）", a => S(a).StartDelay = -1f);
+        Bad("パーティクル 0 番「Sparks」の lifetime の最小 0 が範囲外です（0 より大きく 100000 まで）", a => S(a).Lifetime = new FloatRange(0f, 1f));
+        Bad("パーティクル 0 番「Sparks」の lifetime の最大 1 が最小 2 より小さいです", a => S(a).Lifetime = new FloatRange(2f, 1f));
+        Bad("パーティクル 0 番「Sparks」の speed の最大 NaN が範囲外です（-100000～100000）", a => S(a).Speed = new FloatRange(0f, float.NaN));
+        Bad("パーティクル 0 番「Sparks」の size の最小 -1 が範囲外です（0～100000）", a => S(a).Size = new FloatRange(-1f, 1f));
+        Bad("パーティクル 0 番「Sparks」の color の 2 つ目の値が範囲外です（どれも 0～1）", a => S(a).ColorMax = new Vector4(1f, 1f, 1.5f, 1f));
+        Bad("パーティクル 0 番「Sparks」の gravity 2000 が範囲外です（-1000～1000）", a => S(a).Gravity = 2000f);
+        Bad("パーティクル 0 番「Sparks」の simulationSpeed 0 が範囲外です（0 より大きく 100 まで）", a => S(a).SimulationSpeed = 0f);
+        Bad("パーティクル 0 番「Sparks」の maxParticles -1 が負です", a => S(a).MaxParticles = -1);
+        Bad("パーティクル 0 番「Sparks」の rate -1 が範囲外です（0～100000）", a => S(a).Rate = -1f);
+        Bad("パーティクル 0 番「Sparks」のバースト 0 番の time -1 が範囲外です（0～100000）", a => S(a).Bursts[0].Time = -1f);
+        Bad("パーティクル 0 番「Sparks」のバースト 0 番の count 3～2 が範囲外です（0～32,767 で、最小が最大以下）", a => S(a).Bursts[0].MinCount = 3);
+        Bad("パーティクル 0 番「Sparks」のバースト 0 番の cycles 0 が範囲外です（1～100,000）", a => S(a).Bursts[0].Cycles = 0);
+        Bad("パーティクル 0 番「Sparks」のバースト 0 番の interval 0 が範囲外です（0 より大きく 100000 まで）", a => S(a).Bursts[0].Interval = 0f);
+        Bad("パーティクル 0 番「Sparks」のバースト 0 番の probability 2 が範囲外です（0～1）", a => S(a).Bursts[0].Probability = 2f);
+        Bad("パーティクル 0 番「Sparks」の shape の radiusThickness 2 が範囲外です（0～1）", a => S(a).Shape!.RadiusThickness = 2f);
+        Bad("パーティクル 0 番「Sparks」の shape の angle 95 が範囲外です（0～90）", a => S(a).Shape!.Angle = 95f);
+        Bad("パーティクル 0 番「Sparks」の shape の rotation が単位クォータニオンではありません", a => S(a).Shape!.Rotation = new Quaternion(0f, 0f, 0f, 2f));
+        Bad("パーティクル 0 番「Sparks」の shape の scale に実数でない値があります", a => S(a).Shape!.Scale = new Vector3(float.NaN, 1f, 1f));
+        Bad("パーティクル 0 番「Sparks」の colorOverLifetime の色のキーの数 0 が範囲外です（1～8 個）", a => S(a).ColorOverLifetime!.Colors.Clear());
+        Bad("パーティクル 0 番「Sparks」の colorOverLifetime の透明度の 1 番目のキーの時刻 0.5 が前のキーの時刻 0.75 より前です", a =>
+        {
+            var g = S(a).ColorOverLifetime!;
+            g.Alphas[0] = (0.75f, 1f);
+            g.Alphas.Add((0.5f, 0f));
+        });
+        Bad("パーティクル 0 番「Sparks」の colorOverLifetime の透明度の 0 番目のキーの値 -0.5 が範囲外です（0～1）", a => S(a).ColorOverLifetime!.Alphas[0] = (0f, -0.5f));
+        Bad("パーティクル 0 番「Sparks」の sizeOverLifetime の 1 番目のキーの時刻 2 が範囲外です（0～1）", a => S(a).SizeOverLifetime![4] = 2f);
+        Bad("パーティクル 0 番「Sparks」の画像の番号 2 が範囲外です（画像は 2 個）", a => S(a).Image = 2);
+        Bad("パーティクル 0 番「Sparks」の tint の値が範囲外です（どれも 0～16）", a => S(a).Tint = new Vector4(-1f, 1f, 1f, 1f));
+        Bad("ギミックの disabledParticleEmissions の 0 番目の番号 2 が範囲外です（パーティクルは 2 個）", a => a.Gimmick.DisabledParticleEmissions.Add(2));
+        Bad("ギミックの disabledParticleRenderers に同じパーティクル（1 番）が 2 回あります", a => a.Gimmick.DisabledParticleRenderers.AddRange(new[] { 1, 1 }));
+        Bad("アニメーション 0 番「HatOn」の曲線 1 番のパーティクルの番号 2 が範囲外です（パーティクルは 2 個）", a => a.Gimmick.Clips[0].Tracks.Add(On(5, 1f, 2)));
+        Bad("アニメーション 0 番「HatOn」の曲線 1 番のノード 6 番は、パーティクル 1 番「Dust」を出すノード（5 番）ではありません", a => a.Gimmick.Clips[0].Tracks.Add(On(6, 1f)));
+        Bad("アニメーション 0 番「HatOn」の曲線 1 番の 0 番目のキーの値 0.5 は 0 か 1 にします", a => a.Gimmick.Clips[0].Tracks.Add(On(5, 0.5f, 1, TrackKind.ParticleRenderer)));
+        Bad("アニメーション 0 番「HatOn」の曲線 0 番は kind が active なので particle は書けません", a => a.Gimmick.Clips[0].Tracks[0].Particle = 0);
+
+        var limits = new KeshinLimits { MaxParticleSystems = 1, MaxParticlesPerSystem = 999, MaxParticleBursts = 0 };
+        var b = TestAvatars.Full();
+        Add(b);
+        var (problems, over) = KeshinValidator.Inspect(b, limits);
+        Assert.Empty(problems);
+        Assert.Contains("パーティクルが多すぎます（2 個。1 個まで）", over);
+        Assert.Contains("パーティクル 0 番「Sparks」の maxParticles が多すぎます（1,000 個。999 個まで）", over);
+        Assert.Contains("パーティクル 0 番「Sparks」のバーストが多すぎます（1 個。0 個まで）", over);
+    }
+
+    [Fact]
     public void ChecksColliderAndCollisionTracksAndDisabledColliders()
     {
         // コライダー 0 番「Head」はノード 5 番に付け、揺れもの 0 番「Hair」の部品はノード 5 番が持つ

@@ -35,6 +35,20 @@ public class KeshinWriterTest
     }
 
     [Fact]
+    public void PutsTheParticlesLast()
+    {
+        var a = TestAvatars.Full();
+        a.Sounds.Clips.Add(new SoundClip("a", TestAvatars.Tone()));
+        a.Sounds.Sources.Add(new SoundSource("A", 5, 0));
+        a.Particles.Systems.Add(new ParticleSystemDef("Dust", 5));
+        var entries = KeshinWriter.Entries(a);
+        Assert.Equal(new[] { "sounds.json", "sounds/0.wav", "particles.json" }, entries.Skip(entries.Count - 3).Select(e => e.Key));
+        var swapped = entries.ToList();
+        (swapped[^1], swapped[^2]) = (swapped[^2], swapped[^1]);
+        Assert.Contains("sounds/0.wav の並びが決まりと違います（particles.json の後ろに置けません）", Assert.Throws<KeshinWriteException>(() => KeshinWriter.CheckOrder(swapped)).Message);
+    }
+
+    [Fact]
     public void WritesTheEntriesIntoATarGz()
     {
         var a = TestAvatars.Full();

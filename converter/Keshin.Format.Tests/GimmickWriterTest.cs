@@ -60,7 +60,7 @@ public class GimmickWriterTest
     [Fact]
     public void WritesTheNamesOfEveryKind()
     {
-        Assert.Equal(new[] { "active", "rendererEnabled", "morph", "material", "position", "rotation", "euler", "scale", "springEnabled", "constraintEnabled", "constraintWeight", "constraintSourceWeight", "colliderEnabled", "springCollision", "soundEnabled" },
+        Assert.Equal(new[] { "active", "rendererEnabled", "morph", "material", "position", "rotation", "euler", "scale", "springEnabled", "constraintEnabled", "constraintWeight", "constraintSourceWeight", "colliderEnabled", "springCollision", "soundEnabled", "particleEmission", "particleRenderer" },
             Enum.GetValues<TrackKind>().Select(GimmickWriter.KindName));
         Assert.Equal(new[] { "if", "ifNot", "greater", "less", "equals", "notEqual" }, Enum.GetValues<ConditionMode>().Select(GimmickWriter.ModeName));
         Assert.Equal(new[] { "button", "toggle", "subMenu", "twoAxis", "fourAxis", "radial" }, Enum.GetValues<ControlType>().Select(GimmickWriter.ControlName));
@@ -133,6 +133,26 @@ public class GimmickWriterTest
         g.Clips.Add(on);
         Assert.Equal(
             """{"disabledSounds":[0],"clips":[{"name":"On","length":0,"tracks":[{"kind":"soundEnabled","node":"1-tip","sound":0,"keys":[0,1,null,null]}]}]}""",
+            Encoding.UTF8.GetString(GimmickWriter.Write(a)));
+    }
+
+    [Fact]
+    public void WritesDisabledParticlesAfterDisabledSoundsAndTheParticleOfATrack()
+    {
+        var a = TestAvatars.TwoBone();
+        a.Particles.Systems.Add(new ParticleSystemDef("Dust", 1));
+        var g = a.Gimmick;
+        g.DisabledSounds.Add(0);
+        g.DisabledParticleEmissions.Add(0);
+        g.DisabledParticleRenderers.Add(0);
+        var on = new AnimClip("On", 0f);
+        on.Tracks.Add(new Track(TrackKind.ParticleEmission, 1, new[] { 0f, 1f, Inf, Inf }) { Particle = 0 });
+        on.Tracks.Add(new Track(TrackKind.ParticleRenderer, 1, new[] { 0f, 1f, Inf, Inf }) { Particle = 0 });
+        g.Clips.Add(on);
+        Assert.Equal(
+            "{\"disabledSounds\":[0],\"disabledParticleEmissions\":[0],\"disabledParticleRenderers\":[0],\"clips\":[{\"name\":\"On\",\"length\":0,\"tracks\":["
+            + "{\"kind\":\"particleEmission\",\"node\":\"1-tip\",\"particle\":0,\"keys\":[0,1,null,null]},"
+            + "{\"kind\":\"particleRenderer\",\"node\":\"1-tip\",\"particle\":0,\"keys\":[0,1,null,null]}]}]}",
             Encoding.UTF8.GetString(GimmickWriter.Write(a)));
     }
 

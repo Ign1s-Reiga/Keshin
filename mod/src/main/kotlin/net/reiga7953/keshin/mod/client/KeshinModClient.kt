@@ -8,9 +8,11 @@ import net.reiga7953.keshin.mod.client.gui.AvatarScreen
 import net.reiga7953.keshin.mod.client.mirror.FaceMirror
 import net.reiga7953.keshin.mod.client.mirror.WallMirrors
 import net.reiga7953.keshin.mod.client.mirror.PersonalMirror
+import net.reiga7953.keshin.mod.client.particle.AvatarParticles
 import net.reiga7953.keshin.mod.client.render.AvatarRenderHook
 import net.reiga7953.keshin.mod.client.render.AvatarRenderTypes
 import net.reiga7953.keshin.mod.client.render.MirrorRenderTypes
+import net.reiga7953.keshin.mod.client.render.ParticleRenderTypes
 import net.reiga7953.keshin.mod.client.render.WallMirrorRenderer
 import net.reiga7953.keshin.mod.client.sound.AvatarSounds
 import net.reiga7953.keshin.mod.registry.ModEntities
@@ -66,6 +68,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         modBus.addListener(RegisterRenderPipelinesEvent::class.java) { e ->
             AvatarRenderTypes.register(e)
             MirrorRenderTypes.register(e)
+            ParticleRenderTypes.register(e)
         }
 
         val bus = NeoForge.EVENT_BUS
@@ -83,6 +86,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
         bus.addListener(SubmitCustomGeometryEvent::class.java) { e ->
             SpringGrabs.submitHeld()
             PersonalMirror.submit(e)
+            AvatarParticles.submit(e)
             Stamps.submit(e)
             Stickers.submit(e)
             Pens.submit(e)

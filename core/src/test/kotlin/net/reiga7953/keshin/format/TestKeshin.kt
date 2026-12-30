@@ -33,6 +33,9 @@ class TestKeshin {
     /** sounds/<番号>.wav の中身 */
     val soundClips: MutableList<ByteArray> = mutableListOf()
 
+    /** particles.json。初めは無く、[withParticles] で入れる */
+    var particles: MutableMap<String, Any?>? = null
+
     /** 体のメッシュの accessor の番号 */
     val bodyPositions: Int
     val bodyJoints: Int
@@ -325,6 +328,7 @@ class TestKeshin {
         list += images
         sounds?.let { list += "sounds.json" to TestJson.bytes(it) }
         soundClips.forEachIndexed { i, w -> list += "sounds/$i.wav" to w }
+        particles?.let { list += "particles.json" to TestJson.bytes(it) }
         return list
     }
 
@@ -346,6 +350,32 @@ class TestKeshin {
         soundClips += wav(1100)
         gimmick!!["disabledSounds"] = arr(1)
         gimmick.a("clips").at(0).a("tracks") += obj("kind" to "soundEnabled", "node" to "4-Head", "sound" to 1, "keys" to arr(0, 1, null, null))
+        return this
+    }
+
+    /**
+     * C# の TestAvatars.Sample と同じパーティクルを入れる。帽子（0 番）から世界の空間で出すきらめき Sparkle（画像 0 番）と、
+     * 頭（4 番）から出す最初は粒を出さないほこり Dust。帽子を出すクリップ（HatOn）が Dust を出し始める
+     */
+    fun withParticles(): TestKeshin {
+        particles = obj(
+            "systems" to arr(
+                obj(
+                    "name" to "Sparkle", "node" to "0-Hat", "duration" to 2, "lifetime" to arr(0.5f, 1), "speed" to arr(1, 2), "size" to arr(0.125f, 0.25f),
+                    "color" to arr(arr(1, 0.5f, 0, 1), arr(1, 1, 0, 1)), "gravity" to 0.25f, "simulationSpace" to "world", "scalingMode" to "hierarchy", "maxParticles" to 200, "rate" to 20,
+                    "bursts" to arr(obj("time" to 0, "count" to arr(5, 10), "cycles" to 2, "interval" to 0.5f, "probability" to 0.5f)),
+                    "shape" to obj("type" to "cone", "radius" to 0.0625f, "angle" to 15, "rotation" to arr(0.5f, 0.5f, 0.5f, 0.5f)),
+                    "colorOverLifetime" to obj("colors" to arr(arr(0, 1, 1, 1), arr(1, 1, 0, 0)), "alphas" to arr(arr(0, 1), arr(0.75f, 1), arr(1, 0))),
+                    "sizeOverLifetime" to arr(0, 1, 0, -1, 1, 0, -1, 0), "image" to 0, "wrap" to "clamp", "blend" to "additive", "tint" to arr(1.25f, 1.25f, 1.25f, 2),
+                ),
+                obj(
+                    "name" to "Dust", "node" to "4-Head", "duration" to 1, "loop" to false, "startDelay" to 0.25f, "simulationSpeed" to 1.5f, "scalingMode" to "shape",
+                    "shape" to obj("type" to "sphere", "radius" to 0.25f, "radiusThickness" to 0),
+                ),
+            ),
+        )
+        gimmick!!["disabledParticleEmissions"] = arr(1)
+        gimmick.a("clips").at(0).a("tracks") += obj("kind" to "particleEmission", "node" to "4-Head", "particle" to 1, "keys" to arr(0, 1, null, null))
         return this
     }
 

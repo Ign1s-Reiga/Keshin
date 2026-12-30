@@ -27,6 +27,10 @@ class Gimmick(
     val disabledColliders: IntArray = IntArray(0),
     /** 最初は無効な音（sounds.json の sources の中の番号。Unity で AudioSource が無効で、FX のクリップで有効にできるもの） */
     val disabledSounds: IntArray = IntArray(0),
+    /** 最初は粒を出さないパーティクル（particles.json の中の番号。Unity で Emission モジュールが無効で、FX のクリップで有効にできるもの） */
+    val disabledParticleEmissions: IntArray = IntArray(0),
+    /** 最初は粒を描かないパーティクル（particles.json の中の番号。Unity で ParticleSystemRenderer が無効で、FX のクリップで有効にできるもの） */
+    val disabledParticleRenderers: IntArray = IntArray(0),
 ) {
     fun paramIndex(name: String): Int = parameters.indexOfFirst { it.name == name }
 
@@ -120,6 +124,12 @@ enum class TrackKind {
 
     /** 音の有効・無効（AudioSource の m_Enabled）。target は音の番号（sounds.json の sources）、値は 0 か 1 */
     SOUND_ENABLED,
+
+    /** パーティクルが粒を出すか（EmissionModule.enabled）。target はパーティクルの番号（particles.json）、値は 0 か 1 */
+    PARTICLE_EMISSION,
+
+    /** パーティクルの粒を描くか（ParticleSystemRenderer の m_Enabled）。target はパーティクルの番号、値は 0 か 1 */
+    PARTICLE_RENDERER,
 }
 
 /** [TrackKind.SPRING_COLLISION] の値と [Permission] の対応（gimmick.json の値） */

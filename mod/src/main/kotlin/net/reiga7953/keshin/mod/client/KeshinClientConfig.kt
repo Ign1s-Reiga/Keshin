@@ -98,6 +98,17 @@ object KeshinClientConfig {
 
     init { BUILDER.pop() }
 
+    init { BUILDER.push("particles") }
+
+    val MAX_AVATAR_PARTICLES: ModConfigSpec.IntValue = BUILDER
+        .comment(
+            "アバター 1 体が同時に出しておくパーティクル（VRChat のアバターの ParticleSystem を書き出したもの）の粒の数の上限。0 にすると出さない。",
+            "超える分の粒は出さない。多いほど重くなる。",
+        )
+        .defineInRange("maxAvatarParticles", 2000, 0, 20000)
+
+    init { BUILDER.pop() }
+
     val SPEC: ModConfigSpec = BUILDER.build()
 
     /** 今の設定。設定を読めないとき（読み込み前など）は初期値 */
@@ -126,4 +137,7 @@ object KeshinClientConfig {
 
     /** 同時に鳴らすアバターの音の数の上限。設定を読めないときは初期値 */
     fun maxAvatarSounds(): Int = runCatching { MAX_AVATAR_SOUNDS.get() }.getOrDefault(4)
+
+    /** アバター 1 体の粒の数の上限。設定を読めないときは初期値 */
+    fun maxAvatarParticles(): Int = runCatching { MAX_AVATAR_PARTICLES.get() }.getOrDefault(2000)
 }

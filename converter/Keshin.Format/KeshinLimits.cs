@@ -124,5 +124,20 @@ namespace Keshin.Format
 
         /// <summary>sounds/&lt;番号&gt;.wav の合計の大きさ</summary>
         public long MaxSoundClipsBytes { get; set; } = 64L * 1024 * 1024;
+
+        /// <summary>particles.json の大きさ</summary>
+        public int MaxParticlesBytes { get; set; } = 1024 * 1024;
+
+        /// <summary>パーティクル（ParticleSystem）の数</summary>
+        public int MaxParticleSystems { get; set; } = 128;
+
+        /// <summary>1 つのパーティクルの maxParticles（同時にある粒の数）。Mod はアバターごとの上限（設定）でさらに絞る</summary>
+        public int MaxParticlesPerSystem { get; set; } = 100_000;
+
+        /// <summary>1 つのパーティクルのバーストの数</summary>
+        public int MaxParticleBursts { get; set; } = 64;
+
+        /// <summary>パーティクルのグラデーションの色と透明度のキーの数（それぞれ。Unity と同じ）</summary>
+        public int MaxGradientKeys { get; set; } = 8;
     }
 }

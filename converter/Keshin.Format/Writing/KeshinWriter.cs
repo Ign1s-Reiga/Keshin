@@ -62,6 +62,7 @@ namespace Keshin.Format.Writing
                 Add(SoundsWriter.FileName, SoundsWriter.Write(avatar), l.MaxSoundsBytes);
                 for (var i = 0; i < avatar.Sounds.Clips.Count; i++) Add(SoundsWriter.ClipName(i), avatar.Sounds.Clips[i].Wav, l.MaxSoundClipBytes);
             }
+            if (!avatar.Particles.IsEmpty) Add(ParticlesWriter.FileName, ParticlesWriter.Write(avatar), l.MaxParticlesBytes);
             CheckOrder(list);
             return list;
         }
@@ -134,6 +135,7 @@ namespace Keshin.Format.Writing
                 var digits = name.Substring("sounds/".Length, name.Length - "sounds/".Length - ".wav".Length);
                 return Number(digits) is int n ? (11, n, 0) : ((int, int, int)?)null;
             }
+            if (name == ParticlesWriter.FileName) return (12, 0, 0);
             return null;
         }
 

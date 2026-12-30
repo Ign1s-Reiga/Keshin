@@ -30,6 +30,7 @@
 | `display.hqMirror` | `true` | 鏡に空と地形も映す（ワールドをもう 1 回描くので重い）。オフにすると、鏡の前のプレイヤーだけを単色の背景に映す |
 | `sound.avatarSoundVolume` | `100` | アバターの音（AudioSource）の大きさ（%）。0 にすると鳴らさない。Minecraft の音量の「プレイヤー」も掛かる |
 | `sound.maxAvatarSounds` | `4` | 同時に鳴らすアバターの音の数の上限（0～6）。超えるときは大きく聞こえるものから鳴らす。Minecraft が流しながら鳴らせる音は 8 つまでで、音楽やジュークボックスも使う |
+| `particles.maxAvatarParticles` | `2000` | アバター 1 体が同時に出しておくパーティクルの粒の数の上限（0～20000）。0 にすると出さない。超える分の粒は出さない。多いほど重い |
 
 `fxaa`・`convertedShadersForOthers`・`hqMirror` は、ActionMenu の「設定」からも切り替えられます。
 

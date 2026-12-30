@@ -39,6 +39,7 @@ namespace Keshin.Unity
         private readonly IReadOnlyDictionary<Behaviour, int> colliderOf;
         private readonly IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf;
         private readonly IReadOnlyDictionary<Behaviour, int> soundOf;
+        private readonly IReadOnlyDictionary<ParticleSystem, int> particleOf;
         private readonly List<string> warnings;
         private readonly K.Gimmick g = new K.Gimmick();
         private readonly Dictionary<string, int> paramIndex = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -65,10 +66,11 @@ namespace Keshin.Unity
         private int colliderTracks;
         private int constraintTracks;
         private int soundTracks;
+        private int particleTracks;
         private int overlappingCurves;
 
         private GimmickBuilder(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, IReadOnlyDictionary<Behaviour, int> colliderOf, IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf,
-            IReadOnlyDictionary<Behaviour, int> soundOf, List<string> warnings)
+            IReadOnlyDictionary<Behaviour, int> soundOf, IReadOnlyDictionary<ParticleSystem, int> particleOf, List<string> warnings)
         {
             this.fx = fx;
             this.reader = reader;
@@ -76,6 +78,7 @@ namespace Keshin.Unity
             this.colliderOf = colliderOf;
             this.constraintOf = constraintOf;
             this.soundOf = soundOf;
+            this.particleOf = particleOf;
             this.warnings = warnings;
         }
 
@@ -83,12 +86,13 @@ namespace Keshin.Unity
         /// ギミックを作って <see cref="AvatarReader.Avatar"/> に入れる。アイコンも足す。
         /// <paramref name="springOf"/> は PhysBone の部品から、入れた揺れものの番号。
         /// <paramref name="colliderOf"/> は PhysBone のコライダーの部品から、入れたコライダーの番号。
-        /// <paramref name="constraintOf"/> はコンストレイントの部品から、入れた先（<see cref="UnityConstraints.Apply"/> が返したもの）。返すのは焼く寝姿勢
+        /// <paramref name="constraintOf"/> はコンストレイントの部品から、入れた先（<see cref="UnityConstraints.Apply"/> が返したもの）。
+        /// <paramref name="particleOf"/> は ParticleSystem から、入れたパーティクルの番号（<see cref="UnityParticles.Apply"/> が返したもの）。返すのは焼く寝姿勢
         /// </summary>
         public static IReadOnlyList<PoseSource> Build(FxScan fx, AvatarReader reader, IReadOnlyDictionary<Behaviour, int> springOf, IReadOnlyDictionary<Behaviour, int> colliderOf,
-            IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf, IReadOnlyDictionary<Behaviour, int> soundOf, List<string> warnings)
+            IReadOnlyDictionary<Behaviour, UnityConstraints.Placed> constraintOf, IReadOnlyDictionary<Behaviour, int> soundOf, IReadOnlyDictionary<ParticleSystem, int> particleOf, List<string> warnings)
         {
-            var b = new GimmickBuilder(fx, reader, springOf, colliderOf, constraintOf, soundOf, warnings);
+            var b = new GimmickBuilder(fx, reader, springOf, colliderOf, constraintOf, soundOf, particleOf, warnings);
             b.Run();
             return b.poseSources;
         }
@@ -613,6 +617,7 @@ namespace Keshin.Unity
                 return;
             }
             var node = Node(b, out var t);
+            if (t != null && (b.type == typeof(ParticleSystem) || b.type == typeof(ParticleSystemRenderer)) && ParticleCurve(clip, t, b.type, prop, curve)) return;
             // 部品（描画以外）の曲線は、指す部品と、名前が戻っていなければ戻した欄の名前で見る
             Behaviour? target = null;
             if (t != null && b.type != typeof(GameObject) && b.type != typeof(Transform) && !typeof(Renderer).IsAssignableFrom(b.type))
@@ -800,6 +805,26 @@ namespace Keshin.Unity
         /// ほかの欄（音の大きさ・ピッチなど）は種類ごとに数えて捨てて、真を返す。入れなかった AudioSource の曲線は偽を返す（ほかの部品と同じく捨てる）。
         /// トラックのノードは AudioSource を持つノード（<see cref="K.SoundSource.Node"/>）。有効は、キーの値が 0.5 以上なら有効の段差にする（PhysBone の有効と同じ）
         /// </summary>
+        /// <summary>
+        /// 入れた ParticleSystem（<see cref="UnityParticles"/>）の曲線なら、Emission の有効（<c>EmissionModule.enabled</c>）はパーティクルが粒を出すかのトラックに、
+        /// ParticleSystemRenderer の有効（<c>m_Enabled</c>）は粒を描くかのトラックにし、ほかの欄は種類ごとに数えて捨てて、真を返す。入れなかったものの曲線は偽を返す。
+        /// トラックのノードは ParticleSystem を持つノード。有効は、キーの値が 0.5 以上なら有効の段差にする
+        /// </summary>
+        private bool ParticleCurve(K.AnimClip clip, Transform t, Type type, string prop, AnimationCurve curve)
+        {
+            var ps = t.GetComponent<ParticleSystem>();
+            if (ps == null || !particleOf.TryGetValue(ps, out var particle)) return false;
+            var emission = type == typeof(ParticleSystem);
+            if (emission ? prop != "EmissionModule.enabled" : prop != "m_Enabled")
+            {
+                DropKind($"{type.Name}.{prop}");
+                return true;
+            }
+            var kind = emission ? K.TrackKind.ParticleEmission : K.TrackKind.ParticleRenderer;
+            if (Add(clip, new K.Track(kind, reader.Avatar.Particles.Systems[particle].Node, Steps(curve)) { Particle = particle })) particleTracks++;
+            return true;
+        }
+
         private bool SoundCurve(K.AnimClip clip, Behaviour target, string prop, AnimationCurve curve)
         {
             if (!soundOf.TryGetValue(target, out var sound)) return false;
@@ -1243,6 +1268,7 @@ namespace Keshin.Unity
             if (colliderTracks > 0) warnings.Add($"PhysBone のコライダーの有効・無効の曲線 {colliderTracks} 本を写しました");
             if (constraintTracks > 0) warnings.Add($"コンストレイントの有効・重み・source の重みの曲線 {constraintTracks} 本を写しました");
             if (soundTracks > 0) warnings.Add($"AudioSource の有効・無効の曲線 {soundTracks} 本を、音の有効・無効にしました");
+            if (particleTracks > 0) warnings.Add($"ParticleSystem の Emission と描画の有効・無効の曲線 {particleTracks} 本を、パーティクルの曲線にしました");
             if (overlappingCurves > 0) warnings.Add($"同じ時刻にキーが並ぶ曲線 {overlappingCurves} 本は捨てました（そのときに Unity が使う値を確かめていないため）");
             if (missingPaths > 0) warnings.Add($"FX のクリップの曲線 {missingPaths} 本は、指す物体がアバターに無いので捨てました（VRChat でも何も起きません）");
             if (droppedCurves.Count > 0)
