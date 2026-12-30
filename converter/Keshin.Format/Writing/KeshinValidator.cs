@@ -55,7 +55,7 @@ namespace Keshin.Format.Writing
             private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
             private static readonly HashSet<int> MagFilters = new HashSet<int> { 9728, 9729 };
             private static readonly HashSet<int> MinFilters = new HashSet<int> { 9728, 9729, 9984, 9985, 9986, 9987 };
-            private static readonly HashSet<int> Wraps = new HashSet<int> { Sampler.ClampToEdge, Sampler.MirroredRepeat, Sampler.Repeat };
+            private static readonly HashSet<int> Wraps = new HashSet<int> { Model.Sampler.ClampToEdge, Model.Sampler.MirroredRepeat, Model.Sampler.Repeat };
 
             private readonly Avatar a;
             private readonly KeshinLimits l;
@@ -294,11 +294,20 @@ namespace Keshin.Format.Writing
                     if (hasShadow && m.ShadeColor == null) Problem($"{what}に影の色が無いのに、影の境目などがあります");
                     if (!(m.AlphaCutoff >= 0f) || float.IsInfinity(m.AlphaCutoff)) Problem($"{what}の切り抜きのしきい値 {F(m.AlphaCutoff)} が範囲外です（0 以上）");
                     Index($"{what}の画像", m.Image, a.Images.Count, "画像", optional: true);
-                    var s = m.Sampler;
-                    if (s.MagFilter is int mag && !MagFilters.Contains(mag)) Problem($"{what}の拡大の方法 {mag} は使えません");
-                    if (s.MinFilter is int min && !MinFilters.Contains(min)) Problem($"{what}の縮小の方法 {min} は使えません");
-                    if (!Wraps.Contains(s.WrapS) || !Wraps.Contains(s.WrapT)) Problem($"{what}の繰り返しの方法（{s.WrapS}, {s.WrapT}）は使えません");
+                    Sampler(what, m.Sampler);
+                    Index($"{what}の影の画像", m.ShadeImage, a.Images.Count, "画像", optional: true);
+                    if (m.ShadeImage >= 0 && m.ShadeColor == null) Problem($"{what}に影の色が無いのに、影の画像があります");
+                    Sampler($"{what}の影の画像", m.ShadeSampler);
+                    Index($"{what}の発光の画像", m.EmissiveImage, a.Images.Count, "画像", optional: true);
+                    Sampler($"{what}の発光の画像", m.EmissiveSampler);
                 }
+            }
+
+            private void Sampler(string what, Sampler s)
+            {
+                if (s.MagFilter is int mag && !MagFilters.Contains(mag)) Problem($"{what}の拡大の方法 {mag} は使えません");
+                if (s.MinFilter is int min && !MinFilters.Contains(min)) Problem($"{what}の縮小の方法 {min} は使えません");
+                if (!Wraps.Contains(s.WrapS) || !Wraps.Contains(s.WrapT)) Problem($"{what}の繰り返しの方法（{s.WrapS}, {s.WrapT}）は使えません");
             }
 
             /// <summary>色の成分（0～1）</summary>
@@ -320,7 +329,7 @@ namespace Keshin.Format.Writing
             {
                 Count("テクスチャの画像", a.Images.Count, l.MaxTextures, "枚");
                 // Mod 独自が使う画像と、変換シェーダーだけが使う画像とで、メモリを別に数える
-                var shaderOnly = a.Shaders.OnlyImages(a.Materials.Select(m => m.Image).Where(i => i >= 0));
+                var shaderOnly = a.Shaders.OnlyImages(a.Materials.SelectMany(m => m.UsedImages));
                 long memory = 0, shaderMemory = 0;
                 for (var i = 0; i < a.Images.Count; i++)
                 {

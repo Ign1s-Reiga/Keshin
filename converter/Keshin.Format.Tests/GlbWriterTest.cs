@@ -111,6 +111,36 @@ public class GlbWriterTest
         Assert.False(json.GetProperty("textures")[1].TryGetProperty("sampler", out _));
     }
 
+    /// <summary>発光の画像は glTF の emissiveTexture、影の画像はトゥーンの拡張の shadeMultiplyTexture に、それぞれのサンプラーで書く</summary>
+    [Fact]
+    public void WritesShadeAndEmissiveTextures()
+    {
+        var a = TestAvatars.TwoBone();
+        a.Images.Add(new Image(ImageFormat.Png, new byte[] { 1 }, 4, 2));
+        a.Images.Add(new Image(ImageFormat.Png, new byte[] { 2 }, 1, 1));
+        var body = a.Materials[0];
+        body.Image = 0;
+        body.ShadeImage = 1;
+        body.ShadeSampler = new Sampler(Sampler.Nearest, Sampler.Nearest, Sampler.Repeat, Sampler.Repeat);
+        body.EmissiveImage = 0;
+        body.Emissive = new Vector3(0.5f, 0, 0);
+        var (json, _) = Split(GlbWriter.Write(a));
+        var textures = json.GetProperty("textures");
+        var m = json.GetProperty("materials")[0];
+        var emissive = textures[m.GetProperty("emissiveTexture").GetProperty("index").GetInt32()];
+        Assert.Equal(0, emissive.GetProperty("source").GetInt32());
+        Assert.False(emissive.TryGetProperty("sampler", out _));
+        var shade = textures[m.GetProperty("extensions").GetProperty("KESHIN_materials_toon").GetProperty("shadeMultiplyTexture").GetProperty("index").GetInt32()];
+        Assert.Equal(1, shade.GetProperty("source").GetInt32());
+        var sampler = json.GetProperty("samplers")[shade.GetProperty("sampler").GetInt32()];
+        Assert.Equal(Sampler.Nearest, sampler.GetProperty("magFilter").GetInt32());
+        // 基本の画像と発光の画像は同じ画像・同じサンプラーなので、テクスチャも 1 つ
+        Assert.Equal(m.GetProperty("pbrMetallicRoughness").GetProperty("baseColorTexture").GetProperty("index").GetInt32(), m.GetProperty("emissiveTexture").GetProperty("index").GetInt32());
+
+        a.Materials[0].ShadeImage = 2;
+        Assert.Throws<KeshinWriteException>(() => GlbWriter.Write(a));
+    }
+
     [Fact]
     public void QuantizesWeightsToSum255()
     {

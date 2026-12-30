@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 namespace Keshin.Format.Model
@@ -201,6 +202,14 @@ namespace Keshin.Format.Model
         /// <summary>影の境目の色の幅（_ShadowBorderRange。0〜1）。null なら書かない（既定は 0）</summary>
         public float? ShadeBorderRange { get; set; }
 
+        /// <summary>
+        /// 影の側で基本のテクスチャの代わりに使う画像の番号（MToon の shadeMultiplyTexture）。なければ -1。
+        /// あるときの影の色は「基本の色の係数 × <see cref="ShadeColor"/> × この画像」になる。<see cref="ShadeColor"/> があるときだけ使える
+        /// </summary>
+        public int ShadeImage { get; set; } = -1;
+
+        public Sampler ShadeSampler { get; set; } = Sampler.Default;
+
         /// <summary>画像の番号。なければ -1</summary>
         public int Image { get; set; } = -1;
 
@@ -210,6 +219,14 @@ namespace Keshin.Format.Model
 
         /// <summary>RGB 0〜1（線形）</summary>
         public Vector3 Emissive { get; set; } = Vector3.Zero;
+
+        /// <summary>発光の画像の番号（glTF の emissiveTexture。色は <see cref="Emissive"/> に掛ける）。なければ -1</summary>
+        public int EmissiveImage { get; set; } = -1;
+
+        public Sampler EmissiveSampler { get; set; } = Sampler.Default;
+
+        /// <summary>Mod 独自の描き方で使う画像の番号（基本・影・発光。無いものは除く）</summary>
+        public IEnumerable<int> UsedImages => new[] { Image, ShadeImage, EmissiveImage }.Where(i => i >= 0);
 
         public bool DoubleSided { get; set; }
     }

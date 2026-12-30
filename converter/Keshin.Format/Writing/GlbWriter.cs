@@ -338,6 +338,11 @@ namespace Keshin.Format.Writing
                     pbr.Add("metallicFactor", 0f);
                     o.Add("pbrMetallicRoughness", pbr);
                     if (m.Emissive != Vector3.Zero) o.Add("emissiveFactor", Floats(m.Emissive));
+                    if (m.EmissiveImage >= 0)
+                    {
+                        if (m.EmissiveImage >= a.Images.Count) throw new KeshinWriteException($"マテリアル {m.Name} の発光の画像の番号が範囲外です");
+                        o.Add("emissiveTexture", new JsonObject { { "index", Texture(m.EmissiveImage, m.EmissiveSampler) } });
+                    }
                     if (m.AlphaMode == AlphaMode.Mask)
                     {
                         o.Add("alphaMode", "MASK");
@@ -363,6 +368,11 @@ namespace Keshin.Format.Writing
                         if (m.Shade2ndBlur is float blur2) toon.Add("shade2ndBlur", blur2);
                         if (m.ShadeBorderColor is Vector3 borderColor) toon.Add("shadeBorderColorFactor", Floats(borderColor));
                         if (m.ShadeBorderRange is float range) toon.Add("shadeBorderRange", range);
+                        if (m.ShadeImage >= 0)
+                        {
+                            if (m.ShadeImage >= a.Images.Count) throw new KeshinWriteException($"マテリアル {m.Name} の影の画像の番号が範囲外です");
+                            toon.Add("shadeMultiplyTexture", new JsonObject { { "index", Texture(m.ShadeImage, m.ShadeSampler) } });
+                        }
                         o.Add("extensions", new JsonObject { { ExtToon, toon } });
                     }
                     list.Add(o);
