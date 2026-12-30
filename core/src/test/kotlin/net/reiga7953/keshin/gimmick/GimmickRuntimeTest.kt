@@ -287,6 +287,39 @@ class GimmickRuntimeTest {
         assertEquals(-1, d.gimmicks.expressionClip)
     }
 
+    /**
+     * 変換ツールが VRM の表情から作る形: 4 秒ごとにまばたきするレイヤーと、まばたきのシェイプキーを 0 にする表情。
+     * レイヤーは繰り返して 3.9 秒ごとに目を閉じ、表情はレイヤーのあとに上書きするので、その間はまばたきしない
+     */
+    @Test
+    fun anExpressionHoldsBackTheAutoBlink() {
+        val blink = floatArrayOf(0f, 0f, 0f, 0f, 3.82f, 0f, 0f, 0f, 3.9f, 1f, 0f, 0f, 3.98f, 0f, 0f, 0f, 4f, 0f, 0f, 0f)
+        val gimmick = Gimmick(
+            hidden = IntArray(0), parameters = emptyList(),
+            clips = listOf(
+                AnimClip("vrm.blink.auto", 4f, true, listOf(Track(TrackKind.MORPH, 0, -1, blink))),
+                AnimClip("vrm.expression.happy", 0f, false, listOf(Track(TrackKind.MORPH, 0, -1, floatArrayOf(0f, 0f, 0f, 0f)))),
+            ),
+            layers = listOf(AnimLayer("VRM blink", 1f, 0, listOf(AnimState("Blink", Motion.Clip(0))))),
+            menus = emptyList(),
+            expressions = listOf(Expression("Happy", clip = 1)),
+        )
+        val g = GimmickRuntime(TestAvatars.twoBone(materials = listOf(TestAvatars.material("mat", image = 0)), gimmick = gimmick))
+        val weights = FloatArray(1)
+        fun at(seconds: Float): Float {
+            repeat((seconds / 0.1f).toInt()) { g.update(0.1f) }
+            g.morphWeights(weights)
+            return weights[0]
+        }
+        assertEquals(0f, at(1f), 1e-4f)
+        assertEquals(1f, at(2.9f), 0.05f)
+        // 次の周期も閉じる
+        assertEquals(0f, at(1f), 1e-4f)
+        assertEquals(1f, at(3f), 0.05f)
+        g.expressionClip = 1
+        assertEquals(0f, at(4f), 1e-6f)
+    }
+
     @Test
     fun waveRaisesRightForearm() {
         val avatar = TestAvatars.humanoid()
