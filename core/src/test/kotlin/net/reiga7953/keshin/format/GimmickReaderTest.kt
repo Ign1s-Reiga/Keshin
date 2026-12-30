@@ -2,6 +2,7 @@ package net.reiga7953.keshin.format
 
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.model.BlendType
 import net.reiga7953.keshin.model.ColliderShape
 import net.reiga7953.keshin.model.ConditionMode
 import net.reiga7953.keshin.model.ControlType
@@ -91,10 +92,12 @@ class GimmickReaderTest {
         assertEquals(2f, blendState.speed)
         assertTrue(!blendState.writeDefaults)
         assertEquals(1, blendState.timeParam)
-        val blend = assertIs<Motion.Blend1D>(blendState.motion)
+        val blend = assertIs<Motion.Blend>(blendState.motion)
+        assertEquals(BlendType.SIMPLE_1D, blend.type)
         assertEquals(1, blend.param)
-        assertContentEquals(floatArrayOf(0f, 1f), blend.thresholds)
-        assertContentEquals(intArrayOf(1, 2), blend.clips)
+        assertEquals(listOf(0f, 1f), blend.children.map { it.threshold })
+        assertEquals(listOf(1, 2), blend.children.map { assertIs<Motion.Clip>(it.motion).clip })
+        assertEquals(listOf(1f, 1f), blend.children.map { it.timeScale })
         val any = face.anyStateTransitions.single()
         assertEquals(0, any.destination)
         assertEquals(0.25f, any.duration)
@@ -165,6 +168,65 @@ class GimmickReaderTest {
         assertFalse(g.layers[0].states[0].transitions.single().durationRelative)
     }
 
+    /** Face の状態 Blend の motion を、入れ子のブレンドツリー（ダイレクトの中に 2 次元と 1 次元）にする */
+    private fun TestKeshin.withTrees(): TestKeshin = apply {
+        gimmick.a("layers").at(1).a("states").at(0)["motion"] = obj(
+            "type" to "direct", "normalized" to true,
+            "children" to arr(
+                obj("parameter" to 1, "clip" to 1, "timeScale" to 2),
+                obj(
+                    "parameter" to 1,
+                    "motion" to obj(
+                        "type" to "blend2d", "blend" to "simpleDirectional", "parameter" to 1, "parameterY" to 1,
+                        "children" to arr(obj("position" to arr(0, 0), "clip" to 1), obj("position" to arr(1, -0.5f), "clip" to 2, "cycleOffset" to 0.25f)),
+                    ),
+                ),
+                obj("parameter" to 1, "motion" to obj("type" to "blend1d", "parameter" to 1, "children" to arr(obj("threshold" to 0.5f, "clip" to 2)))),
+            ),
+        )
+    }
+
+    private fun TestKeshin.tree() = gimmick.a("layers").at(1).a("states").at(0).o("motion")
+
+    @Test
+    fun readsBlendTrees() {
+        val tree = assertIs<Motion.Blend>(KeshinReader.read(TestKeshin().withTrees().build()).gimmick.layers[1].states[0].motion)
+        assertEquals(BlendType.DIRECT, tree.type)
+        assertTrue(tree.normalized)
+        assertEquals(-1, tree.param)
+        val (clip, plane, line) = tree.children
+        assertEquals(1, clip.param)
+        assertEquals(2f, clip.timeScale)
+        assertEquals(1, assertIs<Motion.Clip>(clip.motion).clip)
+        val p = assertIs<Motion.Blend>(plane.motion)
+        assertEquals(BlendType.SIMPLE_DIRECTIONAL_2D, p.type)
+        assertEquals(1, p.paramY)
+        assertEquals(1f, p.children[1].x)
+        assertEquals(-0.5f, p.children[1].y)
+        assertEquals(0.25f, p.children[1].cycleOffset)
+        val l = assertIs<Motion.Blend>(line.motion)
+        assertEquals(BlendType.SIMPLE_1D, l.type)
+        assertEquals(0.5f, l.children.single().threshold)
+    }
+
+    @Test
+    fun rejectsBrokenBlendTrees() {
+        fun TestKeshin.child(i: Int) = withTrees().tree().a("children").at(i)
+        assertRejects("には clip か motion のどちらか 1 つを書きます") { child(0)["motion"] = obj("type" to "clip", "clip" to 0) }
+        assertRejects("には clip か motion のどちらか 1 つを書きます") { child(0).remove("clip") }
+        assertRejects("parameter がありません") { child(0).remove("parameter") }
+        assertRejects("threshold は書けません（1 次元でないとき）") { child(0)["threshold"] = 0 }
+        assertRejects("position がありません") { child(1).o("motion").a("children").at(0).remove("position") }
+        assertRejects("position の要素は 2 個です") { child(1).o("motion").a("children").at(0)["position"] = arr(0) }
+        assertRejects("blend の値 \"radial\" は使えません") { child(1).o("motion")["blend"] = "radial" }
+        assertRejects("parameterY は書けません（type が blend1d のとき）") { child(2).o("motion")["parameterY"] = 0 }
+        assertRejects("parameter は書けません（type が direct のとき）") { withTrees().tree()["parameter"] = 0 }
+        assertRejects("timeScale が範囲外です") { child(0)["timeScale"] = 0 }
+        assertRejects("のブレンドツリーの入れ子が深すぎます（1 段まで）", KeshinLimits.DEFAULT.copy(maxBlendDepth = 1)) { withTrees() }
+        assertRejects("の子が多すぎます（3 個。2 まで）", KeshinLimits.DEFAULT.copy(maxBlendChildren = 2)) { withTrees() }
+        assertRejects("状態の motion の中のアニメーションとブレンドツリーが多すぎます（6 個まで）", KeshinLimits.DEFAULT.copy(maxBlendMotions = 6)) { withTrees() }
+    }
+
     @Test
     fun rejectsBrokenTracks() {
         assertRejects("番号が範囲外です（ノード は 18 個）") { track(0)["node"] = "99-Hat" }
@@ -208,7 +270,7 @@ class GimmickReaderTest {
         assertRejects("mode の値 \"between\" は使えません") {
             gimmick.a("layers").at(0).a("states").at(0).a("transitions").at(0).a("conditions").at(0)["mode"] = "between"
         }
-        assertRejects("の \"blend2d\" は使えません") { gimmick.a("layers").at(1).a("states").at(0).o("motion")["type"] = "blend2d" }
+        assertRejects("の \"blend3d\" は使えません") { gimmick.a("layers").at(1).a("states").at(0).o("motion")["type"] = "blend3d" }
         assertRejects("clip の番号 9 が範囲外です") { gimmick.a("layers").at(1).a("states").at(0).o("motion").a("children").at(1)["clip"] = 9 }
         assertRejects("duration が範囲外です") { gimmick.a("layers").at(1).a("anyState").at(0)["duration"] = 61 }
         assertRejects("weight が範囲外です") { gimmick.a("layers").at(1)["weight"] = 2 }

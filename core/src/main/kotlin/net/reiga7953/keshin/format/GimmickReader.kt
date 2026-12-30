@@ -5,6 +5,8 @@ import net.reiga7953.keshin.model.AnimLayer
 import net.reiga7953.keshin.model.AnimState
 import net.reiga7953.keshin.model.AvatarParameter
 import net.reiga7953.keshin.model.AvatarMotions
+import net.reiga7953.keshin.model.BlendChild
+import net.reiga7953.keshin.model.BlendType
 import net.reiga7953.keshin.model.Condition
 import net.reiga7953.keshin.model.ConditionMode
 import net.reiga7953.keshin.model.Constraint
@@ -269,17 +271,57 @@ private class GimmickParser(
         return p
     }
 
-    private fun readMotion(m: JsonObject): Motion = when (m.string("type")) {
-        "clip" -> Motion.Clip(m.index("clip", clipCount, "アニメーション"))
-        "blend1d" -> {
-            val children = m.arrayOrNull("children")?.limit(limits.maxBlendChildren, "子")?.objects() ?: emptyList()
-            Motion.Blend1D(
-                m.index("parameter", paramCount, "パラメーター"),
-                FloatArray(children.size) { children[it].float("threshold") },
-                IntArray(children.size) { children[it].index("clip", clipCount, "アニメーション") },
-            )
+    /** 状態で流すもの。ブレンドツリーは子へたどる。[count] は状態 1 つの motion の中のアニメーションとブレンドツリーの数 */
+    private fun readMotion(m: JsonObject, depth: Int = 0, count: IntArray = IntArray(1)): Motion {
+        countMotion(m.path, count)
+        return when (val type = m.string("type")) {
+            "clip" -> Motion.Clip(m.index("clip", clipCount, "アニメーション"))
+            "blend1d", "blend2d", "direct" -> {
+                if (depth + 1 > limits.maxBlendDepth) reject("${m.path} のブレンドツリーの入れ子が深すぎます（${limits.maxBlendDepth} 段まで）")
+                val blend = when (type) {
+                    "blend1d" -> BlendType.SIMPLE_1D
+                    "direct" -> BlendType.DIRECT
+                    else -> m.choiceOrNull("blend", BLENDS) ?: reject("${m.at("blend")} がありません")
+                }
+                val plane = type == "blend2d"
+                if (!plane) m.forbid(listOf("blend", "parameterY"), "type が $type のとき")
+                if (blend == BlendType.DIRECT) m.forbid(listOf("parameter"), "type が direct のとき") else m.forbid(listOf("normalized"), "type が $type のとき")
+                val children = m.arrayOrNull("children")?.limit(limits.maxBlendChildren, "子")?.objects() ?: emptyList()
+                Motion.Blend(
+                    blend,
+                    if (blend == BlendType.DIRECT) -1 else m.index("parameter", paramCount, "パラメーター"),
+                    if (plane) m.index("parameterY", paramCount, "パラメーター") else -1,
+                    m.bool("normalized", false),
+                    children.map { readBlendChild(it, blend, plane, depth + 1, count) },
+                )
+            }
+            else -> reject("${m.at("type")} の \"$type\" は使えません（clip・blend1d・blend2d・direct）")
         }
-        else -> reject("${m.at("type")} の \"${m.string("type")}\" は使えません（clip か blend1d）")
+    }
+
+    private fun countMotion(where: String, count: IntArray) {
+        if (++count[0] > limits.maxBlendMotions) reject("$where までに、状態の motion の中のアニメーションとブレンドツリーが多すぎます（${limits.maxBlendMotions} 個まで）")
+    }
+
+    /** ブレンドツリーの子。アニメーション 1 本なら clip、ブレンドツリーなら motion */
+    private fun readBlendChild(c: JsonObject, type: BlendType, plane: Boolean, depth: Int, count: IntArray): BlendChild {
+        val clip = c.indexOrNull("clip", clipCount, "アニメーション")
+        val nested = c.objOrNull("motion")
+        if ((clip == null) == (nested == null)) reject("${c.path} には clip か motion のどちらか 1 つを書きます")
+        val motion = if (clip != null) Motion.Clip(clip).also { countMotion(c.path, count) } else readMotion(nested!!, depth, count)
+        if (type != BlendType.SIMPLE_1D) c.forbid(listOf("threshold"), "1 次元でないとき")
+        if (!plane) c.forbid(listOf("position"), "2 次元でないとき")
+        if (type != BlendType.DIRECT) c.forbid(listOf("parameter"), "ダイレクトでないとき")
+        val position = if (plane) c.fixedFloatsOrNull("position", 2) ?: reject("${c.at("position")} がありません") else null
+        return BlendChild(
+            motion,
+            if (type == BlendType.SIMPLE_1D) c.float("threshold") else 0f,
+            position?.get(0) ?: 0f,
+            position?.get(1) ?: 0f,
+            if (type == BlendType.DIRECT) c.index("parameter", paramCount, "パラメーター") else -1,
+            c.floatOrNull("timeScale", BlendChild.MIN_TIME_SCALE..BlendChild.MAX_TIME_SCALE) ?: 1f,
+            c.floatOrNull("cycleOffset", -BlendChild.MAX_CYCLE_OFFSET..BlendChild.MAX_CYCLE_OFFSET) ?: 0f,
+        )
     }
 
     private fun readTransitions(arr: JsonArray?, stateCount: Int, anyState: Boolean = false): List<Transition> {
@@ -339,6 +381,9 @@ private class GimmickParser(
 
     private companion object {
         val PARAM_TYPES = mapOf("bool" to ParamType.BOOL, "int" to ParamType.INT, "float" to ParamType.FLOAT, "trigger" to ParamType.TRIGGER)
+        val BLENDS = mapOf(
+            "simpleDirectional" to BlendType.SIMPLE_DIRECTIONAL_2D, "freeformDirectional" to BlendType.FREEFORM_DIRECTIONAL_2D, "freeformCartesian" to BlendType.FREEFORM_CARTESIAN_2D,
+        )
         val INTERRUPTIONS = mapOf(
             "none" to InterruptionSource.NONE, "source" to InterruptionSource.SOURCE, "destination" to InterruptionSource.DESTINATION,
             "sourceThenDestination" to InterruptionSource.SOURCE_THEN_DESTINATION, "destinationThenSource" to InterruptionSource.DESTINATION_THEN_SOURCE,

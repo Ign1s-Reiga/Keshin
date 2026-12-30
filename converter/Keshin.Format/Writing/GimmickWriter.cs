@@ -150,13 +150,43 @@ namespace Keshin.Format.Writing
                 {
                     case ClipMotion c:
                         return new JsonObject { { "type", "clip" }, { "clip", c.Clip } };
-                    case Blend1DMotion b:
+                    case BlendTreeMotion b:
+                        var o = new JsonObject { { "type", BlendTypeName(b.Type) } };
+                        var plane = BlendName(b.Type);
+                        if (plane != null) o.Add("blend", plane);
+                        if (b.Type != BlendType.Direct) o.Add("parameter", b.Parameter);
+                        if (plane != null) o.Add("parameterY", b.ParameterY);
+                        if (b.Type == BlendType.Direct && b.Normalized) o.Add("normalized", true);
                         var children = new List<object?>();
-                        foreach (var child in b.Children) children.Add(new JsonObject { { "threshold", child.Threshold }, { "clip", child.Clip } });
-                        return new JsonObject { { "type", "blend1d" }, { "parameter", b.Parameter }, { "children", children } };
+                        foreach (var child in b.Children) children.Add(Child(b.Type, child));
+                        o.Add("children", children);
+                        return o;
                     default:
                         throw new KeshinWriteException($"書けない種類の motion です: {m.GetType().Name}");
                 }
+            }
+
+            /// <summary>子。アニメーション 1 本なら clip、ブレンドツリーなら motion に書く</summary>
+            private static JsonObject Child(BlendType type, BlendChild child)
+            {
+                var o = new JsonObject();
+                switch (type)
+                {
+                    case BlendType.Simple1D:
+                        o.Add("threshold", child.Threshold);
+                        break;
+                    case BlendType.Direct:
+                        o.Add("parameter", child.Parameter);
+                        break;
+                    default:
+                        o.Add("position", new List<object?> { child.X, child.Y });
+                        break;
+                }
+                if (child.Motion is ClipMotion c) o.Add("clip", c.Clip);
+                else o.Add("motion", Motion(child.Motion));
+                if (child.TimeScale != 1f) o.Add("timeScale", child.TimeScale);
+                if (child.CycleOffset != 0f) o.Add("cycleOffset", child.CycleOffset);
+                return o;
             }
 
             private static JsonObject Transition(Transition t, bool anyState)
@@ -241,6 +271,23 @@ namespace Keshin.Format.Writing
             ParamType.Float => "float",
             ParamType.Trigger => "trigger",
             _ => throw new ArgumentOutOfRangeException(nameof(t)),
+        };
+
+        /// <summary>motion の type。2 次元はどれも blend2d で、混ぜ方は <see cref="BlendName"/></summary>
+        public static string BlendTypeName(BlendType t) => t switch
+        {
+            BlendType.Simple1D => "blend1d",
+            BlendType.Direct => "direct",
+            _ => "blend2d",
+        };
+
+        /// <summary>2 次元の混ぜ方（blend）。2 次元でなければ null</summary>
+        public static string? BlendName(BlendType t) => t switch
+        {
+            BlendType.SimpleDirectional2D => "simpleDirectional",
+            BlendType.FreeformDirectional2D => "freeformDirectional",
+            BlendType.FreeformCartesian2D => "freeformCartesian",
+            _ => null,
         };
 
         public static string InterruptionName(InterruptionSource s) => s switch

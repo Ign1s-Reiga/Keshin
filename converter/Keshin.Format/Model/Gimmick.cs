@@ -279,7 +279,7 @@ namespace Keshin.Format.Model
         public List<Transition> Transitions { get; } = new List<Transition>();
     }
 
-    /// <summary>状態で流すもの: <see cref="ClipMotion"/> か <see cref="Blend1DMotion"/></summary>
+    /// <summary>状態で流すもの: <see cref="ClipMotion"/> か <see cref="BlendTreeMotion"/></summary>
     public abstract class Motion
     {
     }
@@ -294,28 +294,77 @@ namespace Keshin.Format.Model
         public int Clip { get; set; }
     }
 
-    /// <summary>パラメーターの値で子を混ぜる 1 次元のブレンドツリー</summary>
-    public sealed class Blend1DMotion : Motion
+    /// <summary>ブレンドツリーの混ぜ方（Unity の BlendTreeType）</summary>
+    public enum BlendType
     {
-        public Blend1DMotion(int parameter)
+        /// <summary>1 つのパラメーターの値で、しきい値の隣り合う 2 つの子を混ぜる</summary>
+        Simple1D,
+
+        /// <summary>2 つのパラメーターの点の向きで、向きの隣り合う 2 つの子と真ん中（0, 0）の子を混ぜる</summary>
+        SimpleDirectional2D,
+
+        /// <summary>2 つのパラメーターの点の向きと大きさで混ぜる</summary>
+        FreeformDirectional2D,
+
+        /// <summary>2 つのパラメーターの点の位置で混ぜる</summary>
+        FreeformCartesian2D,
+
+        /// <summary>子ごとのパラメーターの値を、そのまま重みにする</summary>
+        Direct,
+    }
+
+    /// <summary>パラメーターの値で子を混ぜるブレンドツリー。子にブレンドツリーを入れられる</summary>
+    public sealed class BlendTreeMotion : Motion
+    {
+        public BlendTreeMotion(BlendType type)
         {
-            Parameter = parameter;
+            Type = type;
         }
 
-        public int Parameter { get; set; }
+        public BlendType Type { get; set; }
+
+        /// <summary>混ぜるパラメーター（2 次元なら横）。ダイレクトでは使わない（-1）</summary>
+        public int Parameter { get; set; } = -1;
+
+        /// <summary>2 次元の縦のパラメーター。2 次元でなければ -1</summary>
+        public int ParameterY { get; set; } = -1;
+
+        /// <summary>ダイレクトで、重みの和が 1 を超えたら和で割る（Unity の Normalized Blend Values）</summary>
+        public bool Normalized { get; set; }
+
         public List<BlendChild> Children { get; } = new List<BlendChild>();
     }
 
     public sealed class BlendChild
     {
-        public BlendChild(float threshold, int clip)
+        public const float MinTimeScale = 0.001f;
+        public const float MaxTimeScale = 1000f;
+        public const float MaxCycleOffset = 1000f;
+
+        public BlendChild(Motion motion)
         {
-            Threshold = threshold;
-            Clip = clip;
+            Motion = motion;
         }
 
+        /// <summary>流すもの（アニメーションか、ブレンドツリー）</summary>
+        public Motion Motion { get; set; }
+
+        /// <summary>1 次元のしきい値</summary>
         public float Threshold { get; set; }
-        public int Clip { get; set; }
+
+        /// <summary>2 次元の点</summary>
+        public float X { get; set; }
+
+        public float Y { get; set; }
+
+        /// <summary>ダイレクトで重みにするパラメーター。ダイレクトでなければ -1</summary>
+        public int Parameter { get; set; } = -1;
+
+        /// <summary>速さ（<see cref="MinTimeScale"/>～<see cref="MaxTimeScale"/>）。状態の長さだけに効き、子の長さをこれで割る（子は状態と同じ割合で進む。Unity で確かめた）</summary>
+        public float TimeScale { get; set; } = 1f;
+
+        /// <summary>再生位置のずれ（正規化した時間に足す。±<see cref="MaxCycleOffset"/>）</summary>
+        public float CycleOffset { get; set; }
     }
 
     public sealed class Transition

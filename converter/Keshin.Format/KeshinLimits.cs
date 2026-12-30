@@ -96,7 +96,14 @@ namespace Keshin.Format
         public int MaxExpressions { get; set; } = 64;
         public int MaxMenuControls { get; set; } = 16;
         public int MaxConditions { get; set; } = 16;
-        public int MaxBlendChildren { get; set; } = 32;
+        /// <summary>ブレンドツリー 1 つの子（VRCFury などがトグルをまとめたダイレクトのブレンドツリーは子が多い）</summary>
+        public int MaxBlendChildren { get; set; } = 256;
+
+        /// <summary>ブレンドツリーの入れ子の深さ（いちばん上のブレンドツリーが 1）</summary>
+        public int MaxBlendDepth { get; set; } = 8;
+
+        /// <summary>状態 1 つの motion の中の、アニメーションとブレンドツリーの数</summary>
+        public int MaxBlendMotions { get; set; } = 1024;
         public int MaxSubParameters { get; set; } = 4;
         public int MaxColliders { get; set; } = 256;
         public int MaxGlobalColliders { get; set; } = 4;

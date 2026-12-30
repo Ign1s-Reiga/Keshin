@@ -48,7 +48,12 @@ data class KeshinLimits(
     val maxExpressions: Int = 64,
     val maxMenuControls: Int = 16,
     val maxConditions: Int = 16,
-    val maxBlendChildren: Int = 32,
+    /** ブレンドツリー 1 つの子（VRCFury などがトグルをまとめたダイレクトのブレンドツリーは子が多い） */
+    val maxBlendChildren: Int = 256,
+    /** ブレンドツリーの入れ子の深さ（いちばん上のブレンドツリーが 1） */
+    val maxBlendDepth: Int = 8,
+    /** 状態 1 つの motion の中の、アニメーションとブレンドツリーの数 */
+    val maxBlendMotions: Int = 1024,
     val maxSubParameters: Int = 4,
     val maxColliders: Int = 256,
     val maxGlobalColliders: Int = 4,

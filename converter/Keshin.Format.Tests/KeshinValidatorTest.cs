@@ -343,6 +343,30 @@ public class KeshinValidatorTest
     }
 
     [Fact]
+    public void ChecksBlendTrees()
+    {
+        const string blink = "レイヤー 1 番「Face」の状態 0 番「Blink」の motion ";
+        static BlendTreeMotion Tree(Avatar a) => (BlendTreeMotion)a.Gimmick.Layers[1].States[0].Motion!;
+        Rejects($"{blink}のパラメーターの番号 9 が範囲外です（パラメーターは 3 個）", a => Tree(a).Parameter = 9);
+        Rejects($"{blink}の縦のパラメーターの番号 -1 が範囲外です（パラメーターは 3 個）", a => Tree(a).Type = BlendType.FreeformCartesian2D);
+        Rejects($"{blink}の子 0 番のパラメーターの番号 -1 が範囲外です（パラメーターは 3 個）", a => Tree(a).Type = BlendType.Direct);
+        Rejects($"{blink}の子 1 番の速さ 0 が範囲外です（0.001～1000）", a => Tree(a).Children[1].TimeScale = 0f);
+        Rejects($"{blink}の子 0 番のしきい値が実数ではありません（NaN）", a => Tree(a).Children[0].Threshold = float.NaN);
+        Rejects($"{blink}の子 0 番のアニメーションの番号 7 が範囲外です（アニメーションは 3 個）", a => Tree(a).Children[0].Motion = new ClipMotion(7));
+        Rejects($"{blink}の子 1 番の子 0 番のアニメーションの番号 8 が範囲外です（アニメーションは 3 個）", a => Tree(a).Children[1].Motion = Nested(8));
+        Rejects($"{blink}の子 1 番のブレンドツリーの入れ子が深すぎます（1 段まで）", a => Tree(a).Children[1].Motion = Nested(0), new KeshinLimits { MaxBlendDepth = 1 });
+        Rejects($"{blink}の子が多すぎます（2 個。1 個まで）", _ => { }, new KeshinLimits { MaxBlendChildren = 1 });
+        Rejects($"{blink}の中のアニメーションとブレンドツリーが多すぎます（3 個。2 個まで）", _ => { }, new KeshinLimits { MaxBlendMotions = 2 });
+
+        static BlendTreeMotion Nested(int clip)
+        {
+            var inner = new BlendTreeMotion(BlendType.Simple1D) { Parameter = 2 };
+            inner.Children.Add(new BlendChild(new ClipMotion(clip)));
+            return inner;
+        }
+    }
+
+    [Fact]
     public void ChecksSprings()
     {
         Rejects("コライダー 1 番「Floor」は平面なので global にできません", a => a.Springs.Colliders[1].Global = true);
