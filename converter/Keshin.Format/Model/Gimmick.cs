@@ -330,8 +330,14 @@ namespace Keshin.Format.Model
         /// </summary>
         public float ExitTime { get; set; } = 1f;
 
-        /// <summary>切り替えにかける秒数（0～60）</summary>
+        /// <summary>切り替えにかける秒数（0～60）。<see cref="DurationRelative"/> なら状態の長さに対する割合</summary>
         public float Duration { get; set; }
+
+        /// <summary>
+        /// <see cref="Duration"/> を状態の長さに対する割合にする（Unity の Fixed Duration が OFF）。この遷移を起こしたときの状態（Any State の遷移でも、
+        /// そのときにいた状態）の正規化した時間で数えるので、その状態の長さや速さが変わると切り替えの速さも変わる（Unity で確かめた）
+        /// </summary>
+        public bool DurationRelative { get; set; }
 
         /// <summary>行き先の状態を始める位置（正規化した時間、0～1）</summary>
         public float Offset { get; set; }

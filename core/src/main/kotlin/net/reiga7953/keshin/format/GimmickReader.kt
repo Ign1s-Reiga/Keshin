@@ -298,6 +298,7 @@ private class GimmickParser(
                 t.bool("orderedInterruption", false),
                 toSelf,
                 readBranches(t.arrayOrNull("branches"), stateCount, allowExit = true),
+                t.bool("durationRelative", false),
             )
         }
     }

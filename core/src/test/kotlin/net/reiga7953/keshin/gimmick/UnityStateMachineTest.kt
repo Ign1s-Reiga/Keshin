@@ -63,7 +63,8 @@ class UnityStateMachineTest {
     private fun go(
         destination: Int, vararg conditions: Condition, duration: Float = 0f, exitTime: Float? = null, offset: Float = 0f,
         interruption: InterruptionSource = InterruptionSource.NONE, ordered: Boolean = false, toSelf: Boolean = false, branches: List<TransitionBranch> = emptyList(),
-    ) = Transition(destination, conditions.toList(), exitTime != null, exitTime ?: 1f, duration, offset, interruption, ordered, toSelf, branches)
+        relative: Boolean = false,
+    ) = Transition(destination, conditions.toList(), exitTime != null, exitTime ?: 1f, duration, offset, interruption, ordered, toSelf, branches, relative)
 
     private fun branch(destination: Int, vararg conditions: Condition) = TransitionBranch(destination, conditions.toList())
 
@@ -74,17 +75,25 @@ class UnityStateMachineTest {
     private fun layer(states: List<AnimState>, default: Int = 0, any: List<Transition> = emptyList(), entry: List<TransitionBranch> = emptyList()) =
         AnimLayer("Base Layer", 1f, default, states, any, entry)
 
-    private fun avatar(params: List<AvatarParameter>, layer: AnimLayer, props: Int): Avatar {
+    /** メッシュはノード 0（Root）。[children] 個の子ノード（P0、P1…）と、[materials] 個のマテリアルを持つ */
+    private fun avatar(params: List<AvatarParameter>, layer: AnimLayer, props: Int, children: Int = 0, materials: Int = 1): Avatar {
         val prim = Primitive(0, FloatArray(3), floatArrayOf(0f, 0f, 1f), FloatArray(2), null, null, null, null, intArrayOf(0, 0, 0), List(props) { MorphTarget(FloatArray(3), null) })
         val gimmick = Gimmick(IntArray(0), params, clips.toList(), listOf(layer), emptyList(), emptyList())
+        val nodes = listOf(TestAvatars.NodeSpec("Root", -1, Transform.IDENTITY)) + List(children) { TestAvatars.NodeSpec("P$it", 0, Transform.IDENTITY) }
         return TestAvatars.build(
-            "probe", 1f, listOf(TestAvatars.NodeSpec("Root", -1, Transform.IDENTITY)), meshNode = 0, joints = IntArray(0), primitive = prim,
-            morphNames = List(props) { "p$it" }, gimmick = gimmick,
+            "probe", 1f, nodes, meshNode = 0, joints = IntArray(0), primitive = prim,
+            morphNames = List(props) { "p$it" }, materials = List(materials) { TestAvatars.material("m$it") }, gimmick = gimmick,
         )
     }
 
-    /** Unity の記録 [name] と、同じパラメーターの変化で 1 フレームずつ比べる。トリガーの値も比べる */
-    private fun compare(name: String, params: List<AvatarParameter>, layer: AnimLayer, props: Int = 2) {
+    /**
+     * Unity の記録 [name] と、同じパラメーターの変化で 1 フレームずつ比べる。トリガーの値も比べる。
+     * [check] は記録とランタイムを受け取り、ほかの値を比べて違いを返す（[avatar] の [children]・[materials] で組んだもの）
+     */
+    private fun compare(
+        name: String, params: List<AvatarParameter>, layer: AnimLayer, props: Int = 2, children: Int = 0, materials: Int = 1,
+        check: ((JsonObject, GimmickRuntime, Int) -> List<String>)? = null,
+    ) {
         val s: JsonObject = data.obj(name)
         val dt = s.float("dt")
         val events = s.array("events").items.map { e ->
@@ -93,7 +102,7 @@ class UnityStateMachineTest {
         }
         val expected = s.array("v").items.map { v -> v.asArray(name).items.map { it.asFloat(name) } }
         val triggers = params.filter { it.type == ParamType.TRIGGER }.map { p -> p.name to s.obj("p").array(p.name).items.map { it.asFloat(name) } }
-        val rt = GimmickRuntime(avatar(params, layer, props))
+        val rt = GimmickRuntime(avatar(params, layer, props, children, materials))
         val weights = FloatArray(props)
         val wrong = ArrayList<String>()
         for (f in expected[0].indices) {
@@ -104,9 +113,13 @@ class UnityStateMachineTest {
                 if (abs(weights[k] - expected[k][f]) > 2e-4f) wrong += "フレーム $f の値 $k: Unity ${expected[k][f]}、Keshin ${weights[k]}"
             }
             for ((p, values) in triggers) if (rt.param(p) != values[f]) wrong += "フレーム $f のトリガー $p: Unity ${values[f]}、Keshin ${rt.param(p)}"
+            if (check != null) wrong += check(s, rt, f)
         }
         assertTrue(wrong.isEmpty(), "$name で Unity と ${wrong.size} か所違う\n" + wrong.take(12).joinToString("\n"))
     }
+
+    /** 記録の prop [k] の [key]（a・e・m）のフレーム [f] の値 */
+    private fun JsonObject.recorded(key: String, k: Int, f: Int): String = array(key).items[k].asArray(key).items[f].let { if (key == "m") it.asString(key) else it.asInt(key, 0..1).toString() }
 
     @Test
     fun entryTransitionsAreNotCheckedAtTheStart() {
@@ -256,7 +269,7 @@ class UnityStateMachineTest {
     @Test
     fun offsetSpeedParameterAndWriteDefaults() {
         // 切り替え時間 0.25 は元の状態（2 秒）に対する割合なので 0.5 秒
-        val a = state("A", clip(2f, false, linear(0, 1f, 1f, 2f)), go(1, cond(0), duration = 0.5f, offset = 0.5f))
+        val a = state("A", clip(2f, false, linear(0, 1f, 1f, 2f)), go(1, cond(0), duration = 0.25f, offset = 0.5f, relative = true))
         val b = state("B", clip(1f, false, linear(0, 2f, 2f, 1f), linear(1, 0f, 1f, 1f)))
         compare("sm12_offset_relative_duration", listOf(bool("b")), layer(listOf(a, b)))
         clips.clear()
@@ -267,6 +280,47 @@ class UnityStateMachineTest {
             state("B", clip(1f, false, linear(1, 1f, 1f, 1f)), go(0, cond(0, ConditionMode.IF_NOT), duration = 0.5f), writeDefaults = false),
         )
         compare("sm14_blend_write_defaults", listOf(bool("b")), layer(wd))
+    }
+
+    @Test
+    fun relativeDurationsCountTheTimeOfTheStateThatStartedThem() {
+        // 切り替え時間 0.5 は A（長さ 1 秒・速さ 2）の時間で数えるので 0.25 秒
+        for (useParam in listOf(false, true)) {
+            clips.clear()
+            val a = if (useParam) state("A", mark(1f), go(1, cond(0), duration = 0.5f, relative = true), speedParam = 1) else state("A", mark(1f), go(1, cond(0), duration = 0.5f, relative = true), speed = 2f)
+            compare("rd01_relative_speed_${if (useParam) "param" else "state"}", listOf(bool("h"), float("sp", 2f)), layer(listOf(a, state("B", mark(1f, 1)))))
+        }
+        // Any State の遷移も、行き先（長さ 2 秒・速さ 4）ではなく、そのときにいた A の時間で数える
+        clips.clear()
+        val states = listOf(state("A", mark(1f)), state("B", clip(2f, false, linear(1, 1f, 1f, 2f)), speed = 4f))
+        compare("rd02_relative_any", listOf(bool("h")), layer(states, any = listOf(go(1, cond(0), duration = 0.5f, relative = true))))
+    }
+
+    @Test
+    fun objectsAndComponentsAreOnWhileTheBlendedValueIsAboveZero() {
+        // ノード P0（1）の表示と、メッシュ（Root）の描画の有効。出すほうは切り替えの始めから、消すほうは終わりまで出る。値 2 は切り替えの進み
+        fun switches(v: Float) = clip(1f, false, Track(TrackKind.ACTIVE, 1, -1, floatArrayOf(0f, v, 0f, 0f)), Track(TrackKind.RENDERER_ENABLED, 0, -1, floatArrayOf(0f, v, 0f, 0f)), linear(2, v, v, 1f))
+        val states = listOf(state("A", switches(0f), go(1, cond(0), duration = 0.5f)), state("B", switches(1f), go(0, cond(0, ConditionMode.IF_NOT), duration = 0.5f)))
+        compare("dc01_discrete_transition", listOf(bool("h")), layer(states), props = 3, children = 1) { s, rt, f ->
+            val active = if (rt.nodeActive(1)) "1" else "0"
+            val enabled = if (rt.meshVisible(0)) "1" else "0"
+            listOfNotNull(
+                if (active != s.recorded("a", 0, f)) "フレーム $f の表示: Unity ${s.recorded("a", 0, f)}、Keshin $active" else null,
+                if (enabled != s.recorded("e", 1, f)) "フレーム $f の有効: Unity ${s.recorded("e", 1, f)}、Keshin $enabled" else null,
+            )
+        }
+    }
+
+    @Test
+    fun materialsSwitchPastHalfTheTransition() {
+        // マテリアル 0 が start、1 が A、2 が B
+        fun material(m: Float) = clip(1f, true, Track(TrackKind.MATERIAL, 0, -1, floatArrayOf(0f, m, 0f, 0f)))
+        val states = listOf(state("A", material(1f), go(1, cond(0), duration = 0.5f)), state("B", material(2f), go(0, cond(0, ConditionMode.IF_NOT), duration = 0.5f)))
+        val names = listOf("start", "A", "B")
+        compare("dc03_material_transition", listOf(bool("h")), layer(states), props = 1, materials = 3) { s, rt, f ->
+            val m = names[rt.primitiveMaterial(0)]
+            if (m != s.recorded("m", 0, f)) listOf("フレーム $f のマテリアル: Unity ${s.recorded("m", 0, f)}、Keshin $m") else emptyList()
+        }
     }
 
     @Test

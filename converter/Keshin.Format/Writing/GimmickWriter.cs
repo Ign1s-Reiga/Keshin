@@ -166,6 +166,7 @@ namespace Keshin.Format.Writing
                 if (t.HasExitTime) o.Add("hasExitTime", true);
                 if (t.ExitTime != 1f) o.Add("exitTime", t.ExitTime);
                 if (t.Duration != 0f) o.Add("duration", t.Duration);
+                if (t.DurationRelative) o.Add("durationRelative", true);
                 if (t.Offset != 0f) o.Add("offset", t.Offset);
                 if (t.Interruption != InterruptionSource.None) o.Add("interruption", InterruptionName(t.Interruption));
                 if (t.OrderedInterruption) o.Add("orderedInterruption", true);

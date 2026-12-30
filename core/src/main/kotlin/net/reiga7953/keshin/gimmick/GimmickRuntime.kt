@@ -27,7 +27,10 @@ import kotlin.math.roundToInt
  *
  * - パラメーターの値で状態が遷移し、状態のアニメーションがノードの表示・シェイプキー・マテリアル・ノードの姿勢を動かす
  *   （と揺れもの・コンストレイントの有効・無効、コンストレイントの重み）
- * - 遷移には切り替え時間があり、その間は前後の状態を混ぜる。割り込まれたら、そのときの値から次の行き先へ切り替える
+ * - 遷移には切り替え時間があり、その間は前後の状態を混ぜる。割り込まれたら、そのときの値から次の行き先へ切り替える。
+ *   状態の長さに対する割合の切り替え時間は、遷移を起こしたときの状態の正規化した時間で数える
+ * - 表示・有効は 0 と 1 の間の値も混ぜ、0 より大きければ表示・有効とする（切り替えの間は、出すほうは始めから、消すほうは終わりまで出る）。
+ *   マテリアルの差し替えのように混ぜられない値は、重みの大きいほう（同じなら元の状態）を採る
  * - 出口のあとは入口の遷移を確かめる。トリガーは、条件に使った遷移が起きると偽に戻る
  * - Write Defaults が ON の状態は、動かしていない値を初期値に戻す。OFF なら、そのレイヤーが最後に書いた値を保つ
  * - 上のレイヤーから順に重ね、下のレイヤーほど優先される（Unity と同じ）
@@ -134,10 +137,10 @@ class GimmickRuntime(val avatar: Avatar) {
     private val defaults = FloatArray(props.size) { defaultOf(props[it]) }
     private val values = defaults.copyOf()
 
-    /** 表示や差し替えのような離散値（混ぜずに、半分を超えた側を採る） */
-    private val discrete = BooleanArray(props.size) {
+    /** マテリアルの差し替えのように混ぜられない値（重みの大きいほうを採る。Unity で確かめた） */
+    private val picked = BooleanArray(props.size) {
         when (props[it].kind) {
-            TrackKind.ACTIVE, TrackKind.RENDERER_ENABLED, TrackKind.MATERIAL, TrackKind.SPRING_ENABLED, TrackKind.CONSTRAINT_ENABLED, TrackKind.COLLIDER_ENABLED, TrackKind.SPRING_COLLISION -> true
+            TrackKind.MATERIAL, TrackKind.SPRING_COLLISION -> true
             else -> false
         }
     }
@@ -225,6 +228,9 @@ class GimmickRuntime(val avatar: Avatar) {
 
         /** 割り込みで「元の状態の遷移」として見る状態。なければ -1 */
         var sourceList = -1
+
+        /** 状態の長さに対する割合の切り替え時間を数える状態（遷移を起こしたときの状態） */
+        var durationState = -1
 
         /** 切り替えの進み（0..1） */
         var progress = 0f
@@ -375,7 +381,7 @@ class GimmickRuntime(val avatar: Avatar) {
         if (t != null) {
             val srcBefore = ls.srcNorm
             if (ls.srcState >= 0) ls.srcNorm += step(ls, ls.srcState, dt)
-            ls.progress += dt / t.duration
+            ls.progress += progressOf(ls, t, dt)
             if (ls.progress >= 1f) {
                 // 終わったフレームは次の遷移を見ない（Unity と同じ）
                 ls.transition = null
@@ -450,9 +456,17 @@ class GimmickRuntime(val avatar: Avatar) {
     }
 
     /**
+     * 切り替えが [dt] 秒で進む割合。切り替え時間が状態の長さに対する割合なら、[LayerState.durationState] の正規化した時間の進みで数える
+     * （その状態の長さや速さが変わると、切り替えの速さも変わる。Unity で確かめた）
+     */
+    private fun progressOf(ls: LayerState, t: Transition, dt: Float): Float =
+        if (t.durationRelative) abs(step(ls, ls.durationState, dt)) / t.duration else dt / t.duration
+
+    /**
      * 遷移 [t] を起こす。トリガーを使い、行き先を [offset][Transition.offset] と越えた分 [overshoot]（秒）だけ進めて始める。
      * 切り替え時間が 0 ならすぐに行き先へ。[interrupted] なら、最後に出した値（[LayerState.cur]）から切り替える。
-     * [from] はこの遷移を持つ状態（Any State の遷移なら、いまの状態）で、次の割り込みで「元の状態の遷移」として見る
+     * [from] はこの遷移を持つ状態（Any State の遷移なら、いまの状態）で、次の割り込みで「元の状態の遷移」として見る。
+     * 状態の長さに対する割合の切り替え時間も、[from] の時間で数える
      */
     private fun fire(ls: LayerState, t: Transition, r: Route, overshoot: Float, from: Int, interrupted: Boolean) {
         val states = ls.layer.states
@@ -478,10 +492,11 @@ class GimmickRuntime(val avatar: Avatar) {
             ls.srcNorm = ls.norm
         }
         ls.sourceList = from
+        ls.durationState = from
         ls.transition = t
         ls.state = dest
         ls.norm = start
-        ls.progress = overshoot / t.duration
+        ls.progress = progressOf(ls, t, overshoot)
     }
 
     private fun clipTime(clip: AnimClip, s: AnimState, norm: Float): Float {
@@ -585,8 +600,8 @@ class GimmickRuntime(val avatar: Avatar) {
         }
     }
 
-    /** 表示や差し替えのような離散値は混ぜずに、半分を超えた側を採る */
-    private fun blend(pid: Int, a: Float, b: Float, w: Float): Float = if (discrete[pid]) (if (w >= 0.5f) b else a) else a + (b - a) * w
+    /** [a] から [b] へ [w] だけ混ぜる。混ぜられない値は、[w] が半分を超えたら [b]（ちょうど半分なら [a]。Unity で確かめた） */
+    private fun blend(pid: Int, a: Float, b: Float, w: Float): Float = if (picked[pid]) (if (w > 0.5f) b else a) else a * (1f - w) + b * w
 
     // ------------------------------------------------------------------ 結果
 
@@ -604,10 +619,10 @@ class GimmickRuntime(val avatar: Avatar) {
         updateShown()
     }
 
-    /** ノードごとの表示（自分だけ。祖先は見ない） */
+    /** ノードごとの表示（自分だけ。祖先は見ない）。混ぜた値が 0 より大きければ表示（Unity で確かめた） */
     fun nodeActive(node: Int): Boolean {
         val p = activeProp[node]
-        return if (p >= 0) values[p] > 0.5f else activeByDefault[node]
+        return if (p >= 0) values[p] > 0f else activeByDefault[node]
     }
 
     /** ノードとその祖先がすべて表示中か（Unity の activeInHierarchy）。最後の [update] の結果 */
@@ -617,7 +632,7 @@ class GimmickRuntime(val avatar: Avatar) {
     fun meshVisible(mesh: Int): Boolean {
         val n = avatar.meshes[mesh].node
         val p = rendererProp[n]
-        val renderer = if (p >= 0) values[p] > 0.5f else rendererByDefault[n]
+        val renderer = if (p >= 0) values[p] > 0f else rendererByDefault[n]
         return renderer && shown[n]
     }
 
@@ -631,19 +646,19 @@ class GimmickRuntime(val avatar: Avatar) {
     /** 揺れもの（springs.json の番号）の部品が有効か。部品を持つノードが隠れているかは見ない */
     fun springEnabled(spring: Int): Boolean {
         val p = springProp[spring]
-        return if (p >= 0) values[p] > 0.5f else springByDefault[spring]
+        return if (p >= 0) values[p] > 0f else springByDefault[spring]
     }
 
     /** コンストレイント（constraints.json の番号）の部品が有効か。部品を持つノードが隠れているかは見ない */
     fun constraintEnabled(constraint: Int): Boolean {
         val p = constraintProp[constraint]
-        return if (p >= 0) values[p] > 0.5f else constraintByDefault[constraint]
+        return if (p >= 0) values[p] > 0f else constraintByDefault[constraint]
     }
 
     /** コライダー（springs.json の colliders の番号）の部品が有効か。コライダーを付けるノードが隠れているかは見ない */
     fun colliderEnabled(collider: Int): Boolean {
         val p = colliderProp[collider]
-        return if (p >= 0) values[p] > 0.5f else colliderByDefault[collider]
+        return if (p >= 0) values[p] > 0f else colliderByDefault[collider]
     }
 
     /** 揺れもの（springs.json の番号）の allowCollision。曲線が無ければ springs.json の値 */
