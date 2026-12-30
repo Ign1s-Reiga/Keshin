@@ -114,10 +114,11 @@ namespace Keshin.Unity
                     for (var i = 0; i < placed.Length; i++) constraintOf[constraintComponents[i]] = placed[i];
                 });
                 var soundOf = UnitySounds.Apply(clone, reader, canShow, canEnable, warnings);
+                var particleOf = UnityParticles.Apply(clone, reader, fx, warnings);
 
-                // FX のクリップが揺れもの・コンストレイント・音の有効を切り替えるので、それらを読んでから作る
+                // FX のクリップが揺れもの・コンストレイント・音・パーティクルの有効を切り替えるので、それらを読んでから作る
                 IReadOnlyList<PoseSource> poses = Array.Empty<PoseSource>();
-                if (fx != null && (fx.Fx != null || fx.Menu != null)) poses = GimmickBuilder.Build(fx, reader, springOf, colliderOf, constraintOf, soundOf, warnings);
+                if (fx != null && (fx.Fx != null || fx.Menu != null)) poses = GimmickBuilder.Build(fx, reader, springOf, colliderOf, constraintOf, soundOf, particleOf, warnings);
 
                 if (settings.Motions.Any(m => m != null)) MotionBaker.Bake(clone, reader, settings.Motions, warnings);
                 if (fx != null) HandShapeBaker.Bake(clone, reader, fx, warnings);

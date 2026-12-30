@@ -31,6 +31,7 @@ namespace Keshin.Unity
         private readonly HashSet<Transform> turnedOn = new HashSet<Transform>();
         private readonly HashSet<GameObject> rendererOn = new HashSet<GameObject>();
         private readonly HashSet<Behaviour> componentOn = new HashSet<Behaviour>();
+        private readonly HashSet<GameObject> emissionOn = new HashSet<GameObject>();
         private readonly Dictionary<AnimationClip, AnimationClip> overrides = new Dictionary<AnimationClip, AnimationClip>();
         private readonly Dictionary<AnimationClip, Dictionary<(string Path, string Attribute), List<MonoScript>>> scripts = new Dictionary<AnimationClip, Dictionary<(string Path, string Attribute), List<MonoScript>>>();
 
@@ -101,6 +102,12 @@ namespace Keshin.Unity
         /// <summary>部品（描画以外）が有効か、FX のクリップで有効にできる</summary>
         public bool CanEnable(Behaviour c) => c.enabled || componentOn.Contains(c);
 
+        /// <summary>描画（パーティクルの ParticleSystemRenderer など）が有効か、FX のクリップで有効にできる。物体を出せるかは見ない</summary>
+        public bool CanEnableRenderer(Renderer r) => r.enabled || rendererOn.Contains(r.gameObject);
+
+        /// <summary>パーティクルの Emission が有効か、FX のクリップ（EmissionModule.enabled）で有効にできる</summary>
+        public bool CanEmit(ParticleSystem ps) => ps.emission.enabled || emissionOn.Contains(ps.gameObject);
+
         /// <summary>
         /// 描画以外の部品の曲線（有効の <c>m_Enabled</c> や、コンストレイントの重みなど）が指す部品。道筋が見つからないか、部品が 1 つに決まらなければ null。
         /// <paramref name="clip"/> はその曲線を持つクリップ（差し替えた後のもの）
@@ -151,12 +158,14 @@ namespace Keshin.Unity
                 var isActive = b.type == typeof(GameObject) && b.propertyName == "m_IsActive";
                 var isRenderer = typeof(Renderer).IsAssignableFrom(b.type) && b.propertyName == "m_Enabled";
                 var isComponent = !isRenderer && b.propertyName == "m_Enabled" && typeof(Behaviour).IsAssignableFrom(b.type);
-                if (!isActive && !isRenderer && !isComponent) continue;
+                var isEmission = b.type == typeof(ParticleSystem) && b.propertyName == "EmissionModule.enabled";
+                if (!isActive && !isRenderer && !isComponent && !isEmission) continue;
                 var t = Resolve(b.path);
                 var curve = AnimationUtility.GetEditorCurve(clip, b);
                 if (t == null || curve == null || !curve.keys.Any(k => k.value >= 0.5f)) continue;
                 if (isActive) turnedOn.Add(t);
                 else if (isRenderer) rendererOn.Add(t.gameObject);
+                else if (isEmission) emissionOn.Add(t.gameObject);
                 else if (ComponentTarget(clip, b) is Behaviour c) componentOn.Add(c);
             }
         }
