@@ -7,7 +7,9 @@ import net.reiga7953.keshin.model.AnimClip
 import net.reiga7953.keshin.model.AnimLayer
 import net.reiga7953.keshin.model.AnimState
 import net.reiga7953.keshin.model.Avatar
+import net.reiga7953.keshin.model.Condition
 import net.reiga7953.keshin.model.ConditionMode
+import net.reiga7953.keshin.model.InterruptionSource
 import net.reiga7953.keshin.model.Motion
 import net.reiga7953.keshin.model.ParamType
 import net.reiga7953.keshin.model.Permission
@@ -17,19 +19,20 @@ import net.reiga7953.keshin.model.Transition
 import net.reiga7953.keshin.skin.Skinner
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.round
 import kotlin.math.roundToInt
 
 /**
- * アバターのギミック（FX レイヤー）を再生する。Unity の Animator の動きを、よく使われる範囲で真似る。
+ * アバターのギミック（FX レイヤー）を再生する。Unity の Animator の動きを、よく使われる範囲で真似る（動きは Unity で確かめたもの。tools/unity-probe）。
  *
  * - パラメーターの値で状態が遷移し、状態のアニメーションがノードの表示・シェイプキー・マテリアル・ノードの姿勢を動かす
  *   （と揺れもの・コンストレイントの有効・無効、コンストレイントの重み）
- * - 遷移には切り替え時間があり、その間は前後の状態を混ぜる
+ * - 遷移には切り替え時間があり、その間は前後の状態を混ぜる。割り込まれたら、そのときの値から次の行き先へ切り替える
+ * - 出口のあとは入口の遷移を確かめる。トリガーは、条件に使った遷移が起きると偽に戻る
  * - Write Defaults が ON の状態は、動かしていない値を初期値に戻す。OFF なら、そのレイヤーが最後に書いた値を保つ
  * - 上のレイヤーから順に重ね、下のレイヤーほど優先される（Unity と同じ）
  *
- * 対応しないもの: サブステートマシンの入口遷移、2 次元のブレンドツリー、トリガー型（真偽値として扱う）、
- * 遷移の割り込み、レイヤーのマスクと加算合成。
+ * 対応しないもの: 2 次元のブレンドツリー、レイヤーのマスクと加算合成。
  *
  * 何人分も毎フレーム回すので、再生の途中では表を作らない。動かす値（[props]）に通し番号を振り、
  * レイヤーごとに「書く値の並び」と、状態ごとに「曲線 → 並びの中の位置」の表を最初に作っておく。
@@ -75,7 +78,7 @@ class GimmickRuntime(val avatar: Avatar) {
     fun setParam(index: Int, value: Float, local: Boolean = false) {
         if (index !in params.indices) return
         val v = when (gimmick.parameters[index].type) {
-            ParamType.BOOL -> if (value != 0f) 1f else 0f
+            ParamType.BOOL, ParamType.TRIGGER -> if (value != 0f) 1f else 0f
             ParamType.INT -> value.toInt().coerceIn(0, 255).toFloat()
             ParamType.FLOAT -> value.coerceIn(-1f, 1f)
         }
@@ -88,6 +91,16 @@ class GimmickRuntime(val avatar: Avatar) {
     fun setParam(name: String, value: Float, local: Boolean = false) = setParam(paramIndexOf(name), value, local)
 
     fun param(name: String): Float = paramIndex[name]?.let { params[it] } ?: 0f
+
+    /** FX レイヤーから見た値。FX での型が違えば VRChat の決まりで変える（小数から整数は Mathf.Round と同じ偶数への四捨五入、0 以外は真） */
+    private fun animatorValue(index: Int): Float {
+        val v = params[index]
+        return when (gimmick.parameters[index].animatorType ?: return v) {
+            ParamType.BOOL, ParamType.TRIGGER -> if (v != 0f) 1f else 0f
+            ParamType.INT -> round(v)
+            ParamType.FLOAT -> v
+        }
+    }
 
     /** 前回呼んでから値が変わった、同期するパラメーター（通信用） */
     fun drainChangedSynced(): List<Pair<Int, Float>> {
@@ -173,29 +186,57 @@ class GimmickRuntime(val avatar: Avatar) {
 
     private fun clipLength(ci: Int): Float = gimmick.clips[ci].length
 
-    private fun stateLength(s: AnimState): Float = when (val m = s.motion) {
-        null -> 0f
-        is Motion.Clip -> clipLength(m.clip)
-        is Motion.Blend1D -> m.clips.maxOfOrNull { clipLength(it) } ?: 0f
+    /** 状態の長さ（秒）。長さ 0 のクリップと、何も流さない状態は 1 秒（Unity と同じ） */
+    private fun stateLength(s: AnimState): Float {
+        val length = when (val m = s.motion) {
+            null -> 0f
+            is Motion.Clip -> clipLength(m.clip)
+            is Motion.Blend1D -> m.clips.maxOfOrNull { clipLength(it) } ?: 0f
+        }
+        return if (length > 0f) length else 1f
     }
 
-    /** レイヤー 1 つの再生の状態と、そのレイヤーが書く値の入れ物 */
+    /** 状態の速さ。速さのパラメーターがあれば掛ける */
+    private fun speedOf(s: AnimState): Float = if (s.speedParam >= 0) s.speed * animatorValue(s.speedParam) else s.speed
+
+    /** 状態 [s] が [dt] 秒で進む、正規化した時間 */
+    private fun step(ls: LayerState, s: Int, dt: Float): Float = dt * speedOf(ls.layer.states[s]) / ls.lengths[s]
+
+    /** 状態 [s] の正規化した時間 [norm] を秒にする */
+    private fun seconds(ls: LayerState, s: Int, norm: Float): Float = norm * ls.lengths[s] / maxOf(abs(speedOf(ls.layer.states[s])), 1e-6f)
+
+    /**
+     * レイヤー 1 つの再生の状態と、そのレイヤーが書く値の入れ物。
+     * 時間は Unity と同じく、正規化した時間と切り替えの進み（0..1）を毎回の更新で足していく（終わりや終了時刻を越えるフレームが Unity と同じになる）
+     */
     private inner class LayerState(val layer: AnimLayer) {
+        /** いまの状態（切り替え中なら行き先） */
         var state = layer.defaultState.coerceIn(0, maxOf(0, layer.states.size - 1))
-        var time = 0f
-        var prevState = -1
-        var prevTime = 0f
-        var fade = 0f
-        var fadeDuration = 0f
+
+        /** いまの状態の正規化した時間 */
+        var norm = 0f
+
+        /** 切り替え中の遷移。なければ null */
+        var transition: Transition? = null
+
+        /** 切り替えの元の状態。-1 なら割り込まれたときの姿（[frozen]）から */
+        var srcState = -1
+        var srcNorm = 0f
+
+        /** 割り込みで「元の状態の遷移」として見る状態。なければ -1 */
+        var sourceList = -1
+
+        /** 切り替えの進み（0..1） */
+        var progress = 0f
+
+        /** 状態の長さ（秒） */
+        val lengths = FloatArray(layer.states.size) { stateLength(layer.states[it]) }
 
         /** このレイヤーのどれかの状態が書く値の番号 */
         val pids: IntArray
 
         /** 状態 → 流すアニメーション（ブレンドツリーなら子の順）→ 曲線 → [pids] の中の位置 */
         val slots: Array<Array<IntArray>>
-
-        /** 状態の長さ（秒） */
-        val lengths = FloatArray(layer.states.size) { stateLength(layer.states[it]) }
 
         /** ブレンドツリーの状態の、しきい値の小さい順の子の番号 */
         val order: Array<IntArray?> = Array(layer.states.size) { s ->
@@ -214,10 +255,13 @@ class GimmickRuntime(val avatar: Avatar) {
             slots = Array(layer.states.size) { s -> clipsOf(layer.states[s]).map { c -> IntArray(clipProps[c].size) { local.getValue(clipProps[c][it]) } }.toTypedArray() }
         }
 
+        /** 最後に出した値（重みを掛ける前）。割り込まれたときはこれから切り替える */
         val cur = FloatArray(pids.size)
         val curSet = BooleanArray(pids.size)
         val prev = FloatArray(pids.size)
         val prevSet = BooleanArray(pids.size)
+        val frozen = FloatArray(pids.size)
+        val frozenSet = BooleanArray(pids.size)
 
         /** Write Defaults OFF のために、このレイヤーが最後に書いた値を覚える */
         val written = FloatArray(pids.size)
@@ -249,11 +293,10 @@ class GimmickRuntime(val avatar: Avatar) {
         updateShown()
     }
 
-    private fun conditionsMet(t: Transition): Boolean {
-        val list = t.conditions
+    private fun conditionsMet(list: List<Condition>): Boolean {
         for (i in list.indices) {
             val c = list[i]
-            val v = params[c.param]
+            val v = animatorValue(c.param)
             val ok = when (c.mode) {
                 ConditionMode.IF -> v != 0f
                 ConditionMode.IF_NOT -> v == 0f
@@ -267,56 +310,186 @@ class GimmickRuntime(val avatar: Avatar) {
         return true
     }
 
-    private fun advance(ls: LayerState, dt: Float) {
-        val layer = ls.layer
-        val states = layer.states
-        val cur = states[ls.state]
-        ls.time += dt * cur.speed
-        if (ls.prevState >= 0) {
-            ls.prevTime += dt * states[ls.prevState].speed
-            ls.fade += dt
-            if (ls.fade >= ls.fadeDuration) ls.prevState = -1
-            return // 切り替え中は次の遷移を見ない
+    /** 遷移に使ったトリガーを偽に戻す */
+    private fun consume(list: List<Condition>) {
+        for (i in list.indices) {
+            val p = list[i].param
+            if (gimmick.parameters[p].type == ParamType.TRIGGER) params[p] = 0f
         }
-        val len = ls.lengths[ls.state]
-        val normalized = if (len > 0f) ls.time / len else 1f
-        var next: Transition? = null
-        val any = layer.anyStateTransitions
-        for (i in any.indices) {
-            val t = any[i]
-            val dest = if (t.destination < 0) layer.defaultState else t.destination
-            if (dest != ls.state && t.conditions.isNotEmpty() && conditionsMet(t)) {
-                next = t
+    }
+
+    /** Unity で使える遷移か（条件か終了時刻のどちらかがある） */
+    private fun usable(t: Transition): Boolean = t.conditions.isNotEmpty() || t.hasExitTime
+
+    /**
+     * 終了時刻を越えたか。越えたなら越えた分（正規化した時間）、越えていなければ null。終了時刻のない遷移はいつでも 0。
+     * 終了時刻が 1 以下なら毎周（整数 + 終了時刻）、1 より大きければその時刻だけ（Unity で確かめた。ちょうど 1 も毎周）。越えたかは「前回より後で、今回まで」
+     */
+    private fun exitOvershoot(t: Transition, before: Float, now: Float): Float? {
+        if (!t.hasExitTime) return 0f
+        if (now <= before) return null
+        val e = t.exitTime
+        val at = if (e <= 1f) floor(now - e) + e else e
+        return if (at > before && at <= now) now - at else null
+    }
+
+    /** 遷移の行き先（分かれと、出口なら入口の遷移も確かめる）。トリガーは使わない */
+    private inner class Route {
+        var destination = -1
+        var branch: List<Condition>? = null
+        var entry: List<Condition>? = null
+    }
+
+    private val route = Route()
+
+    private fun resolve(layer: AnimLayer, t: Transition): Route {
+        route.destination = t.destination
+        route.branch = null
+        route.entry = null
+        for (b in t.branches) {
+            if (conditionsMet(b.conditions)) {
+                route.destination = b.destination
+                route.branch = b.conditions
                 break
             }
         }
-        if (next == null) {
-            val own = cur.transitions
-            for (i in own.indices) {
-                val t = own[i]
-                if ((!t.hasExitTime || normalized >= t.exitTime) && (t.conditions.isNotEmpty() || t.hasExitTime) && conditionsMet(t)) {
-                    next = t
+        if (route.destination < 0) {
+            for (e in layer.entry) {
+                if (conditionsMet(e.conditions)) {
+                    route.destination = e.destination
+                    route.entry = e.conditions
                     break
                 }
             }
+            if (route.destination < 0) route.destination = layer.defaultState
         }
-        if (next == null) return
-        val dest = if (next.destination < 0) layer.defaultState else next.destination
-        if (dest !in states.indices) return
-        if (next.duration > 0f) {
-            ls.prevState = ls.state; ls.prevTime = ls.time; ls.fade = 0f; ls.fadeDuration = next.duration
-        }
-        ls.state = dest
-        ls.time = 0f
+        return route
     }
 
-    private fun clipTime(clip: AnimClip, s: AnimState, time: Float, stateLen: Float): Float {
-        if (s.timeParam >= 0) return params[s.timeParam].coerceIn(0f, 1f) * clip.length
+    private fun advance(ls: LayerState, dt: Float) {
+        val layer = ls.layer
+        val states = layer.states
+        val before = ls.norm
+        ls.norm += step(ls, ls.state, dt)
+        val t = ls.transition
+        if (t != null) {
+            val srcBefore = ls.srcNorm
+            if (ls.srcState >= 0) ls.srcNorm += step(ls, ls.srcState, dt)
+            ls.progress += dt / t.duration
+            if (ls.progress >= 1f) {
+                // 終わったフレームは次の遷移を見ない（Unity と同じ）
+                ls.transition = null
+                ls.srcState = -1
+                return
+            }
+            if (t.interruption != InterruptionSource.NONE) interrupt(ls, t, before, srcBefore)
+            return
+        }
+        for (any in layer.anyStateTransitions) {
+            if (!usable(any)) continue
+            val over = exitOvershoot(any, before, ls.norm) ?: continue
+            if (!conditionsMet(any.conditions)) continue
+            val r = resolve(layer, any)
+            if (!any.canTransitionToSelf && r.destination == ls.state) continue
+            fire(ls, any, r, seconds(ls, ls.state, over), ls.state, false)
+            return
+        }
+        for (own in states[ls.state].transitions) {
+            if (!usable(own)) continue
+            val over = exitOvershoot(own, before, ls.norm) ?: continue
+            if (!conditionsMet(own.conditions)) continue
+            fire(ls, own, resolve(layer, own), seconds(ls, ls.state, over), ls.state, false)
+            return
+        }
+    }
+
+    /**
+     * 切り替え中の割り込み（Unity で確かめた動き。tools/unity-probe）。割り込めるなら、まず Any State の遷移（自分への遷移も止めない）、
+     * 次に元の状態・行き先の状態の遷移を [Transition.interruption] の順に見る。[Transition.orderedInterruption] なら、元の状態の遷移は
+     * 並びでいまの遷移より前のものだけで、いまの遷移に来たらそこで見るのをやめる（行き先の状態の遷移も見ない）。
+     * 順を決めないなら、いまの遷移も自分に割り込む（条件が続く間、切り替えが始めからやり直しになる。Unity と同じ）
+     */
+    private fun interrupt(ls: LayerState, t: Transition, before: Float, srcBefore: Float) {
+        val layer = ls.layer
+        val states = layer.states
+        for (any in layer.anyStateTransitions) {
+            if (!usable(any)) continue
+            val over = exitOvershoot(any, before, ls.norm) ?: continue
+            if (!conditionsMet(any.conditions)) continue
+            fire(ls, any, resolve(layer, any), seconds(ls, ls.state, over), ls.state, true)
+            return
+        }
+        var stopped = false
+
+        /** 状態 [s] の遷移を見る。[playing] でなければ終了時刻のある遷移は見ない（時間が無い） */
+        fun check(s: Int, isSource: Boolean, playing: Boolean, from: Float, to: Float): Boolean {
+            if (s < 0) return false
+            for (c in states[s].transitions) {
+                if (isSource && t.orderedInterruption && c === t) {
+                    stopped = true
+                    return false
+                }
+                if (!usable(c) || (c.hasExitTime && !playing)) continue
+                val over = exitOvershoot(c, from, to) ?: continue
+                if (!conditionsMet(c.conditions)) continue
+                fire(ls, c, resolve(layer, c), seconds(ls, s, over), s, true)
+                return true
+            }
+            return false
+        }
+        val source = ls.sourceList
+        val sourcePlaying = ls.srcState >= 0 && ls.srcState == source
+        val dest = ls.state
+        when (t.interruption) {
+            InterruptionSource.NONE -> Unit
+            InterruptionSource.SOURCE -> check(source, true, sourcePlaying, srcBefore, ls.srcNorm)
+            InterruptionSource.DESTINATION -> check(dest, false, true, before, ls.norm)
+            InterruptionSource.SOURCE_THEN_DESTINATION -> if (!check(source, true, sourcePlaying, srcBefore, ls.srcNorm) && !stopped) check(dest, false, true, before, ls.norm)
+            InterruptionSource.DESTINATION_THEN_SOURCE -> if (!check(dest, false, true, before, ls.norm)) check(source, true, sourcePlaying, srcBefore, ls.srcNorm)
+        }
+    }
+
+    /**
+     * 遷移 [t] を起こす。トリガーを使い、行き先を [offset][Transition.offset] と越えた分 [overshoot]（秒）だけ進めて始める。
+     * 切り替え時間が 0 ならすぐに行き先へ。[interrupted] なら、最後に出した値（[LayerState.cur]）から切り替える。
+     * [from] はこの遷移を持つ状態（Any State の遷移なら、いまの状態）で、次の割り込みで「元の状態の遷移」として見る
+     */
+    private fun fire(ls: LayerState, t: Transition, r: Route, overshoot: Float, from: Int, interrupted: Boolean) {
+        val states = ls.layer.states
+        val dest = r.destination
+        consume(t.conditions)
+        r.branch?.let { consume(it) }
+        r.entry?.let { consume(it) }
+        if (dest !in states.indices) return
+        val start = t.offset + step(ls, dest, overshoot)
+        if (t.duration <= 0f) {
+            ls.transition = null
+            ls.srcState = -1
+            ls.state = dest
+            ls.norm = start
+            return
+        }
+        if (interrupted) {
+            ls.cur.copyInto(ls.frozen)
+            ls.curSet.copyInto(ls.frozenSet)
+            ls.srcState = -1
+        } else {
+            ls.srcState = ls.state
+            ls.srcNorm = ls.norm
+        }
+        ls.sourceList = from
+        ls.transition = t
+        ls.state = dest
+        ls.norm = start
+        ls.progress = overshoot / t.duration
+    }
+
+    private fun clipTime(clip: AnimClip, s: AnimState, norm: Float): Float {
+        if (s.timeParam >= 0) return animatorValue(s.timeParam).coerceIn(0f, 1f) * clip.length
         if (clip.length <= 0f) return 0f
         // ブレンドツリーの子は同じ割合で進める
-        val normalized = if (stateLen > 0f) time / stateLen else 0f
-        val t = normalized * clip.length
-        return if (clip.loop) t - floor(t / clip.length) * clip.length else t.coerceAtMost(clip.length)
+        val t = norm * clip.length
+        return if (clip.loop) t - floor(t / clip.length) * clip.length else t.coerceIn(0f, clip.length)
     }
 
     /** アニメーション 1 本を、レイヤーの並びの位置 [slot] へ取り出す */
@@ -330,16 +503,15 @@ class GimmickRuntime(val avatar: Avatar) {
     }
 
     /** 状態 [s] の値を、レイヤーの並びで [out] に書く（書いたところの [set] を真にする。[set] は呼ぶ側で消しておく） */
-    private fun sampleState(ls: LayerState, s: Int, time: Float, out: FloatArray, set: BooleanArray) {
+    private fun sampleState(ls: LayerState, s: Int, norm: Float, out: FloatArray, set: BooleanArray) {
         val state = ls.layer.states[s]
         val slots = ls.slots[s]
-        val len = ls.lengths[s]
         when (val m = state.motion) {
             null -> Unit
-            is Motion.Clip -> sampleClip(m.clip, clipTime(gimmick.clips[m.clip], state, time, len), slots[0], out, set)
+            is Motion.Clip -> sampleClip(m.clip, clipTime(gimmick.clips[m.clip], state, norm), slots[0], out, set)
             is Motion.Blend1D -> {
                 if (m.clips.isEmpty()) return
-                val v = params[m.param]
+                val v = animatorValue(m.param)
                 val order = ls.order[s]!!
                 var lo = order[0]
                 for (k in order) if (m.thresholds[k] <= v) lo = k
@@ -353,8 +525,8 @@ class GimmickRuntime(val avatar: Avatar) {
                 val n = ls.pids.size
                 scratchASet.fill(false, 0, n)
                 scratchBSet.fill(false, 0, n)
-                sampleClip(m.clips[lo], clipTime(gimmick.clips[m.clips[lo]], state, time, len), slots[lo], scratchA, scratchASet)
-                sampleClip(m.clips[hi], clipTime(gimmick.clips[m.clips[hi]], state, time, len), slots[hi], scratchB, scratchBSet)
+                sampleClip(m.clips[lo], clipTime(gimmick.clips[m.clips[lo]], state, norm), slots[lo], scratchA, scratchASet)
+                sampleClip(m.clips[hi], clipTime(gimmick.clips[m.clips[hi]], state, norm), slots[hi], scratchB, scratchBSet)
                 for (i in 0 until n) {
                     if (!scratchASet[i] && !scratchBSet[i]) continue
                     val pid = ls.pids[i]
@@ -382,13 +554,18 @@ class GimmickRuntime(val avatar: Avatar) {
         val n = ls.pids.size
         if (n == 0) return
         ls.curSet.fill(false)
-        sampleState(ls, ls.state, ls.time, ls.cur, ls.curSet)
+        sampleState(ls, ls.state, ls.norm, ls.cur, ls.curSet)
         if (!states[ls.state].writeDefaults) keepWritten(ls, ls.cur, ls.curSet)
-        if (ls.prevState >= 0) {
-            ls.prevSet.fill(false)
-            sampleState(ls, ls.prevState, ls.prevTime, ls.prev, ls.prevSet)
-            if (!states[ls.prevState].writeDefaults) keepWritten(ls, ls.prev, ls.prevSet)
-            val w = if (ls.fadeDuration > 0f) (ls.fade / ls.fadeDuration).coerceIn(0f, 1f) else 1f
+        if (ls.transition != null) {
+            if (ls.srcState >= 0) {
+                ls.prevSet.fill(false)
+                sampleState(ls, ls.srcState, ls.srcNorm, ls.prev, ls.prevSet)
+                if (!states[ls.srcState].writeDefaults) keepWritten(ls, ls.prev, ls.prevSet)
+            } else {
+                ls.frozen.copyInto(ls.prev)
+                ls.frozenSet.copyInto(ls.prevSet)
+            }
+            val w = ls.progress.coerceIn(0f, 1f)
             for (i in 0 until n) {
                 if (!ls.prevSet[i] && !ls.curSet[i]) continue
                 val pid = ls.pids[i]

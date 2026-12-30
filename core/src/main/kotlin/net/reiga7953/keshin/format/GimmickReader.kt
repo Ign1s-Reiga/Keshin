@@ -12,6 +12,7 @@ import net.reiga7953.keshin.model.ControlType
 import net.reiga7953.keshin.model.Expression
 import net.reiga7953.keshin.model.ExpressionMenu
 import net.reiga7953.keshin.model.Gimmick
+import net.reiga7953.keshin.model.InterruptionSource
 import net.reiga7953.keshin.model.MenuControl
 import net.reiga7953.keshin.model.Mesh
 import net.reiga7953.keshin.model.Motion
@@ -25,6 +26,7 @@ import net.reiga7953.keshin.model.Springs
 import net.reiga7953.keshin.model.Track
 import net.reiga7953.keshin.model.TrackKind
 import net.reiga7953.keshin.model.Transition
+import net.reiga7953.keshin.model.TransitionBranch
 import kotlin.math.round
 
 /**
@@ -52,6 +54,7 @@ private class GimmickParser(
 ) {
     private var paramCount = 0
     private var clipCount = 0
+    private var parameters: List<AvatarParameter> = emptyList()
 
     fun parse(o: JsonObject): Gimmick {
         val hidden = o.arrayOrNull("hidden")?.let { arr ->
@@ -72,7 +75,7 @@ private class GimmickParser(
         val disabledColliders = o.arrayOrNull("disabledColliders")?.let { arr ->
             arr.indexArray(colliders.size, "コライダー").also { it.requireDistinct(arr.path, "コライダー") }
         } ?: IntArray(0)
-        val parameters = readParameters(o)
+        parameters = readParameters(o)
         paramCount = parameters.size
         val clipArray = o.arrayOrNull("clips")?.limit(limits.maxClips, "アニメーション")
         clipCount = clipArray?.size ?: 0
@@ -120,9 +123,17 @@ private class GimmickParser(
                 ParamType.BOOL -> default == 0f || default == 1f
                 ParamType.INT -> default in 0f..255f && default == round(default)
                 ParamType.FLOAT -> default in -1f..1f
+                ParamType.TRIGGER -> default == 0f
             }
             if (!ok) reject("${p.at("default")} の $default は ${p.string("type")} の値として範囲外です")
-            AvatarParameter(name, type, default, p.bool("saved", false), p.bool("synced", false))
+            val saved = p.bool("saved", false)
+            val synced = p.bool("synced", false)
+            if (type == ParamType.TRIGGER && (saved || synced)) reject("${p.path} はトリガーなので、saved も synced も書けません")
+            val animatorType = p.choiceOrNull("animatorType", PARAM_TYPES)
+            if (animatorType != null && (animatorType == type || animatorType == ParamType.TRIGGER || type == ParamType.TRIGGER)) {
+                reject("${p.at("animatorType")} の \"${p.string("animatorType")}\" は使えません（type と違い、どちらもトリガーでないこと）")
+            }
+            AvatarParameter(name, type, default, saved, synced, animatorType)
         }
     }
 
@@ -236,6 +247,7 @@ private class GimmickParser(
                 s.bool("writeDefaults", true),
                 s.indexOrNull("timeParameter", paramCount, "パラメーター") ?: -1,
                 readTransitions(s.arrayOrNull("transitions"), stateCount),
+                readSpeedParameter(s),
             )
         } ?: emptyList()
         val defaultState = l.indexOrNull("defaultState", stateCount, "状態") ?: if (stateCount > 0) 0 else -1
@@ -244,8 +256,17 @@ private class GimmickParser(
             l.floatOrNull("weight", 0f..1f) ?: 1f,
             defaultState,
             states,
-            readTransitions(l.arrayOrNull("anyState"), stateCount),
+            readTransitions(l.arrayOrNull("anyState"), stateCount, anyState = true),
+            readBranches(l.arrayOrNull("entry"), stateCount, allowExit = false),
         )
+    }
+
+    /** 速さに掛けるパラメーター。FX で小数のものだけ */
+    private fun readSpeedParameter(s: JsonObject): Int {
+        val p = s.indexOrNull("speedParameter", paramCount, "パラメーター") ?: return -1
+        val param = parameters[p]
+        if ((param.animatorType ?: param.type) != ParamType.FLOAT) reject("${s.at("speedParameter")} のパラメーター「${param.name}」は FX で float ではありません")
+        return p
     }
 
     private fun readMotion(m: JsonObject): Motion = when (m.string("type")) {
@@ -261,24 +282,42 @@ private class GimmickParser(
         else -> reject("${m.at("type")} の \"${m.string("type")}\" は使えません（clip か blend1d）")
     }
 
-    private fun readTransitions(arr: JsonArray?, stateCount: Int): List<Transition> {
+    private fun readTransitions(arr: JsonArray?, stateCount: Int, anyState: Boolean = false): List<Transition> {
         val list = arr?.limit(limits.maxTransitions, "遷移")?.objects() ?: return emptyList()
         return list.map { t ->
+            val toSelf = t.bool("canTransitionToSelf", false)
+            if (toSelf && !anyState) reject("${t.at("canTransitionToSelf")} は Any State の遷移にだけ書けます")
             Transition(
                 t.indexOrNull("destination", stateCount, "状態") ?: -1,
-                t.arrayOrNull("conditions")?.limit(limits.maxConditions, "条件")?.objects()?.map { c ->
-                    Condition(
-                        c.index("parameter", paramCount, "パラメーター"),
-                        c.choice("mode", CONDITION_MODES),
-                        c.floatOrNull("threshold") ?: 0f,
-                    )
-                } ?: emptyList(),
+                readConditions(t),
                 t.bool("hasExitTime", false),
                 t.floatOrNull("exitTime") ?: 1f,
                 t.floatOrNull("duration", 0f..60f) ?: 0f,
+                t.floatOrNull("offset", 0f..1f) ?: 0f,
+                t.choiceOrNull("interruption", INTERRUPTIONS) ?: InterruptionSource.NONE,
+                t.bool("orderedInterruption", false),
+                toSelf,
+                readBranches(t.arrayOrNull("branches"), stateCount, allowExit = true),
             )
         }
     }
+
+    /** 条件付きの行き先の並び。[allowExit] なら行き先を省いて出口にできる */
+    private fun readBranches(arr: JsonArray?, stateCount: Int, allowExit: Boolean): List<TransitionBranch> {
+        val list = arr?.limit(limits.maxTransitions, "遷移")?.objects() ?: return emptyList()
+        return list.map { b ->
+            val destination = if (allowExit) b.indexOrNull("destination", stateCount, "状態") ?: -1 else b.index("destination", stateCount, "状態")
+            TransitionBranch(destination, readConditions(b))
+        }
+    }
+
+    private fun readConditions(o: JsonObject): List<Condition> =
+        o.arrayOrNull("conditions")?.limit(limits.maxConditions, "条件")?.objects()?.map { c ->
+            val p = c.index("parameter", paramCount, "パラメーター")
+            val mode = c.choice("mode", CONDITION_MODES)
+            if (parameters[p].type == ParamType.TRIGGER && mode != ConditionMode.IF) reject("${c.at("mode")} はトリガーのパラメーターなので、if だけが使えます")
+            Condition(p, mode, c.floatOrNull("threshold") ?: 0f)
+        } ?: emptyList()
 
     // ------------------------------------------------------------------ メニュー
 
@@ -298,7 +337,11 @@ private class GimmickParser(
     )
 
     private companion object {
-        val PARAM_TYPES = mapOf("bool" to ParamType.BOOL, "int" to ParamType.INT, "float" to ParamType.FLOAT)
+        val PARAM_TYPES = mapOf("bool" to ParamType.BOOL, "int" to ParamType.INT, "float" to ParamType.FLOAT, "trigger" to ParamType.TRIGGER)
+        val INTERRUPTIONS = mapOf(
+            "none" to InterruptionSource.NONE, "source" to InterruptionSource.SOURCE, "destination" to InterruptionSource.DESTINATION,
+            "sourceThenDestination" to InterruptionSource.SOURCE_THEN_DESTINATION, "destinationThenSource" to InterruptionSource.DESTINATION_THEN_SOURCE,
+        )
         val TRACK_KINDS = mapOf(
             "active" to TrackKind.ACTIVE, "rendererEnabled" to TrackKind.RENDERER_ENABLED,
             "morph" to TrackKind.MORPH, "material" to TrackKind.MATERIAL,
