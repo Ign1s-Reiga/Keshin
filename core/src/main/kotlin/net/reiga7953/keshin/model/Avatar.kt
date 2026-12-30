@@ -137,9 +137,18 @@ class Material(
     /** RGB 0..1（線形） */
     val emissive: FloatArray,
     val doubleSided: Boolean,
+    /** 影の側で基本のテクスチャの代わりに使う画像の番号（`KESHIN_materials_toon` の shadeMultiplyTexture）。なければ -1 */
+    val shadeImage: Int = -1,
+    val shadeSampler: Sampler = Sampler.DEFAULT,
+    /** 発光の画像の番号（emissiveTexture。[emissive] に掛ける）。なければ -1 */
+    val emissiveImage: Int = -1,
+    val emissiveSampler: Sampler = Sampler.DEFAULT,
 ) {
     /** 影の色 RGB 0..1（線形）。null なら付いていない */
     val shadeColor: FloatArray? get() = shadow?.color
+
+    /** Mod 独自の描き方で使う画像の番号（基本・影・発光。無いものは除く） */
+    val usedImages: List<Int> get() = listOf(image, shadeImage, emissiveImage).filter { it >= 0 }
 }
 
 /**
