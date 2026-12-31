@@ -64,9 +64,15 @@ git tag v1.0.0
 git push origin v1.0.0
 ```
 
-## 絵で確かめるテスト
+## 手元のアバターで確かめる道具
 
-`core` のテストのうち `FirstPersonArmSheetTest` と `CheckFileTest` は、`-Dkeshin.check=<.keshin のパス>` を渡したときだけ、そのアバターで一人称の腕・全身の姿勢・揺れものの揺れ方などを絵や数字に書き出します。渡さなければ何もしないので、ふだんのテストには影響しません。出力先などの設定は、それぞれのテストの説明にあります。
+`core/src/tools` にあるものは、テストではなく、手元の `.keshin` で絵や数字を書き出す道具です。ふだんのテストと CI では走りません。
+
+- `FirstPersonArmSheets`: 一人称の腕・全身の姿勢・揺れものの揺れ方などの絵
+- `CheckFile`: 読めるかどうかと中身の数、ギミック・揺れもの・コンストレイント・モーションを流したときの結果
+- `ConvertedShaderCheck`: 変換シェーダーの書き換えの結果
+
+`./gradlew :core:tools --tests "*CheckFile*" -Dkeshin.check=<.keshin のパス>` のように走らせ、渡したものに合う道具だけが動きます。出力先などの設定は、それぞれの説明にあります。
 
 ## 試し用の NPC
 

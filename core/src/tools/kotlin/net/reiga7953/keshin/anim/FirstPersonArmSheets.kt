@@ -40,7 +40,7 @@ import kotlin.test.Test
 
 /**
  * 一人称の腕（[FirstPersonArm]）の殴る動きを、ゲームを起動せずに絵で確かめる。
- * `./gradlew :core:test --tests "*FirstPersonArmSheetTest*" -Dkeshin.check=<ファイル> -Dkeshin.armOut=<フォルダー>` で走らせ、指定がなければ何もしない。
+ * `./gradlew :core:tools --tests "*FirstPersonArmSheets*" -Dkeshin.check=<ファイル> -Dkeshin.armOut=<フォルダー>` で走らせ、指定がなければ何もしない。
  * ゲームの一人称と同じ画面（縦の視野 70°・16:9）に右腕を描き、次のものを出す。
  * - `sheet.png`: 殴る進み具合（attackAnim）0〜11/12 の 12 コマを 1 枚に並べたもの
  * - `slow-000.png`〜`slow-029.png`: 殴る 1 回を 30 コマ
@@ -51,7 +51,7 @@ import kotlin.test.Test
  * 手首の通り道は点（アバターは黄、バニラの腕の先は白）で出す。肩・肘・手首の位置（カメラの空間）は標準出力に出す。
  * 目の高さは `-Dkeshin.eyeHeight=<m>`（指定がなければ身長の 0.9 倍）、ジェスチャーは `-Dkeshin.armGesture=<0〜7>` で変えられる
  */
-class FirstPersonArmSheetTest {
+class FirstPersonArmSheets {
     @Test
     fun drawsThePunch() {
         val path = System.getProperty("keshin.check")?.takeIf { it.isNotEmpty() } ?: return

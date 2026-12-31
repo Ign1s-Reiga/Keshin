@@ -8,12 +8,12 @@ import kotlin.test.assertTrue
 
 /**
  * 手元の `.keshin` の変換シェーダーを、マテリアルとパスごとに Minecraft 用に書き換えて確かめる。
- * `./gradlew :core:test --tests "*ConvertedShaderCheckTest*" -Dkeshin.check=<ファイル> -Dkeshin.shaderOut=<フォルダー>` で走らせ、指定がなければ何もしない。
+ * `./gradlew :core:tools --tests "*ConvertedShaderCheck*" -Dkeshin.check=<ファイル> -Dkeshin.shaderOut=<フォルダー>` で走らせ、指定がなければ何もしない。
  * 書き換えた GLSL は、同じものを 1 つにまとめて `<フォルダー>/<名前の先頭 16 文字>.vsh`・`.fsh` に書き、マテリアルとパスとの対応を `index.txt` に書く
  * （`build/check-converted.sh` が `build/ShaderCheck.java` で shaderc の OpenGL 向けと Vulkan 向けに通す）。
  * 書き換えられなかったもの、値の分からなかった uniform、まとめたあとの数、書き換えの時間を出す
  */
-class ConvertedShaderCheckTest {
+class ConvertedShaderCheck {
     @Test
     fun rewritesTheGivenFile() {
         val path = System.getProperty("keshin.check")?.takeIf { it.isNotEmpty() } ?: return

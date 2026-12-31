@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
 
 /**
  * 手元の `.keshin` を読み、読めるかどうかと中身の数を出す（CLI で変換したファイルの確かめに使う）。
- * `./gradlew :core:test --tests "*CheckFileTest*" -Dkeshin.check=<ファイル>` で走らせ、指定がなければ何もしない。
+ * `./gradlew :core:tools --tests "*CheckFile*" -Dkeshin.check=<ファイル>` で走らせ、指定がなければ何もしない。
  * サーバー設定で上限を上げたときと同じように読むには `-Dkeshin.maxTriangles=<数>` などを足す
  * （maxTriangles・maxVertices・maxFileBytes・maxModelBytes・maxSpringChains・maxColliders・maxTextureMemoryMiB）。
  * ギミックがあれば、再生の 1 フレームの時間（Mod と同じく、パラメーターを進めて表示・シェイプキー・マテリアル・骨の結果を取り出すまで）と、
@@ -54,7 +54,7 @@ import kotlin.test.assertTrue
  * アバター自身のモーションがあれば、状態ごとに Mod と同じ流し方で 2 秒動かし、足首の高さ（いちばん低いところ）と腰の高さの幅を出す
  * （足首は初期姿勢での高さとの差。体の位置の単位が合っていれば、地面に着く状態で 0 に近い）。
  * 一人称の腕（[FirstPersonArm]）の三角形の数と、ふだんと叩いたときの肩・肘・手首の位置（カメラの空間）と画面の上の位置も出す
- * （動きを絵で見るには [net.reiga7953.keshin.anim.FirstPersonArmSheetTest]）。
+ * （動きを絵で見るには [net.reiga7953.keshin.anim.FirstPersonArmSheets]）。
  * 手の形（motions.json の hand.left.*・hand.right.*）があれば、ジェスチャーごとに、書いた指の骨の数と、初期姿勢・ジェスチャー 0 からいちばん曲がった骨の角度、
  * [net.reiga7953.keshin.anim.HandShapes] で当てた結果が手の形と合うかを出す。
  * 寝姿勢（gimmick.json の poses）があれば、値ごとに、しゃがんで寝姿勢にしたときの腰と目（カメラ）の高さ、Humanoid の骨のいちばん低いところと高いところを出す
@@ -62,9 +62,9 @@ import kotlin.test.assertTrue
  * 目の高さは `-Dkeshin.eyeHeight=<m>` で変えられる（指定がなければ初期値の、身長の 0.9 倍）。
  * 影（設計書「lilToon の影」）は、影を付ける・光らない・バニラの光のままのマテリアルの数と、最初に描くメッシュでポリゴンの多いマテリアルの
  * 影の値（いちばん暗いところ・その上・境目あたりで元の色に掛ける色）と、Mod と同じく頂点ごとに影の色を引く 1 フレームの時間を出す。
- * 結果はテストの結果（build/test-results）の標準出力に残る。
+ * 結果は build/test-results/tools の標準出力に残る。
  */
-class CheckFileTest {
+class CheckFile {
     @Test
     fun readsTheGivenFile() {
         val path = System.getProperty("keshin.check")?.takeIf { it.isNotEmpty() } ?: return
