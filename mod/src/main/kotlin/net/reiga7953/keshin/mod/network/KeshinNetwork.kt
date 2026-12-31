@@ -38,7 +38,7 @@ object KeshinNetwork {
         r.playToServer(PenDrawC2S.TYPE, PenDrawC2S.CODEC) { p, ctx -> PenService.onDraw(ctx.player() as ServerPlayer, p) }
         r.playToServer(PenEraseC2S.TYPE, PenEraseC2S.CODEC) { p, ctx -> PenService.onErase(ctx.player() as ServerPlayer, p) }
 
-        // クライアント宛て: 型と形式だけ登録し、処理はクライアント側で付ける（26.2 要確認）
+        // クライアント宛て: 型と形式だけ登録し、処理はクライアント側で RegisterClientPayloadHandlersEvent から付ける（専用サーバーにクライアントのクラスを読ませないため）
         r.playToClient(AvatarUploadRequestS2C.TYPE, AvatarUploadRequestS2C.CODEC)
         r.playToClient(AvatarAnnounceS2C.TYPE, AvatarAnnounceS2C.CODEC)
         r.playToClient(AvatarChunkS2C.TYPE, AvatarChunkS2C.CODEC)

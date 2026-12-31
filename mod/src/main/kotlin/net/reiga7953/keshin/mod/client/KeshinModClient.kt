@@ -42,7 +42,7 @@ import org.lwjgl.glfw.GLFW
 class KeshinModClient(modBus: IEventBus, container: ModContainer) {
 
     init {
-        // P2P とホワイトリストの設定。Mod 一覧の「設定」から変えられるようにする（26.2 要確認: ConfigurationScreen）
+        // P2P とホワイトリストの設定。Mod 一覧の「設定」から変えられるようにする（NeoForge の ConfigurationScreen）
         container.registerConfig(ModConfig.Type.CLIENT, KeshinClientConfig.SPEC)
         container.registerExtensionPoint(IConfigScreenFactory::class.java, IConfigScreenFactory { c, parent -> ConfigurationScreen(c, parent) })
 

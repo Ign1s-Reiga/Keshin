@@ -304,7 +304,7 @@ object ActionMenuController {
         }
 
         val mc = Minecraft.getInstance()
-        // 26.2 で screen は gui.screen() になった（26.2 要確認）
+        // 26.2 で、開いている画面は Minecraft から Gui へ移ったので gui.screen() で取る
         if (mc.player == null || mc.gui.screen() != null) {
             if (menu.isOpen) menu.close()
             // 画面を開いている間に押された分は捨てる（閉じたあとに勝手に開かないように）
@@ -328,7 +328,7 @@ object ActionMenuController {
     }
 
     fun registerInputEvents(bus: IEventBus) {
-        // メニューを開いている間は視点を回さない。感度 -1/3 で回転量の係数が 0 になる（26.2 要確認）
+        // メニューを開いている間は視点を回さない。回転量の係数は (感度 × 0.6 + 0.2)³ × 8 なので、感度を -1/3 にするとほぼ 0 になる（float の丸めで 1e-24 ほど残るが、視点は動かない）
         bus.addListener(CalculatePlayerTurnEvent::class.java) { e ->
             if (menu.isOpen) e.mouseSensitivity = -1.0 / 3.0
         }

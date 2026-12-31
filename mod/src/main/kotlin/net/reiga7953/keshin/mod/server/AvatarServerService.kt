@@ -135,7 +135,7 @@ object AvatarServerService {
         bus.addListener(ServerTickEvent.Post::class.java) { _ -> pumpDownloads() }
     }
 
-    /** そのプレイヤーが Keshin の通信路を持っているときだけ送る（26.2 要確認: hasChannel の場所） */
+    /** そのプレイヤーが Keshin の通信路を持っているときだけ送る（hasChannel は 26.2 では NeoForge の ICommonPacketListener にある） */
     fun send(player: ServerPlayer, payload: CustomPacketPayload) {
         if (player.connection.hasChannel(payload.type())) PacketDistributor.sendToPlayer(player, payload)
     }

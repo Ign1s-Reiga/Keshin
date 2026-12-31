@@ -19,7 +19,7 @@ import kotlin.math.sin
  * テクスチャは tools/textures/gen_textures.py で作ったもの。
  *
  * 26.1 で GuiGraphics は GuiGraphicsExtractor に名前が変わり、drawString は text になった。
- * blit / centeredText / pose() は残っている想定（26.2 要確認）。
+ * blit / centeredText / pose() はそのまま残っている。
  */
 object ActionMenuOverlay {
     private const val SIZE = 128

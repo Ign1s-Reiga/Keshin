@@ -74,16 +74,15 @@ ActionMenu の「試し用の NPC」から、`avatars` フォルダのアバタ�
 
 この項目は、開発用のクライアント（`./gradlew :mod:runClient`）ではいつも出ます。配った Mod では、クライアント設定の `debug.testNpc` を `true` にしたときだけ出ます。
 
-## Minecraft 26.2 で確かめきれていない API
+## Minecraft 26.2 で場所が変わった API
 
-次の API は、意図どおりに動くかをまだ確かめきれていません。ソースでは `26.2 要確認` と書いてあります。
+前の版から場所や名前が変わったもので、Mod が使っているものです。2026-12-31 に 26.2 と NeoForge 26.2.0.95 のソースで確かめました。
 
-- `Minecraft.gui.screen()`（26.2 で移動）と、アクションバーの `gui.hud`
-- ActionMenu を開いている間に視点を止めるための、マウスの感度の扱い
-- `GuiGraphicsExtractor` の `blit`・`centeredText`・`pose()`
-- `Connection#getRemoteAddress`（サーバーの UDP の受付の住所）
-- `ConfigurationScreen`（Mod 一覧の「設定」）
-- クライアント宛てのパケットの登録と、`hasChannel` の場所
+- 開いている画面は `Minecraft` から `Gui` へ移り、`gui.screen()` で取る。アクションバーは `gui.hud.setOverlayMessage`
+- ActionMenu を開いている間は、`CalculatePlayerTurnEvent` でマウスの感度を -1/3 にして視点を止める。回転量の係数は (感度 × 0.6 + 0.2)³ × 8 なので、ほぼ 0 になる
+- 26.1 で `GuiGraphics` は `GuiGraphicsExtractor` に、`drawString` は `text` になった。`blit`・`centeredText`・`pose()` はそのまま
+- クライアント宛てのパケットは、型と形式だけを `playToClient` で登録し、処理は `RegisterClientPayloadHandlersEvent` で付ける
+- 相手が通信路を持っているかは `hasChannel`（NeoForge の `ICommonPacketListener`）で見る
 
 ## テクスチャ
 
