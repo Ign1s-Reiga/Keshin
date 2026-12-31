@@ -1,6 +1,0 @@
-{
-    "name": "KeshinExport.Editor",
-    "references": [ "UniGLTF", "UniGLTF.Editor", "UniGLTF.Utils" ],
-    "includePlatforms": [ "Editor" ],
-    "autoReferenced": false
-}

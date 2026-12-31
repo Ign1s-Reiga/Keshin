@@ -4,7 +4,7 @@ using Keshin.Format.Import;
 namespace Keshin.Cli;
 
 /// <summary>
-/// Unity の書き出しスクリプト（tools/unity-export）が書いた springs-unity.json・constraints-unity.json を読み、
+/// PhysBone・コライダー・コンストレイントを Unity の値のまま書いた springs-unity.json・constraints-unity.json（形は Unity アドオンの ComponentTrees が作る値の木と同じ）を読み、
 /// 値の木にして Keshin.Format の <see cref="UnitySprings"/>・<see cref="UnityConstraints"/> に渡す
 /// </summary>
 public static class UnityJson

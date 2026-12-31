@@ -15,8 +15,8 @@ public static class Program
         "          [--name <表示名>] [--author <作者>] [--license-confirmed] [--height <m>] [--jpeg] [--over-limits]\n" +
         "  -o, --output         出力先。省くと入力の拡張子を .keshin にしたもの\n" +
         "  --humanoid           Humanoid の骨の名前（hips など）からノードの名前への対応表（JSON）。VRM なら省いてよい（VRM の対応を使う）\n" +
-        "  --springs            Unity の書き出しスクリプト（tools/unity-export）が書いた PhysBone とコライダー\n" +
-        "  --constraints        Unity の書き出しスクリプトが書いたコンストレイント（Position・Rotation・Parent など）\n" +
+        "  --springs            PhysBone とコライダーを Unity の値のまま書いた JSON（VRChat のアバターは Unity アドオンで書き出せば入る）\n" +
+        "  --constraints        コンストレイント（Position・Rotation・Parent など）を Unity の値のまま書いた JSON\n" +
         "  --name               表示名。省くと VRM の名前、無ければ入力のファイル名\n" +
         "  --author             作者。省くと VRM の作者\n" +
         "  --license-confirmed  元アバターの利用規約を確認したと申告する\n" +
