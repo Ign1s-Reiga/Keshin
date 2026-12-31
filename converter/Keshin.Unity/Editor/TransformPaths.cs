@@ -6,7 +6,7 @@ namespace Keshin.Unity
     /// <summary>
     /// 骨の道筋。アバターの根からの名前を「/」でつなぐ（根そのものは空文字）。
     /// 同じ名前の兄弟がいるときだけ、名前のあとに同じ名前の兄弟の中での順番（0 から）を「[番号]」で付ける
-    /// （tools/unity-export の KeshinPaths・CLI の GltfImporter と同じ決まり）
+    /// （CLI の GltfImporter と同じ決まり）
     /// </summary>
     internal static class TransformPaths
     {

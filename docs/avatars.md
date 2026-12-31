@@ -37,8 +37,8 @@ dotnet run --project converter/Keshin.Cli -- avatar.glb --humanoid humanoid.json
 | --- | --- |
 | `-o`, `--output <出力.keshin>` | 出力先。省くと入力の拡張子を `.keshin` にしたもの |
 | `--humanoid <対応表.json>` | Humanoid の骨の対応表。VRM なら省いてよい |
-| `--springs <springs-unity.json>` | Unity で書いた PhysBone とコライダー（`tools/unity-export`） |
-| `--constraints <constraints-unity.json>` | Unity で書いたコンストレイント（`tools/unity-export`） |
+| `--springs <springs-unity.json>` | PhysBone とコライダーを Unity の値のまま書いた JSON（形は Unity アドオンが中で作るものと同じ）。VRChat のアバターは下の Unity アドオンで書き出せば揺れものも入るので、ふつうは要らない |
+| `--constraints <constraints-unity.json>` | コンストレイントを Unity の値のまま書いた JSON（形は `--springs` と同じく Unity アドオンが中で作るもの） |
 | `--name <表示名>` | 表示名。省くと VRM の名前、無ければ入力のファイル名 |
 | `--author <作者>` | 作者。省くと VRM の作者 |
 | `--license-confirmed` | 元のアバターの利用規約を確認したと申告する |

@@ -15,7 +15,7 @@ namespace Keshin.Unity
 
     /// <summary>
     /// PhysBone とそのコライダー、Unity のコンストレイントと VRChat Constraints を、Keshin.Format の <see cref="UnitySprings"/>・<see cref="UnityConstraints"/> が読む値の木にする。
-    /// 木の形は tools/unity-export の書き出しスクリプトが書く JSON と同じ（値は Unity の座標系のまま。右手系への直しは Keshin.Format がする）。
+    /// 木の形は、変換ツールの --springs・--constraints が読む JSON と同じ（値は Unity の座標系のまま。右手系への直しは Keshin.Format がする）。
     /// VRChat SDK の型は参照せず、シリアライズされた欄を名前で読む。
     /// canShow を渡すと、隠れている物体でもそれが真なら（FX のクリップで出せるなら）表示中として書く。
     /// canEnable を渡すと、無効な PhysBone・コライダー・コンストレイントでもそれが真なら（FX のクリップで有効にできるなら）canEnable を書く
