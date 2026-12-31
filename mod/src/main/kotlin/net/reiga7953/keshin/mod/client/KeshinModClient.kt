@@ -58,6 +58,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             e.registerAboveAll(KeshinMod.id("face_mirror")) { graphics, _ -> FaceMirror.renderHud(graphics) }
             e.registerAboveAll(KeshinMod.id("grab_crosshair")) { graphics, _ -> SpringGrabs.renderCrosshair(graphics) }
             e.registerAboveAll(KeshinMod.id("grab_label")) { graphics, _ -> SpringGrabs.renderLabel(graphics) }
+            e.registerAboveAll(KeshinMod.id("item_grab_label")) { graphics, _ -> ItemGrabs.renderLabel(graphics) }
             e.registerAboveAll(KeshinMod.id("personal_mirror_label")) { graphics, _ -> PersonalMirror.renderLabel(graphics) }
             e.registerAboveAll(KeshinMod.id("action_menu")) { graphics, delta -> ActionMenuOverlay.render(graphics, delta) }
             e.registerAboveAll(PhotoCamera.LAYER) { graphics, _ -> PhotoCameraOverlay.render(graphics) }
@@ -82,9 +83,10 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             HandContacts.poseSelf(partialTick)
             Pens.frame(partialTick)
         }
-        // 世界の描画で、プレイヤー（アバター）を出したあと。掴んでいる揺れものを囲む箱と、手からの光線をここで Gizmo にする
+        // 世界の描画で、プレイヤー（アバター）を出したあと。掴んでいる揺れもの・アイテムを囲む箱と、手からの光線をここで Gizmo にする
         bus.addListener(SubmitCustomGeometryEvent::class.java) { e ->
             SpringGrabs.submitHeld()
+            ItemGrabs.submitHeld()
             PersonalMirror.submit(e)
             AvatarParticles.submit(e)
             Stamps.submit(e)
@@ -97,6 +99,7 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             ClientAvatarManager.tick()
             AvatarSounds.tick()
             SpringGrabs.tick()
+            ItemGrabs.tick()
             TestNpc.tick()
             PhotoCamera.tick()
             Stickers.tick()
@@ -108,9 +111,11 @@ class KeshinModClient(modBus: IEventBus, container: ModContainer) {
             AvatarSounds.clear()
             Stickers.clear()
             Pens.clear()
+            ItemGrabs.clear()
         }
         ActionMenuController.registerInputEvents(bus)
         SpringGrabs.registerInputEvents(bus)
+        ItemGrabs.registerInputEvents(bus)
         AvatarRenderHook.register(bus)
         PhotoCamera.registerEvents(bus)
         PersonalMirror.registerEvents(bus)
@@ -126,6 +131,6 @@ object KeshinKeys {
     /** アバター選択画面を開く（開いているときは閉じる） */
     val AVATAR_SCREEN = KeyMapping("key.keshin.avatar_screen", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_K, CATEGORY)
 
-    /** 押している間、画面の真ん中の揺れものを掴む（[SpringGrabs]） */
+    /** 押している間、画面の真ん中の揺れもの（[SpringGrabs]）か落ちているアイテム（[ItemGrabs]）を掴む */
     val GRAB = KeyMapping("key.keshin.grab", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, CATEGORY)
 }

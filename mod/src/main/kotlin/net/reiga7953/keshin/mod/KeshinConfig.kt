@@ -138,6 +138,15 @@ object KeshinConfig {
 
     init { BUILDER.pop() }
 
+    // ------------------------------------------------------------------ アイテムを掴む
+    init { BUILDER.push("itemGrab") }
+
+    val ITEM_GRAB_ENABLED: ModConfigSpec.BooleanValue = BUILDER
+        .comment("落ちているアイテムを、揺れものと同じキー（G）で掴んで動かす・投げる・拾うことを許す")
+        .define("allowItemGrab", true)
+
+    init { BUILDER.pop() }
+
     val SPEC: ModConfigSpec = BUILDER.build()
 
     /** 入ったときにクライアントへ知らせる決まり（規約の申告と上限） */

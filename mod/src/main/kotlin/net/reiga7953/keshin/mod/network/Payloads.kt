@@ -396,6 +396,85 @@ class SpringGrabS2C(
     }
 }
 
+// ---------------------------------------------------------------------- 落ちているアイテムを掴む
+
+/**
+ * 落ちているアイテムの掴み方（設計書「物理アイテム掴み」）。アイテムを動かすのはサーバーで、掴む人のクライアントは目標を送るだけ。
+ * ほかの人には、バニラのアイテムの位置と速さの同期でそのまま見える
+ */
+object ItemGrabAction {
+    /** 掴み始める。x y z は世界の目標 */
+    const val START = 0
+
+    /** 目標を動かす。x y z は世界の目標 */
+    const val MOVE = 1
+
+    /** 離す。x y z は投げる速さ（1 tick に進む m。遅ければその場で落とす） */
+    const val RELEASE = 2
+
+    /** 自分の体へ寄せて拾う（x y z は使わない） */
+    const val PULL = 3
+
+    val RANGE = START..PULL
+}
+
+/** サーバーから掴んだ人へ、掴めなかった・掴み終わったことを知らせる */
+object ItemGrabResult {
+    /** ほかの人が先に掴んでいた */
+    const val TAKEN = 0
+
+    /** 掴めないアイテムか、離れすぎ・見えない・このサーバーでは使えない */
+    const val DENIED = 1
+
+    /** アイテムがなくなった（ほかの人が拾った・ほかのアイテムとまとまった・消えた） */
+    const val GONE = 2
+
+    /** 自分が拾った */
+    const val PICKED_UP = 3
+
+    /** 離れすぎたので離した */
+    const val TOO_FAR = 4
+
+    /** 拾おうとしたが拾えなかった（持ち物がいっぱいなど）ので離した */
+    const val NOT_PICKED_UP = 5
+
+    /** それ以外の理由（ディメンションを移った・スペクテイターになった・使えなくなった）で離した */
+    const val ENDED = 6
+}
+
+/** 落ちているアイテム（エンティティの番号 [entity]）を掴む・動かす・離す・拾う（[ItemGrabAction]） */
+class ItemGrabC2S(val entity: Int, val action: Int, val x: Double, val y: Double, val z: Double) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<ItemGrabC2S> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<ItemGrabC2S>(KeshinMod.id("item_grab"))
+        val CODEC = codec<ItemGrabC2S>(
+            { b, p -> b.writeVarInt(p.entity); b.writeVarInt(p.action); b.writeDouble(p.x); b.writeDouble(p.y); b.writeDouble(p.z) },
+            { b -> ItemGrabC2S(b.readVarInt(), b.readVarInt(), b.readDouble(), b.readDouble(), b.readDouble()) },
+        )
+    }
+}
+
+/** 掴んだ（掴もうとした）アイテム [entity] についての知らせ（[ItemGrabResult]） */
+class ItemGrabS2C(val entity: Int, val result: Int) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<ItemGrabS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<ItemGrabS2C>(KeshinMod.id("item_grab_result"))
+        val CODEC = codec<ItemGrabS2C>({ b, p -> b.writeVarInt(p.entity); b.writeVarInt(p.result) }, { b -> ItemGrabS2C(b.readVarInt(), b.readVarInt()) })
+    }
+}
+
+/** アイテムを掴めるサーバーか。入ったときに送る。届かなければ（Keshin の入っていないサーバー）掴まない */
+data class ItemGrabRulesS2C(val enabled: Boolean) : CustomPacketPayload {
+    override fun type(): CustomPacketPayload.Type<ItemGrabRulesS2C> = TYPE
+
+    companion object {
+        val TYPE = CustomPacketPayload.Type<ItemGrabRulesS2C>(KeshinMod.id("item_grab_rules"))
+        val CODEC = codec<ItemGrabRulesS2C>({ b, p -> b.writeBoolean(p.enabled) }, { b -> ItemGrabRulesS2C(b.readBoolean()) })
+    }
+}
+
 // ---------------------------------------------------------------------- P2P の仲介
 
 /** P2P の申し込みや返事の中身（候補と公開鍵）の上限 */
