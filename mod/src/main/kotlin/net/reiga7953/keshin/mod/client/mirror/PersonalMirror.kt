@@ -17,6 +17,7 @@ import net.reiga7953.keshin.mirror.MirrorPanel
 import net.reiga7953.keshin.mod.client.ActionMenuController
 import net.reiga7953.keshin.mod.client.AvatarTextures
 import net.reiga7953.keshin.mod.client.ClientAvatarManager
+import net.reiga7953.keshin.mod.client.ItemGrabs
 import net.reiga7953.keshin.mod.client.SpringGrabs
 import net.reiga7953.keshin.mod.client.camera.PhotoCamera
 import net.reiga7953.keshin.mod.client.render.MirrorRenderTypes
@@ -211,9 +212,9 @@ object PersonalMirror {
         }
     }
 
-    /** 狙っている間と持っている間の札（GUI の層）。揺れものを掴んでいる間はそちらの札を出すので出さない */
+    /** 狙っている間と持っている間の札（GUI の層）。揺れもの・アイテムを掴んでいる間はそちらの札を出すので出さない */
     fun renderLabel(g: GuiGraphicsExtractor) {
-        if (SpringGrabs.holding) return
+        if (SpringGrabs.holding || ItemGrabs.holding) return
         val key = when {
             state == State.HOLDING -> "hud.keshin.mirror_moving"
             hovered -> "hud.keshin.mirror_hold"

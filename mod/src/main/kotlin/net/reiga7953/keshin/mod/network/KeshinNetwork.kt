@@ -2,6 +2,7 @@ package net.reiga7953.keshin.mod.network
 
 import net.reiga7953.keshin.mod.server.AvatarServerService
 import net.reiga7953.keshin.mod.server.HeightService
+import net.reiga7953.keshin.mod.server.ItemGrabService
 import net.reiga7953.keshin.mod.server.PeerRelay
 import net.reiga7953.keshin.mod.server.PenService
 import net.reiga7953.keshin.mod.server.SpringGrabService
@@ -37,6 +38,7 @@ object KeshinNetwork {
         r.playToServer(StickerFetchC2S.TYPE, StickerFetchC2S.CODEC) { p, ctx -> StickerService.onFetch(ctx.player() as ServerPlayer, p) }
         r.playToServer(PenDrawC2S.TYPE, PenDrawC2S.CODEC) { p, ctx -> PenService.onDraw(ctx.player() as ServerPlayer, p) }
         r.playToServer(PenEraseC2S.TYPE, PenEraseC2S.CODEC) { p, ctx -> PenService.onErase(ctx.player() as ServerPlayer, p) }
+        r.playToServer(ItemGrabC2S.TYPE, ItemGrabC2S.CODEC) { p, ctx -> ItemGrabService.onGrab(ctx.player() as ServerPlayer, p) }
 
         // クライアント宛て: 型と形式だけ登録し、処理はクライアント側で RegisterClientPayloadHandlersEvent から付ける（専用サーバーにクライアントのクラスを読ませないため）
         r.playToClient(AvatarUploadRequestS2C.TYPE, AvatarUploadRequestS2C.CODEC)
@@ -58,5 +60,7 @@ object KeshinNetwork {
         r.playToClient(PenRulesS2C.TYPE, PenRulesS2C.CODEC)
         r.playToClient(PenPointsS2C.TYPE, PenPointsS2C.CODEC)
         r.playToClient(PenRemoveS2C.TYPE, PenRemoveS2C.CODEC)
+        r.playToClient(ItemGrabRulesS2C.TYPE, ItemGrabRulesS2C.CODEC)
+        r.playToClient(ItemGrabS2C.TYPE, ItemGrabS2C.CODEC)
     }
 }

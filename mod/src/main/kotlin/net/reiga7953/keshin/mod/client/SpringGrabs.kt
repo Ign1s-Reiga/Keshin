@@ -44,6 +44,7 @@ import net.minecraft.world.phys.Vec3 as WorldVec3
  *   画面の真ん中の少し上に「〇〇 移動中（離して戻す・右クリックでポーズ）」の札を出す（[renderLabel]）。色と札の置き場所は動画から測った
  * - ポーズした・離した・掴めなかった（いちばん近い骨までの距離）ことはアクションバーに出す
  * - 掴む・動かす・離すはサーバーを通して、持ち主を見ている人へ伝わる。届いた操作は、その揺れものの許可（allowGrabbing・allowPosing）を確かめてから当てる
+ * - 落ちているアイテムも同じキーで掴む。押したとき、画面の真ん中の線に沿って近い方（揺れものの骨か、アイテム）を掴む（アイテムは [ItemGrabs]）
  */
 object SpringGrabs {
     /** 掴める距離（m） */
@@ -85,8 +86,8 @@ object SpringGrabs {
     private const val HAND_SCREEN_Y = -0.52
     private const val HAND_DEPTH = 0.5
 
-    /** 箱の線 */
-    private val BOX_STYLE = GizmoStyle.stroke(HOLD_COLOR)
+    /** 箱の線（アイテムを掴んだときの箱も同じ） */
+    val BOX_STYLE: GizmoStyle = GizmoStyle.stroke(HOLD_COLOR)
 
     private val CROSSHAIR = Identifier.withDefaultNamespace("hud/crosshair")
 
@@ -131,7 +132,10 @@ object SpringGrabs {
         // VRChat 風カメラを開いている間は掴まない（開いたときに掴んでいれば離す）
         val down = mc.player != null && mc.gui.screen() == null && !PhotoCamera.active && KeshinKeys.GRAB.isDown
         if (down && !keyWasDown) start()
-        if (!down && keyWasDown) release(pose = false)
+        if (!down && keyWasDown) {
+            release(pose = false)
+            ItemGrabs.release()
+        }
         keyWasDown = down
         val h = held ?: return
         // 持ち主がアバターを変えたか、揺れものが止まって離れたら終わる
@@ -197,6 +201,8 @@ object SpringGrabs {
     }
 
     private fun start() {
+        // 右クリックで拾おうとして寄せている間は、新しく掴まない
+        if (ItemGrabs.holding) return
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
         val level = mc.level ?: return
@@ -208,6 +214,7 @@ object SpringGrabs {
         val hit = level.clip(ClipContext(origin, origin.add(dir.scale(REACH)), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player))
         if (hit.type != HitResult.Type.MISS) reach = hit.location.distanceTo(origin)
         val firstPerson = mc.options.cameraType.isFirstPerson
+        val item = ItemGrabs.pick(level, player, origin, dir, reach)
         var best: Candidate? = null
         // 掴めなかったときに出す、いちばん近い骨の太さの外側までの距離（m）
         var nearest = Double.POSITIVE_INFINITY
@@ -232,6 +239,10 @@ object SpringGrabs {
             if (best == null || distance < best.distance) best = Candidate(id, la, pick, distance)
         }
         val b = best
+        if (item != null && (b == null || item.distance < b.distance)) {
+            ItemGrabs.start(item, origin, dir)
+            return
+        }
         if (b == null) {
             when {
                 nearest.isFinite() -> ClientAvatarManager.toast("message.keshin.grab.missed", String.format(Locale.ROOT, "%.1f", nearest * 100.0))
