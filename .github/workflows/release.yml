@@ -1,10 +1,16 @@
-# v1.2.3 や v1.2.3-beta.1 のような版のタグを push すると、Mod の jar・Unity アドオン・変換ツール（Windows・Linux・macOS）を組み立てて GitHub のリリースにする。
-# 版の番号はタグから取り、Mod・Unity アドオン・変換ツールのすべてに同じ番号を入れる（セマンティック バージョニング。- の付いた版はプレリリースにする）
+# v1.2.3 や v1.2.3-beta.1 のような版のタグを push すると、Mod の jar・Unity アドオン・変換ツール（Windows・Linux・macOS）を組み立て、そのタグの下書きのリリースに付ける。
+# 下書きは、タグを付けたリポジトリの持ち主が自分のアカウントで作り、ファイルが付いたのを見てから公開する（リリースの作者を持ち主にするため。docs/development.md の「リリースの手順」）。
+# 版の番号はセマンティック バージョニングに従い、Mod・Unity アドオン・変換ツールで 1 つ。タグの版が gradle.properties と Unity アドオンの package.json の版と違えば止める。
+# - の付いた版はプレリリースにする
 name: Release
 
 on:
   push:
     tags: ['v*']
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -17,6 +23,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
+      - uses: actions/checkout@v4
       - id: version
         name: タグを読む
         shell: bash
@@ -29,6 +36,13 @@ jobs:
             exit 1
           fi
           version="${tag#v}"
+          # 手元で組み立てるときの版も同じにしておく（上げ忘れたままタグを付けたら止める）
+          mod=$(sed -n 's/^mod_version=//p' gradle.properties | tr -d '\r')
+          unity=$(python3 -c 'import json; print(json.load(open("converter/Keshin.Unity/package.json", encoding="utf-8"))["version"])')
+          if [ "$mod" != "$version" ] || [ "$unity" != "$version" ]; then
+            echo "::error::タグは $version ですが、gradle.properties の mod_version は $mod、Unity アドオンの package.json は $unity です。版を上げてからタグを付けてください"
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [[ "$version" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
 
@@ -130,7 +144,9 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: GitHub のリリースを作る
+      # リリースはここでは作らない（作ると作者が github-actions になる）。持ち主が作った下書きを探し、ファイルを付ける。
+      # 下書きは組み立てより後にできることもあるので、10 分まで待つ
+      - name: 下書きのリリースにファイルを付ける
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,6 +154,24 @@ jobs:
         run: |
           cd dist
           sha256sum * > SHA256SUMS.txt
-          flags=()
-          if [[ "${{ needs.version.outputs.prerelease }}" == true ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" * --verify-tag --title "Keshin ${{ needs.version.outputs.version }}" --generate-notes "${flags[@]}"
+          info=""
+          for i in $(seq 1 60); do
+            if info=$(gh release view "$GITHUB_REF_NAME" --json isDraft,author --jq '"\(.isDraft) \(.author.login)"' 2>/dev/null); then break; fi
+            info=""
+            sleep 10
+          done
+          if [ -z "$info" ]; then
+            echo "::error::$GITHUB_REF_NAME のリリースがありません。リポジトリの持ち主が自分のアカウントで下書きを作ってから、このジョブをやり直してください（docs/development.md の「リリースの手順」）"
+            exit 1
+          fi
+          read -r draft author <<< "$info"
+          if [ "$draft" != true ]; then
+            echo "::error::$GITHUB_REF_NAME のリリースはもう公開されています。ファイルは下書きのうちに付けます"
+            exit 1
+          fi
+          if [ "$author" != "$GITHUB_REPOSITORY_OWNER" ]; then
+            echo "::error::$GITHUB_REF_NAME の下書きを作ったのは $author です。リポジトリの持ち主（$GITHUB_REPOSITORY_OWNER）が作ってください"
+            exit 1
+          fi
+          gh release edit "$GITHUB_REF_NAME" --prerelease=${{ needs.version.outputs.prerelease }}
+          gh release upload "$GITHUB_REF_NAME" * --clobber
