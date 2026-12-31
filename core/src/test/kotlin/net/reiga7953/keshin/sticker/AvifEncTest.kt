@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import org.junit.jupiter.api.Assumptions.abort
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -68,10 +69,11 @@ class AvifEncTest {
     /**
      * 手元の avifenc で、止まった絵と動く絵を AVIF にして javif で読み直す（avifenc の場所を渡したときだけ）:
      * ./gradlew :core:test --tests "*AvifEncTest*" -Dkeshin.avifenc=<avifenc の場所>
+     * 渡さなければ、飛ばしたテストとして出る
      */
     @Test
     fun encodeAndDecodeWithARealAvifenc() {
-        val exe = System.getProperty("keshin.avifenc")?.let { Path.of(it) } ?: return
+        val exe = System.getProperty("keshin.avifenc")?.let { Path.of(it) } ?: abort("avifenc の場所（-Dkeshin.avifenc）を渡したときだけ走る")
         val work = Files.createTempDirectory("keshin-avifenc-test")
         fun frame(color: Int, alpha: Int): BufferedImage {
             val img = BufferedImage(64, 48, BufferedImage.TYPE_INT_ARGB)
