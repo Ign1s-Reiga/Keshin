@@ -17,6 +17,7 @@ import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.fml.ModList
+import net.neoforged.fml.loading.FMLEnvironment
 import net.neoforged.neoforge.client.gui.ConfigurationScreen
 import net.neoforged.neoforge.client.event.CalculatePlayerTurnEvent
 import net.neoforged.neoforge.client.event.InputEvent
@@ -59,7 +60,7 @@ object ActionMenuController {
 
     private fun rootPage() = RadialMenu.Page(
         "menu.keshin.root",
-        listOf(
+        listOfNotNull(
             RadialMenu.Item("height", "menu.keshin.height", "height", page = ::heightPage),
             RadialMenu.Item("expression", "menu.keshin.expression", "face", page = ::expressionPage),
             RadialMenu.Item("emote", "menu.keshin.emote", "emote", page = ::emotePage),
@@ -67,12 +68,15 @@ object ActionMenuController {
             RadialMenu.Item("sticker", "menu.keshin.sticker", "gimmick", page = ::stickerPage),
             RadialMenu.Item("gimmick", "menu.keshin.gimmick", "gimmick", page = { gimmickPage(0) }),
             RadialMenu.Item("mirror", "menu.keshin.mirror", "mirror", page = ::mirrorPage),
-            RadialMenu.Item("npc", "menu.keshin.npc", "avatar", page = ::npcPage),
+            RadialMenu.Item("npc", "menu.keshin.npc", "avatar", page = ::npcPage).takeIf { showTestNpc() },
             RadialMenu.Item("camera", "menu.keshin.camera", "camera", action = { menu.close(); PhotoCamera.open() }),
             RadialMenu.Item("settings", "menu.keshin.settings", "settings", page = ::settingsPage),
             RadialMenu.Item("close", "menu.keshin.close", "close", action = { menu.close() }),
         ),
     )
+
+    /** 試し用の NPC を出すか。開発の環境（runClient）ではいつも出し、配った Mod ではクライアント設定で選んだときだけ出す */
+    private fun showTestNpc(): Boolean = !FMLEnvironment.isProduction() || KeshinClientConfig.testNpc()
 
     /** 試し用の NPC（[TestNpc]）。avatars フォルダのアバターを選ぶと、それを着せて自分の前に出す */
     private fun npcPage(): RadialMenu.Page {

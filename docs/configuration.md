@@ -31,6 +31,7 @@
 | `sound.avatarSoundVolume` | `100` | アバターの音（AudioSource）の大きさ（%）。0 にすると鳴らさない。Minecraft の音量の「プレイヤー」も掛かる |
 | `sound.maxAvatarSounds` | `4` | 同時に鳴らすアバターの音の数の上限（0～6）。超えるときは大きく聞こえるものから鳴らす。Minecraft が流しながら鳴らせる音は 8 つまでで、音楽やジュークボックスも使う |
 | `particles.maxAvatarParticles` | `2000` | アバター 1 体が同時に出しておくパーティクルの粒の数の上限（0～20000）。0 にすると出さない。超える分の粒は出さない。多いほど重い |
+| `debug.testNpc` | `false` | ActionMenu に「試し用の NPC」を出す。自分の画面にだけいる NPC にアバターを着せて、ひとりで揺れものを掴む・手が当たるといった動きを試せる（[開発の説明](development.md#試し用の-npc)） |
 
 `fxaa`・`convertedShadersForOthers`・`hqMirror` は、ActionMenu の「設定」からも切り替えられます。
 
