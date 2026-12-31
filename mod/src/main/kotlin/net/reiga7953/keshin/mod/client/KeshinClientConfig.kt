@@ -109,6 +109,17 @@ object KeshinClientConfig {
 
     init { BUILDER.pop() }
 
+    init { BUILDER.push("debug") }
+
+    val TEST_NPC: ModConfigSpec.BooleanValue = BUILDER
+        .comment(
+            "ActionMenu に「試し用の NPC」を出す。avatars フォルダのアバターを着せた NPC を自分の画面にだけ出し、ひとりで揺れものを掴む・手が当たるといった動きを試すためのもの。",
+            "開発の環境では、この設定に関係なく出す。",
+        )
+        .define("testNpc", false)
+
+    init { BUILDER.pop() }
+
     val SPEC: ModConfigSpec = BUILDER.build()
 
     /** 今の設定。設定を読めないとき（読み込み前など）は初期値 */
@@ -140,4 +151,7 @@ object KeshinClientConfig {
 
     /** アバター 1 体の粒の数の上限。設定を読めないときは初期値 */
     fun maxAvatarParticles(): Int = runCatching { MAX_AVATAR_PARTICLES.get() }.getOrDefault(2000)
+
+    /** ActionMenu に試し用の NPC を出すか。設定を読めないときは初期値 */
+    fun testNpc(): Boolean = runCatching { TEST_NPC.get() }.getOrDefault(false)
 }
