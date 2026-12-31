@@ -54,15 +54,29 @@ python3 tools/unity-addon/build_package.py
 GitHub Actions で次のものを走らせます（`.github/workflows/`）。
 
 - `ci.yml`: プルリクエストと main への push で、`core` のテスト、Mod の jar の組み立て、変換ツールのテスト、Unity アドオンの `.unitypackage` の組み立て
-- `release.yml`: 版のタグ（`v1.2.3`、プレリリースは `v1.2.3-beta.1` のように `-` を付ける）を push すると、Mod の jar・Unity アドオン・変換ツール（Windows・Linux・macOS 向けの、.NET を同梱した 1 つのファイル）を組み立てて、GitHub のリリースにする
+- `release.yml`: 版のタグ（`v1.2.3`、プレリリースは `v1.2.3-beta.1` のように `-` を付ける）を push すると、Mod の jar・Unity アドオン・変換ツール（Windows・Linux・macOS 向けの、.NET を同梱した 1 つのファイル）と、それぞれの SHA-256 を並べた `SHA256SUMS.txt` を組み立てて、そのタグの下書きのリリースに付ける
 
 版の番号は [セマンティック バージョニング](https://semver.org/lang/ja/) に従い、Mod・Unity アドオン・変換ツールで 1 つの番号を使います。
-リリースではタグの版を全部に入れます。手元で組み立てるときの版は `gradle.properties` の `mod_version` と `converter/Keshin.Unity/package.json` の `version` で、リリースのたびに次の版にそろえます。
+版は `gradle.properties` の `mod_version` と `converter/Keshin.Unity/package.json` の `version` に書き、タグの版と違えば `release.yml` は止まります。
 
-```sh
-git tag v1.0.0
-git push origin v1.0.0
-```
+### リリースの手順
+
+リリースの作者がリポジトリの持ち主になるよう、下書きは持ち主が自分のアカウントで作り、`release.yml` はファイルを付けるだけにしています（`release.yml` で作ると、作者が github-actions になるため）。
+
+1. 版を上げるプルリクエスト（`chore: release 1.2.3`）を出してマージする。版が今の版のままなら要らない
+2. main で署名付きのタグを付けて push し、すぐに下書きを作る。説明は GitHub が自動で作るもの（前の正式な版から、マージしたプルリクエストを並べる）で、プレリリースのときは `--prerelease` を足す
+
+    ```sh
+    git switch main && git pull --ff-only
+    git tag -s v1.2.3 -m v1.2.3
+    git push origin v1.2.3
+    since=$(git describe --tags --abbrev=0 --exclude '*-*' v1.2.3^ 2>/dev/null)
+    gh release create v1.2.3 --draft --verify-tag --title v1.2.3 --generate-notes ${since:+--notes-start-tag "$since"}
+    ```
+
+3. `release.yml` が下書きにファイルを付け終えたら、下書きを見て公開する（`gh release edit v1.2.3 --draft=false`）
+
+前の正式な版が無いときは、GitHub は前のリリース（プレリリースも数える）から説明を作ります。
 
 ## 手元のアバターで確かめる道具
 
