@@ -311,7 +311,7 @@ object ClientAvatarManager {
         SpringGrabs.forget(id)
     }
 
-    /** サーバーの UDP 受付のポート。住所はゲームの接続先（26.2 要確認: Connection#getRemoteAddress） */
+    /** サーバーの UDP 受付のポート。住所はゲームの接続先（Connection#getRemoteAddress）。シングルプレイの中のサーバーのように、ネットワークの住所でなければ何もしない */
     fun onP2pInfo(p: P2pInfoS2C) {
         if (p.udpPort !in 1..65535) { ClientP2p.setServerStun(null); return }
         val remote = Minecraft.getInstance().connection?.connection?.remoteAddress as? InetSocketAddress ?: return
@@ -676,7 +676,7 @@ object ClientAvatarManager {
         val message = Component.translatable(key, *args)
         lastMessage = message
         lastMessageAt = System.currentTimeMillis()
-        // 26.2 でアクションバーは gui.hud へ移った（26.2 要確認）
+        // 26.2 でアクションバーは gui.hud へ移った（Hud#setOverlayMessage。偽なら色を変えずに出す）
         Minecraft.getInstance().gui.hud.setOverlayMessage(message, false)
     }
 }
