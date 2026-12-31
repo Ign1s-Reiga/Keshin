@@ -1,6 +1,6 @@
 # Keshin
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CI](https://github.com/Ign1s-Reiga/Keshin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ign1s-Reiga/Keshin/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 好きな 3D モデルを自分のアバターにして、Minecraft のマルチプレイで見せ合える NeoForge Mod です。VRChat のアバターなら、表情メニュー・ギミック・揺れもの（PhysBone）ごと持ち込めます。名前は「化身」から来ています。
 
