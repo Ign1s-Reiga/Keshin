@@ -89,6 +89,86 @@ public class GlbWriterTest
         }
     }
 
+    /// <summary>
+    /// シェイプキーの差分は、動く頂点だけを書くほうが小さければ sparse で（bufferView は書かない）、全部 0 なら中身を書かずに、
+    /// そうでなければ全部の頂点を書く。どの形も glTF の決まりどおりで、ほかのツールで読んでも元の差分に戻る
+    /// </summary>
+    [Fact]
+    public void WritesShapeKeyDifferencesOnlyForMovedVertices()
+    {
+        var a = TestAvatars.TwoBone();
+        var prim = a.Meshes[0].Primitives[0];
+        var grow = new[] { new Vector3(0.1f, 0, 0), new Vector3(0, 0.2f, 0), new Vector3(0, 0, -0.3f) };
+        var bend = new[] { Vector3.Zero, Vector3.Zero, new Vector3(0, 0, 1) };
+        prim.Morphs.Add(new MorphTarget(new[] { Vector3.Zero, Vector3.Zero, Vector3.Zero }, normals: bend));
+        prim.Morphs.Add(new MorphTarget(grow, normals: new[] { Vector3.Zero, Vector3.Zero, Vector3.Zero }));
+        a.Meshes[0].MorphNames.AddRange(new[] { "bend", "grow" });
+        a.Meshes[0].MorphWeights.AddRange(new[] { 0f, 0f });
+        var glb = GlbWriter.Write(a);
+
+        var (json, bin) = Split(glb);
+        var accessors = json.GetProperty("accessors");
+        var targets = json.GetProperty("meshes")[0].GetProperty("primitives")[0].GetProperty("targets");
+        JsonElement Target(int t, string name) => accessors[targets[t].GetProperty(name).GetInt32()];
+        // stretch: 1 番の頂点だけが動くので sparse。範囲は書かない頂点の 0 も含める
+        var stretch = Target(0, "POSITION");
+        Assert.False(stretch.TryGetProperty("bufferView", out _));
+        Assert.Equal(3, stretch.GetProperty("count").GetInt32());
+        var sparse = stretch.GetProperty("sparse");
+        Assert.Equal(1, sparse.GetProperty("count").GetInt32());
+        Assert.Equal(5123, sparse.GetProperty("indices").GetProperty("componentType").GetInt32());
+        var indexView = json.GetProperty("bufferViews")[sparse.GetProperty("indices").GetProperty("bufferView").GetInt32()];
+        Assert.Equal(1, BitConverter.ToUInt16(bin, indexView.GetProperty("byteOffset").GetInt32()));
+        var valueView = json.GetProperty("bufferViews")[sparse.GetProperty("values").GetProperty("bufferView").GetInt32()];
+        Assert.Equal(12, valueView.GetProperty("byteLength").GetInt32());
+        Assert.Equal(0.5f, BitConverter.ToSingle(bin, valueView.GetProperty("byteOffset").GetInt32() + 4));
+        Assert.Equal(new[] { 0f, 0f, 0f }, stretch.GetProperty("min").EnumerateArray().Select(e => e.GetSingle()));
+        Assert.Equal(new[] { 0f, 0.5f, 0f }, stretch.GetProperty("max").EnumerateArray().Select(e => e.GetSingle()));
+        // bend: 位置は全部 0 なので中身を書かない。法線は 2 番だけ
+        var bendPosition = Target(1, "POSITION");
+        Assert.False(bendPosition.TryGetProperty("bufferView", out _));
+        Assert.False(bendPosition.TryGetProperty("sparse", out _));
+        Assert.Equal(1, Target(1, "NORMAL").GetProperty("sparse").GetProperty("count").GetInt32());
+        // grow: 全部の頂点が動くので全部を書く。法線は全部 0
+        Assert.True(Target(2, "POSITION").TryGetProperty("bufferView", out _));
+        Assert.False(Target(2, "POSITION").TryGetProperty("sparse", out _));
+        Assert.False(Target(2, "NORMAL").TryGetProperty("bufferView", out _));
+
+        // 決まりどおりで、読めば元の差分に戻る
+        var model = ModelRoot.ReadGLB(new MemoryStream(glb), new ReadSettings { Validation = ValidationMode.Strict });
+        var read = model.LogicalMeshes.Single().Primitives.Single();
+        Assert.Equal(new[] { Vector3.Zero, new Vector3(0, 0.5f, 0), Vector3.Zero }, read.GetMorphTargetAccessors(0)["POSITION"].AsVector3Array().ToArray());
+        Assert.Equal(new[] { Vector3.Zero, Vector3.Zero, Vector3.Zero }, read.GetMorphTargetAccessors(1)["POSITION"].AsVector3Array().ToArray());
+        Assert.Equal(bend, read.GetMorphTargetAccessors(1)["NORMAL"].AsVector3Array().ToArray());
+        Assert.Equal(grow, read.GetMorphTargetAccessors(2)["POSITION"].AsVector3Array().ToArray());
+        Assert.Equal(new[] { Vector3.Zero, Vector3.Zero, Vector3.Zero }, read.GetMorphTargetAccessors(2)["NORMAL"].AsVector3Array().ToArray());
+    }
+
+    /// <summary>頂点が 65536 より多いメッシュでは、sparse の番号を unsigned int で書く</summary>
+    [Fact]
+    public void WritesWideSparseIndicesForLargeMeshes()
+    {
+        const int n = 65537;
+        var a = TestAvatars.TwoBone();
+        var prim = a.Meshes[0].Primitives[0];
+        prim.Positions = Enumerable.Range(0, n).Select(i => new Vector3(i % 7, i % 5, 0)).ToArray();
+        prim.Normals = Enumerable.Repeat(Vector3.UnitZ, n).ToArray();
+        prim.Uv0 = new Vector2[n];
+        prim.Uv1 = null;
+        prim.Colors = null;
+        prim.Joints = new int[n * 4];
+        prim.Weights = Enumerable.Range(0, n * 4).Select(i => i % 4 == 0 ? 1f : 0f).ToArray();
+        var delta = new Vector3[n];
+        delta[n - 1] = new Vector3(0, 1, 0);
+        prim.Morphs[0] = new MorphTarget(delta);
+        var (json, bin) = Split(GlbWriter.Write(a));
+        var target = json.GetProperty("accessors")[json.GetProperty("meshes")[0].GetProperty("primitives")[0].GetProperty("targets")[0].GetProperty("POSITION").GetInt32()];
+        var indices = target.GetProperty("sparse").GetProperty("indices");
+        Assert.Equal(5125, indices.GetProperty("componentType").GetInt32());
+        var view = json.GetProperty("bufferViews")[indices.GetProperty("bufferView").GetInt32()];
+        Assert.Equal((uint)(n - 1), BitConverter.ToUInt32(bin, view.GetProperty("byteOffset").GetInt32()));
+    }
+
     [Fact]
     public void WritesImagesAsUris()
     {

@@ -57,14 +57,23 @@ class Skinner(private val avatar: Avatar) {
         val skinned = mesh.skin >= 0 && joints != null && weights != null
         val matrices = if (mesh.skin >= 0) jointMatrices[mesh.skin] else null
         if (!skinned) globals[mesh.node].m.copyInto(blended)
-        // 重みが 0 でないシェイプキーだけを拾っておく
-        val activeMorphs = ArrayList<Pair<Int, Float>>()
+        // 重みが 0 でないシェイプキーだけを、番号の順に拾っておく。差分を持つ頂点は小さい順に並んでいるので、
+        // シェイプキーごとに次に見る位置（[cursor]）を覚え、頂点の順に進める
+        val morphs = primitive.morphs
+        val activeMorphs = IntArray(morphs.size)
+        val activeWeights = FloatArray(morphs.size)
+        var activeCount = 0
         if (morphWeights != null) {
-            for (k in primitive.morphs.indices) {
+            for (k in morphs.indices) {
                 val w = morphWeights.getOrElse(mesh.firstMorph + k) { 0f }
-                if (w != 0f) activeMorphs += k to w
+                if (w != 0f && morphs[k].vertices.isNotEmpty()) {
+                    activeMorphs[activeCount] = k
+                    activeWeights[activeCount] = w
+                    activeCount++
+                }
             }
         }
+        val cursor = IntArray(activeCount)
         for (v in 0 until primitive.vertexCount) {
             val o = v * 3
             if (skinned) {
@@ -82,13 +91,18 @@ class Skinner(private val avatar: Avatar) {
             if (t != null) {
                 tx = t[v * 4]; ty = t[v * 4 + 1]; tz = t[v * 4 + 2]
             }
-            for ((k, w) in activeMorphs) {
-                val target = primitive.morphs[k]
+            for (j in 0 until activeCount) {
+                val target = morphs[activeMorphs[j]]
+                val c = cursor[j]
+                if (c >= target.vertices.size || target.vertices[c] != v) continue
+                cursor[j] = c + 1
+                val w = activeWeights[j]
+                val d = c * 3
                 val dp = target.positions
-                x += dp[o] * w; y += dp[o + 1] * w; z += dp[o + 2] * w
-                if (t != null) target.tangents?.let { dt -> tx += dt[o] * w; ty += dt[o + 1] * w; tz += dt[o + 2] * w }
+                x += dp[d] * w; y += dp[d + 1] * w; z += dp[d + 2] * w
+                if (t != null) target.tangents?.let { dt -> tx += dt[d] * w; ty += dt[d + 1] * w; tz += dt[d + 2] * w }
                 val dn = target.normals ?: continue
-                nx += dn[o] * w; ny += dn[o + 1] * w; nz += dn[o + 2] * w
+                nx += dn[d] * w; ny += dn[d + 1] * w; nz += dn[d + 2] * w
             }
             outPos[o] = blended[0] * x + blended[4] * y + blended[8] * z + blended[12]
             outPos[o + 1] = blended[1] * x + blended[5] * y + blended[9] * z + blended[13]

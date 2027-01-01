@@ -119,8 +119,27 @@ class Primitive(
     val vertexCount: Int get() = positions.size / 3
 }
 
-/** シェイプキー 1 つぶんの、頂点ごとの差分 */
-class MorphTarget(val positions: FloatArray, val normals: FloatArray?, val tangents: FloatArray? = null)
+/**
+ * シェイプキー 1 つぶんの差分。差分がちょうど 0 でない頂点だけを持ち、ほかの頂点の差分は 0。
+ * [vertices] はその頂点の番号を小さい順に並べたもの。[positions]・[normals]・[tangents] は、その順に頂点ごとの xyz を並べる。
+ * [normals]・[tangents] は、その差分を持たないシェイプキーなら null
+ */
+class MorphTarget(val vertices: IntArray, val positions: FloatArray, val normals: FloatArray?, val tangents: FloatArray? = null) {
+    init {
+        require(positions.size == vertices.size * 3 && (normals == null || normals.size == positions.size) && (tangents == null || tangents.size == positions.size)) { "差分の数が頂点の数と合いません" }
+        for (i in 1 until vertices.size) require(vertices[i - 1] < vertices[i]) { "頂点の番号が小さい順に並んでいません" }
+    }
+
+    companion object {
+        /** 全部の頂点の差分（頂点ごとに xyz）から作る。位置・法線・接線の差分がどれもちょうど 0 の頂点は持たない */
+        fun dense(positions: FloatArray, normals: FloatArray?, tangents: FloatArray? = null): MorphTarget {
+            fun moved(a: FloatArray?, v: Int) = a != null && (a[v * 3] != 0f || a[v * 3 + 1] != 0f || a[v * 3 + 2] != 0f)
+            val vertices = (0 until positions.size / 3).filter { moved(positions, it) || moved(normals, it) || moved(tangents, it) }.toIntArray()
+            fun pick(a: FloatArray?) = a?.let { FloatArray(vertices.size * 3) { i -> a[vertices[i / 3] * 3 + i % 3] } }
+            return MorphTarget(vertices, pick(positions)!!, pick(normals), pick(tangents))
+        }
+    }
+}
 
 enum class Shading { UNLIT, TOON }
 

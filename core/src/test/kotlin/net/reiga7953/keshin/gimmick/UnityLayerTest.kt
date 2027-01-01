@@ -81,7 +81,7 @@ class UnityLayerTest {
     private val empty: AnimLayer get() = layer(state("Base", null))
 
     private fun avatar(params: List<AvatarParameter>, layers: List<AnimLayer>, props: Int, defaults: FloatArray): Avatar {
-        val prim = Primitive(0, FloatArray(3), floatArrayOf(0f, 0f, 1f), FloatArray(2), null, null, null, null, intArrayOf(0, 0, 0), List(props) { MorphTarget(FloatArray(3), null) })
+        val prim = Primitive(0, FloatArray(3), floatArrayOf(0f, 0f, 1f), FloatArray(2), null, null, null, null, intArrayOf(0, 0, 0), List(props) { MorphTarget.dense(FloatArray(3), null) })
         val gimmick = Gimmick(IntArray(0), params, clips.toList(), layers, emptyList(), emptyList())
         val nodes = listOf(TestAvatars.NodeSpec("Root", -1, Transform.IDENTITY)) + List(props) { TestAvatars.NodeSpec("P$it", 0, Transform.IDENTITY) }
         return TestAvatars.build(

@@ -62,8 +62,14 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
 
     private class View(val start: Int, val length: Int)
 
-    /** [start] は glb の中の位置 */
-    private class Accessor(val start: Int, val componentType: Int, val type: String, val count: Int, val normalized: Boolean)
+    /** [start] は glb の中の位置。bufferView が無ければ -1（中身は全部 0 に、[sparse] があればその値を重ねる） */
+    private class Accessor(val start: Int, val componentType: Int, val type: String, val count: Int, val normalized: Boolean, val sparse: Sparse?)
+
+    /** アクセサーの sparse。[indexStart]・[valueStart] は glb の中の位置 */
+    private class Sparse(val count: Int, val indexStart: Int, val indexType: Int, val valueStart: Int)
+
+    /** シェイプキーの差分のうち、ちょうど 0 でない頂点の番号（小さい順）と、その順の xyz */
+    private class Deltas(val vertices: IntArray, val values: FloatArray)
 
     fun parse(): GlbModel {
         val g = readFrame()
@@ -157,26 +163,62 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
 
     private fun readAccessors(g: JsonObject) {
         for (a in g.arrayOrNull("accessors")?.objects() ?: emptyList()) {
-            a.forbid(listOf("sparse"), "sparse は使わない")
             checkExtensions(a, emptySet())
-            val view = a.index("bufferView", views.size, "bufferView")
+            val view = a.indexOrNull("bufferView", views.size, "bufferView")
             val componentType = a.int("componentType", 0..Int.MAX_VALUE)
             val type = a.string("type")
             val components = COMPONENTS[type] ?: reject("${a.at("type")} の \"$type\" は使えません")
             val size = COMPONENT_SIZE[componentType] ?: reject("${a.at("componentType")} の $componentType は使えません")
             if ((type to componentType) !in ALLOWED) reject("${a.path} の型（$type と ${COMPONENT_NAME[componentType]}）の組み合わせは使えません")
             val count = a.int("count", 1..Int.MAX_VALUE)
-            val offset = a.intOrNull("byteOffset", 0..Int.MAX_VALUE) ?: 0
-            if (offset % size != 0) reject("${a.at("byteOffset")} が部品の大きさ（$size バイト）の倍数ではありません")
-            val v = views[view]
-            if (offset.toLong() + count.toLong() * components * size > v.length) reject("${a.path} が bufferView の外を指しています")
-            accessors += Accessor(v.start + offset, componentType, type, count, a.bool("normalized", false))
+            var start = -1
+            if (view != null) {
+                val offset = a.intOrNull("byteOffset", 0..Int.MAX_VALUE) ?: 0
+                if (offset % size != 0) reject("${a.at("byteOffset")} が部品の大きさ（$size バイト）の倍数ではありません")
+                val v = views[view]
+                if (offset.toLong() + count.toLong() * components * size > v.length) reject("${a.path} が bufferView の外を指しています")
+                start = v.start + offset
+            } else if (a["byteOffset"] != null) {
+                reject("${a.at("byteOffset")} は、bufferView が無いので書けません")
+            }
+            val sparse = a.objOrNull("sparse")?.let { s ->
+                // 一部の頂点だけを書く形はシェイプキーの差分だけに使う。そのときは bufferView を書かない（ほかの頂点は 0）
+                if (view != null) reject("${a.path} は sparse と bufferView を両方は書けません（sparse を使うときは bufferView を書かない）")
+                checkExtensions(s, emptySet())
+                val n = s.int("count", 1..count)
+                val ix = s.obj("indices")
+                checkExtensions(ix, emptySet())
+                val iv = views[ix.index("bufferView", views.size, "bufferView")]
+                val indexType = ix.int("componentType", 0..Int.MAX_VALUE)
+                if (indexType != UNSIGNED_BYTE && indexType != UNSIGNED_SHORT && indexType != UNSIGNED_INT) {
+                    reject("${ix.at("componentType")} の $indexType は使えません（unsigned byte か unsigned short か unsigned int にする）")
+                }
+                val indexSize = COMPONENT_SIZE.getValue(indexType)
+                val io = ix.intOrNull("byteOffset", 0..Int.MAX_VALUE) ?: 0
+                if (io % indexSize != 0) reject("${ix.at("byteOffset")} が部品の大きさ（$indexSize バイト）の倍数ではありません")
+                if (io.toLong() + n.toLong() * indexSize > iv.length) reject("${ix.path} が bufferView の外を指しています")
+                val vs = s.obj("values")
+                checkExtensions(vs, emptySet())
+                val vv = views[vs.index("bufferView", views.size, "bufferView")]
+                val vo = vs.intOrNull("byteOffset", 0..Int.MAX_VALUE) ?: 0
+                if (vo % size != 0) reject("${vs.at("byteOffset")} が部品の大きさ（$size バイト）の倍数ではありません")
+                if (vo.toLong() + n.toLong() * components * size > vv.length) reject("${vs.path} が bufferView の外を指しています")
+                Sparse(n, iv.start + io, indexType, vv.start + vo)
+            }
+            accessors += Accessor(start, componentType, type, count, a.bool("normalized", false), sparse)
         }
     }
 
     private fun accessor(o: JsonObject, key: String): Accessor = accessors[o.index(key, accessors.size, "アクセサー")]
 
+    /** 全部の要素を bufferView に持つアクセサーか確かめる（bufferView を書かない形と sparse は、シェイプキーの差分だけ） */
+    private fun dense(a: Accessor, where: String) {
+        if (a.sparse != null) reject("$where は sparse を使えません（sparse はシェイプキーの差分だけ）")
+        if (a.start < 0) reject("$where のアクセサーに bufferView がありません（bufferView を書かなくてよいのはシェイプキーの差分だけ）")
+    }
+
     private fun expect(a: Accessor, where: String, type: String, componentType: Int, normalized: Boolean) {
+        dense(a, where)
         if (a.type != type || a.componentType != componentType) {
             reject("$where の型が決まりと違います（$type の ${COMPONENT_NAME[componentType]} にする）")
         }
@@ -206,6 +248,7 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
     }
 
     private fun triangles(a: Accessor, where: String, vertexCount: Int): IntArray {
+        dense(a, where)
         if (a.type != "SCALAR" || (a.componentType != UNSIGNED_SHORT && a.componentType != UNSIGNED_INT)) {
             reject("$where の型が決まりと違います（SCALAR の unsigned short か unsigned int にする）")
         }
@@ -220,6 +263,79 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
     }
 
     // ------------------------------------------------------------------ 画像とマテリアル
+
+    /**
+     * シェイプキーの差分（VEC3 の float）を読み、ちょうど 0 でない頂点だけを返す。
+     * 全部の頂点を bufferView に持つ形、一部の頂点だけを sparse に持つ形（bufferView は書かない）、どちらも書かない形（全部 0）を読める
+     */
+    private fun deltas(a: Accessor, where: String): Deltas {
+        if (a.type != "VEC3" || a.componentType != FLOAT) reject("$where の型が決まりと違います（VEC3 の float にする）")
+        if (a.normalized) reject("$where の normalized は false にします")
+        val s = a.sparse
+        val n = s?.count ?: if (a.start >= 0) a.count else 0
+        val vertices = IntArray(n)
+        val values = FloatArray(n * 3)
+        var k = 0
+        var last = -1L
+        for (i in 0 until n) {
+            val v: Long
+            val at: Int
+            if (s != null) {
+                v = when (s.indexType) {
+                    UNSIGNED_BYTE -> file[s.indexStart + i].toLong() and 0xFFL
+                    UNSIGNED_SHORT -> buf.getShort(s.indexStart + 2 * i).toLong() and 0xFFFFL
+                    else -> buf.getInt(s.indexStart + 4 * i).toLong() and 0xFFFFFFFFL
+                }
+                if (v <= last) reject("$where の sparse の頂点の番号が小さい順に並んでいません（$last の次が $v）")
+                if (v >= a.count) reject("$where の sparse の頂点の番号 $v が頂点数 ${a.count} を超えています")
+                last = v
+                at = s.valueStart + 12 * i
+            } else {
+                v = i.toLong()
+                at = a.start + 12 * i
+            }
+            val x = buf.getFloat(at)
+            val y = buf.getFloat(at + 4)
+            val z = buf.getFloat(at + 8)
+            if (!x.isFinite() || !y.isFinite() || !z.isFinite()) reject("$where に NaN か無限大があります")
+            if (x == 0f && y == 0f && z == 0f) continue
+            vertices[k] = v.toInt()
+            values[k * 3] = x; values[k * 3 + 1] = y; values[k * 3 + 2] = z
+            k++
+        }
+        return Deltas(vertices.copyOf(k), values.copyOf(k * 3))
+    }
+
+    /** 位置・法線・接線の差分を、どれかがちょうど 0 でない頂点の並びにまとめる（その頂点に無い差分は 0） */
+    private fun morphTarget(p: Deltas, n: Deltas?, t: Deltas?): MorphTarget {
+        val parts = listOfNotNull(p, n, t)
+        // 小さい順の並びどうしを合わせる。1 回目で数を数え、2 回目で詰める
+        fun merge(out: IntArray?): Int {
+            val at = IntArray(parts.size)
+            var count = 0
+            while (true) {
+                var next = Int.MAX_VALUE
+                for ((j, d) in parts.withIndex()) if (at[j] < d.vertices.size && d.vertices[at[j]] < next) next = d.vertices[at[j]]
+                if (next == Int.MAX_VALUE) return count
+                for ((j, d) in parts.withIndex()) if (at[j] < d.vertices.size && d.vertices[at[j]] == next) at[j]++
+                out?.set(count, next)
+                count++
+            }
+        }
+        val vertices = IntArray(merge(null))
+        merge(vertices)
+        fun spread(d: Deltas?): FloatArray? {
+            if (d == null) return null
+            val out = FloatArray(vertices.size * 3)
+            var i = 0
+            for ((j, v) in d.vertices.withIndex()) {
+                while (vertices[i] != v) i++
+                d.values.copyInto(out, i * 3, j * 3, j * 3 + 3)
+            }
+            return out
+        }
+        return MorphTarget(vertices, spread(p)!!, spread(n), spread(t))
+    }
 
     private fun readSamplers(g: JsonObject): List<Sampler> = (g.arrayOrNull("samplers")?.objects() ?: emptyList()).map { s ->
         checkExtensions(s, emptySet())
@@ -421,6 +537,7 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
     private var vertexTotal = 0L
     private var triangleTotal = 0L
     private var morphTotal = 0
+    private var morphVertexTotal = 0L
 
     private fun readMeshes(g: JsonObject, tree: Tree, skins: List<Skin>, materialCount: Int): List<Mesh> {
         val list = g.arrayOrNull("meshes")?.objects() ?: emptyList()
@@ -509,11 +626,14 @@ private class GlbParser(private val file: ByteArray, private val limits: KeshinL
                 return a
             }
             val dp = target("POSITION") ?: reject("${t.at("POSITION")} がありません")
-            MorphTarget(
-                floats(dp, t.at("POSITION"), "VEC3"),
-                target("NORMAL")?.let { floats(it, t.at("NORMAL"), "VEC3") },
-                target("TANGENT")?.let { floats(it, t.at("TANGENT"), "VEC3") },
+            val morph = morphTarget(
+                deltas(dp, t.at("POSITION")),
+                target("NORMAL")?.let { deltas(it, t.at("NORMAL")) },
+                target("TANGENT")?.let { deltas(it, t.at("TANGENT")) },
             )
+            morphVertexTotal += morph.vertices.size
+            if (morphVertexTotal > limits.maxMorphVertices) reject("$SOURCE のシェイプキーの差分を持つ頂点が多すぎます（シェイプキーごとに数えて ${limits.maxMorphVertices} まで）")
+            morph
         }
         return Primitive(material, positions, normals, uv0, uv1, colors, joints, weights, indices, morphs, tangents)
     }

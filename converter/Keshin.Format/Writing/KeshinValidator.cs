@@ -250,7 +250,7 @@ namespace Keshin.Format.Writing
 
             private void Meshes()
             {
-                long primitives = 0, morphs = 0, vertices = 0, triangles = 0;
+                long primitives = 0, morphs = 0, vertices = 0, triangles = 0, morphVertices = 0;
                 for (var m = 0; m < a.Meshes.Count; m++)
                 {
                     var mesh = a.Meshes[m];
@@ -263,12 +263,25 @@ namespace Keshin.Format.Writing
                         vertices += p.Positions.Length;
                         triangles += p.Indices.Length / 3;
                         if (p.Tangents != null && p.Tangents.Any(t => t.W != 1f && t.W != -1f)) Problem($"メッシュ {m} の接線の w が ±1 ではありません");
+                        foreach (var t in p.Morphs) morphVertices += MovedVertices(t);
                     }
                 }
                 Count("プリミティブ（マテリアル枠）", primitives, l.MaxMeshes, "個");
                 Count("シェイプキー", morphs, l.MaxMorphs, "個");
+                Count("シェイプキーの差分を持つ頂点", morphVertices, l.MaxMorphVertices, "個");
                 Count("頂点", vertices, l.MaxVertices, "個");
                 Count("ポリゴン", triangles, l.MaxTriangles, "枚");
+            }
+
+            /// <summary>位置・法線・接線のどれかの差分がちょうど 0 でない頂点の数（読む側がメモリに置く数）</summary>
+            private static int MovedVertices(MorphTarget t)
+            {
+                var count = 0;
+                for (var v = 0; v < t.Positions.Length; v++)
+                {
+                    if (t.Positions[v] != Vector3.Zero || (t.Normals != null && v < t.Normals.Length && t.Normals[v] != Vector3.Zero) || (t.Tangents != null && v < t.Tangents.Length && t.Tangents[v] != Vector3.Zero)) count++;
+                }
+                return count;
             }
 
             private void Materials()

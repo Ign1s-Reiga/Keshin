@@ -88,6 +88,7 @@ class KeshinReaderTest {
         assertClose(floatArrayOf(0f, 1f, 1f, 1f, 1f, 0f, 0f, 0f), p.uv0)
         assertNull(p.uv1)
         assertNull(p.colors)
+        assertContentEquals(intArrayOf(0, 1, 2, 3), p.morphs.single().vertices)
         assertEquals(0.01f, p.morphs.single().positions[1])
         assertNull(p.morphs.single().normals)
         assertContentEquals(TestKeshin.BODY_TANGENTS, p.tangents)
@@ -104,8 +105,18 @@ class KeshinReaderTest {
         assertContentEquals(intArrayOf(0, 1, 2), hp.indices)
         assertClose(floatArrayOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f), hp.uv1)
         assertClose(floatArrayOf(1f, 0f, 0f, 1f, 0f, 1f, 0f, 1f, 0f, 0f, 1f, 0.2f), hp.colors)
+        // Tilt は位置か法線が動く 1 番と 2 番の頂点だけを持つ（2 番の位置の差分は 0）。Flat は動く頂点が無い
+        assertEquals(listOf("Tilt", "Flat"), hat.morphNames)
+        assertClose(floatArrayOf(0f, 0f), hat.morphWeights)
+        val tilt = hp.morphs[0]
+        assertContentEquals(intArrayOf(1, 2), tilt.vertices)
+        assertContentEquals(floatArrayOf(0f, 0.02f, 0f, 0f, 0f, 0f), tilt.positions)
+        assertContentEquals(floatArrayOf(0f, -0.1f, 0.1f, 0f, 0f, 0.5f), tilt.normals)
+        assertNull(tilt.tangents)
+        assertEquals(0, hp.morphs[1].vertices.size)
+        assertEquals(0, hp.morphs[1].positions.size)
         assertEquals(2, a.primitiveCount)
-        assertEquals(1, a.morphCount)
+        assertEquals(3, a.morphCount)
         assertEquals(3, a.triangleCount)
         assertEquals(7, a.vertexCount)
     }
