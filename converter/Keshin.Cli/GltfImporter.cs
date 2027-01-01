@@ -572,7 +572,49 @@ public sealed class GltfImporter
             }
             prim.Morphs.Add(new K.MorphTarget(dp, dn));
         }
+        KeepUsedVertices(prim);
         return prim;
+    }
+
+    /// <summary>
+    /// 三角形が使う頂点だけを元の順に残す。glTF では 1 つのメッシュのプリミティブが頂点を共有することがあり（UniVRM の VRM など）、
+    /// そのまま写すと、どのプリミティブもメッシュ全部の頂点とそのシェイプキーの差分を持ってしまう。使わない頂点は描かれないので、見た目は変わらない
+    /// </summary>
+    private static void KeepUsedVertices(K.Primitive prim)
+    {
+        var n = prim.Positions.Length;
+        var map = new int[n];
+        foreach (var i in prim.Indices)
+        {
+            if (i < 0 || i >= n) return; // 範囲外の番号は書き出しのときに知らせる
+            map[i] = 1;
+        }
+        var count = 0;
+        for (var v = 0; v < n; v++) map[v] = map[v] != 0 ? count++ : -1;
+        if (count == n) return;
+        T[] Pick<T>(T[] a, int per = 1)
+        {
+            var o = new T[count * per];
+            for (var v = 0; v < n; v++)
+            {
+                if (map[v] >= 0) Array.Copy(a, v * per, o, map[v] * per, per);
+            }
+            return o;
+        }
+        prim.Positions = Pick(prim.Positions);
+        prim.Normals = Pick(prim.Normals);
+        prim.Uv0 = Pick(prim.Uv0);
+        if (prim.Uv1 != null) prim.Uv1 = Pick(prim.Uv1);
+        if (prim.Colors != null) prim.Colors = Pick(prim.Colors);
+        if (prim.Tangents != null) prim.Tangents = Pick(prim.Tangents);
+        if (prim.Joints != null) prim.Joints = Pick(prim.Joints, 4);
+        if (prim.Weights != null) prim.Weights = Pick(prim.Weights, 4);
+        for (var k = 0; k < prim.Morphs.Count; k++)
+        {
+            var t = prim.Morphs[k];
+            prim.Morphs[k] = new K.MorphTarget(Pick(t.Positions), t.Normals == null ? null : Pick(t.Normals), t.Tangents == null ? null : Pick(t.Tangents));
+        }
+        prim.Indices = prim.Indices.Select(i => map[i]).ToArray();
     }
 
     private static Vector3[]? Vectors3(G.MeshPrimitive p, string key, int n, string label)

@@ -132,6 +132,44 @@ public class GltfImporterTest
         Assert.Contains(warnings, w => w.Contains("を複数のノードが使っているので、ノード「Copy」の分を複製しました"));
     }
 
+    /// <summary>プリミティブどうしが頂点を共有するメッシュ（UniVRM の VRM など）は、プリミティブごとに三角形が使う頂点だけを持つ</summary>
+    [Fact]
+    public void KeepsOnlyTheVerticesEachPrimitiveUses()
+    {
+        var g = new TestGltf();
+        var attributes = new JsonObject
+        {
+            ["POSITION"] = g.Floats("VEC3", 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 0, 0, 2, 1, 0),
+            ["NORMAL"] = g.Floats("VEC3", 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 1, 0),
+            ["TEXCOORD_0"] = g.Floats("VEC2", 0, 0, 0.25f, 0, 0.5f, 0, 0.75f, 0, 1, 0),
+        };
+        // シェイプキーは 1 番と 3 番の頂点を動かす（どちらのプリミティブも同じアクセサーを使う）
+        var smile = g.Floats("VEC3", 0, 0, 0, 0, 0.1f, 0, 0, 0, 0, 0, 0.3f, 0, 0, 0, 0);
+        JsonObject Primitive(int indices) => new JsonObject
+        {
+            ["attributes"] = attributes.DeepClone(),
+            ["indices"] = indices,
+            ["targets"] = new JsonArray(new JsonObject { ["POSITION"] = smile }),
+        };
+        g.Json["meshes"] = new JsonArray(new JsonObject
+        {
+            ["primitives"] = new JsonArray(Primitive(g.Indices(0, 1, 2)), Primitive(g.Indices(2, 3, 4))),
+            ["extras"] = new JsonObject { ["targetNames"] = new JsonArray("Smile") },
+        });
+        g.Json["nodes"] = new JsonArray(new JsonObject { ["name"] = "Face", ["mesh"] = 0 });
+        g.Scene(0);
+        var (a, _) = Import(g);
+        var prims = a.Meshes.Single().Primitives;
+        Assert.Equal(new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0) }, prims[0].Positions);
+        Assert.Equal(new[] { 0, 1, 2 }, prims[0].Indices);
+        Assert.Equal(new[] { Vector3.Zero, new Vector3(0, 0.1f, 0), Vector3.Zero }, prims[0].Morphs[0].Positions);
+        Assert.Equal(new[] { new Vector3(0, 1, 0), new Vector3(2, 0, 0), new Vector3(2, 1, 0) }, prims[1].Positions);
+        Assert.Equal(new[] { Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitY }, prims[1].Normals);
+        Assert.Equal(new[] { new Vector2(0.5f, 0), new Vector2(0.75f, 0), new Vector2(1, 0) }, prims[1].Uv0);
+        Assert.Equal(new[] { 0, 1, 2 }, prims[1].Indices);
+        Assert.Equal(new[] { Vector3.Zero, new Vector3(0, 0.3f, 0), Vector3.Zero }, prims[1].Morphs[0].Positions);
+    }
+
     [Fact]
     public void ConvertsMaterialsAndPassesImagesThrough()
     {
