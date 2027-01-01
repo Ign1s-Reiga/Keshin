@@ -52,6 +52,26 @@ class TestGlb {
         return accessor(le(v.size * 2) { v.forEach { putShort(it.toShort()) } }, 5123, "VEC4", v.size / 4)
     }
 
+    /** 一部の要素だけを sparse で持つ VEC3 の float（bufferView は書かない。ほかの要素は 0）。[indexType] は番号の型（5121・5123・5125） */
+    fun sparseVec3(count: Int, indexType: Int, indices: IntArray, vararg values: Float): Int {
+        require(values.size == indices.size * 3)
+        val iv = when (indexType) {
+            5121 -> view(ByteArray(indices.size) { indices[it].toByte() })
+            5123 -> view(le(indices.size * 2) { indices.forEach { putShort(it.toShort()) } })
+            else -> view(le(indices.size * 4) { indices.forEach { putInt(it) } })
+        }
+        val vv = view(le(values.size * 4) { values.forEach { putFloat(it) } })
+        val sparse = obj("count" to indices.size, "indices" to obj("bufferView" to iv, "componentType" to indexType), "values" to obj("bufferView" to vv))
+        accessors += obj("componentType" to 5126, "count" to count, "type" to "VEC3", "sparse" to sparse)
+        return accessors.size - 1
+    }
+
+    /** bufferView も sparse も書かない VEC3 の float（全部 0） */
+    fun zeroVec3(count: Int): Int {
+        accessors += obj("componentType" to 5126, "count" to count, "type" to "VEC3")
+        return accessors.size - 1
+    }
+
     fun indices16(vararg v: Int): Int = accessor(le(v.size * 2) { v.forEach { putShort(it.toShort()) } }, 5123, "SCALAR", v.size)
 
     fun indices32(vararg v: Int): Int = accessor(le(v.size * 4) { v.forEach { putInt(it) } }, 5125, "SCALAR", v.size)

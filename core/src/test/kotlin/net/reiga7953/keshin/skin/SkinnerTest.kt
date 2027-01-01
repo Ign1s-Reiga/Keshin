@@ -7,6 +7,7 @@ import net.reiga7953.keshin.math.Mat4
 import net.reiga7953.keshin.math.Quat
 import net.reiga7953.keshin.math.Transform
 import net.reiga7953.keshin.math.Vec3
+import net.reiga7953.keshin.model.Mesh
 import net.reiga7953.keshin.model.MorphTarget
 import net.reiga7953.keshin.model.Primitive
 import kotlin.math.PI
@@ -124,7 +125,7 @@ class SkinnerTest {
             joints = intArrayOf(0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0),
             weights = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f),
             indices = intArrayOf(0, 1, 2),
-            morphs = listOf(MorphTarget(floatArrayOf(0f, 0f, 0f, 0f, 0.5f, 0f, 0f, 0f, 0f), null, floatArrayOf(0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f))),
+            morphs = listOf(MorphTarget.dense(floatArrayOf(0f, 0f, 0f, 0f, 0.5f, 0f, 0f, 0f, 0f), null, floatArrayOf(0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f))),
             tangents = floatArrayOf(1f, 0f, 0f, 1f, 1f, 0f, 0f, -1f, 0f, 1f, 0f, 1f),
         )
         val a = TestAvatars.build(
@@ -163,6 +164,117 @@ class SkinnerTest {
         sk.skinTangents = false
         sk.emitUnity(0, flipWinding = false, uvBake = null) { _, _, _, _, _, _, tx, ty, tz, tw, _, _, _, _, _, _, _, _ ->
             assertEquals(listOf(1f, 0f, 0f, 1f), listOf(tx, ty, tz, tw))
+        }
+    }
+
+    /**
+     * シェイプキーの差分を動く頂点だけで持っても、全部の頂点で持っていた前の作り（[denseSkin]）と形が 1 つも変わらない。
+     * 「あ」から「お」へ 60 コマかけて移り、骨も回しながら、毎コマの位置・法線・接線を比べる
+     */
+    @Test
+    fun shapeKeysKeepingOnlyMovedVerticesGiveTheSameShapeWhileBlending() {
+        val n = 60
+        val rnd = java.util.Random(7953)
+        fun r(scale: Float) = (rnd.nextFloat() - 0.5f) * scale
+        // 差分。頂点ごとに、動かない・位置だけ・法線だけ・接線だけ・全部が入れ替わる（「あ」と「お」でずらす）
+        fun delta(shift: Int): Array<FloatArray> {
+            val d = Array(3) { FloatArray(n * 3) }
+            for (v in 0 until n) {
+                val kind = (v + shift) % 5
+                for (c in 0 until 3) {
+                    if (kind == 1 || kind == 4) d[0][v * 3 + c] = r(0.1f)
+                    if (kind == 2 || kind == 4) d[1][v * 3 + c] = r(1f)
+                    if (kind == 3 || kind == 4) d[2][v * 3 + c] = r(1f)
+                }
+            }
+            return d
+        }
+        val dense = listOf(delta(0), delta(2))
+        val primitive = Primitive(
+            material = 0,
+            positions = FloatArray(n * 3) { r(2f) },
+            normals = FloatArray(n * 3) { r(2f) },
+            uv0 = FloatArray(n * 2),
+            uv1 = null,
+            colors = null,
+            joints = IntArray(n * 4) { if (it % 4 == 1) 1 else 0 },
+            weights = FloatArray(n * 4).also { w -> for (v in 0 until n) { val a = rnd.nextFloat(); w[v * 4] = a; w[v * 4 + 1] = 1f - a } },
+            indices = IntArray(n) { it },
+            morphs = dense.map { MorphTarget.dense(it[0], it[1], it[2]) },
+            tangents = FloatArray(n * 4) { if (it % 4 == 3) (if (rnd.nextBoolean()) 1f else -1f) else r(2f) },
+        )
+        // 動かない頂点は持たない
+        for (m in primitive.morphs) assertEquals(n * 4 / 5, m.vertices.size)
+        val a = TestAvatars.build(
+            "blend", 2f,
+            listOf(TestAvatars.NodeSpec("root", -1, Transform.IDENTITY), TestAvatars.NodeSpec("tip", 0, Transform(Vec3(0f, 1f, 0f))), TestAvatars.NodeSpec("face", 1, Transform.IDENTITY)),
+            meshNode = 2, joints = intArrayOf(0, 1), primitive = primitive, morphNames = listOf("あ", "お"),
+        )
+        val s = Skinner(a)
+        val mesh = a.meshes[0]
+        val prim = mesh.primitives[0]
+        for (f in 0..60) {
+            val o = f / 60f
+            val weights = floatArrayOf(1f - o, o)
+            s.pose[1] = Transform(a.nodes[1].rest.t, Quat.axisAngle(Vec3(0.3f, 0.2f, 1f).normalized(), f * 0.03f))
+            s.update()
+            val pos = FloatArray(n * 3); val nrm = FloatArray(n * 3); val tan = FloatArray(n * 4)
+            s.skin(mesh, prim, pos, nrm, weights, tan)
+            val ePos = FloatArray(n * 3); val eNrm = FloatArray(n * 3); val eTan = FloatArray(n * 4)
+            denseSkin(s, mesh, prim, dense, weights, ePos, eNrm, eTan)
+            for (i in pos.indices) assertTrue(pos[i] == ePos[i] && nrm[i] == eNrm[i], "コマ $f の ${i / 3} 番の頂点")
+            for (i in tan.indices) assertTrue(tan[i] == eTan[i], "コマ $f の ${i / 4} 番の頂点の接線")
+        }
+    }
+
+    /** 前の作りの変形（シェイプキーの差分を全部の頂点ぶん持ち、全部の頂点に足す）。[Skinner.skin] から写したもの */
+    private fun denseSkin(s: Skinner, mesh: Mesh, primitive: Primitive, dense: List<Array<FloatArray>>, morphWeights: FloatArray, outPos: FloatArray, outNrm: FloatArray, outTan: FloatArray) {
+        val blended = FloatArray(16)
+        val p = primitive.positions
+        val n = primitive.normals
+        val t = primitive.tangents!!
+        val joints = primitive.joints!!
+        val weights = primitive.weights!!
+        val matrices = s.jointMatrices[mesh.skin]
+        val activeMorphs = ArrayList<Pair<Int, Float>>()
+        for (k in dense.indices) {
+            val w = morphWeights.getOrElse(mesh.firstMorph + k) { 0f }
+            if (w != 0f) activeMorphs += k to w
+        }
+        for (v in 0 until primitive.vertexCount) {
+            val o = v * 3
+            java.util.Arrays.fill(blended, 0f)
+            for (k in 0 until 4) {
+                val w = weights[v * 4 + k]
+                if (w == 0f) continue
+                val jm = matrices[joints[v * 4 + k]].m
+                for (e in 0 until 16) blended[e] += jm[e] * w
+            }
+            var x = p[o]; var y = p[o + 1]; var z = p[o + 2]
+            var nx = n[o]; var ny = n[o + 1]; var nz = n[o + 2]
+            var tx = t[v * 4]; var ty = t[v * 4 + 1]; var tz = t[v * 4 + 2]
+            for ((k, w) in activeMorphs) {
+                val (dp, dn, dt) = dense[k]
+                x += dp[o] * w; y += dp[o + 1] * w; z += dp[o + 2] * w
+                tx += dt[o] * w; ty += dt[o + 1] * w; tz += dt[o + 2] * w
+                nx += dn[o] * w; ny += dn[o + 1] * w; nz += dn[o + 2] * w
+            }
+            outPos[o] = blended[0] * x + blended[4] * y + blended[8] * z + blended[12]
+            outPos[o + 1] = blended[1] * x + blended[5] * y + blended[9] * z + blended[13]
+            outPos[o + 2] = blended[2] * x + blended[6] * y + blended[10] * z + blended[14]
+            var rx = blended[0] * nx + blended[4] * ny + blended[8] * nz
+            var ry = blended[1] * nx + blended[5] * ny + blended[9] * nz
+            var rz = blended[2] * nx + blended[6] * ny + blended[10] * nz
+            val len = sqrt(rx * rx + ry * ry + rz * rz)
+            if (len > 1e-6f) { rx /= len; ry /= len; rz /= len }
+            outNrm[o] = rx; outNrm[o + 1] = ry; outNrm[o + 2] = rz
+            var sx = blended[0] * tx + blended[4] * ty + blended[8] * tz
+            var sy = blended[1] * tx + blended[5] * ty + blended[9] * tz
+            var sz = blended[2] * tx + blended[6] * ty + blended[10] * tz
+            val tl = sqrt(sx * sx + sy * sy + sz * sz)
+            if (tl > 1e-6f) { sx /= tl; sy /= tl; sz /= tl }
+            val q = v * 4
+            outTan[q] = sx; outTan[q + 1] = sy; outTan[q + 2] = sz; outTan[q + 3] = t[q + 3]
         }
     }
 }

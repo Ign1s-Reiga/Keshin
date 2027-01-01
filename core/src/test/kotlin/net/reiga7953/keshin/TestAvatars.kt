@@ -113,7 +113,7 @@ object TestAvatars {
             joints = intArrayOf(0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0),
             weights = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f),
             indices = intArrayOf(0, 1, 2),
-            morphs = listOf(MorphTarget(floatArrayOf(0f, 0f, 0f, 0f, 0.5f, 0f, 0f, 0f, 0f), null)),
+            morphs = listOf(MorphTarget.dense(floatArrayOf(0f, 0f, 0f, 0f, 0.5f, 0f, 0f, 0f, 0f), null)),
         )
         val png = tinyPng()
         return build(

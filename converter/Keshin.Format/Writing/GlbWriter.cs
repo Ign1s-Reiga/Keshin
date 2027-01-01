@@ -265,9 +265,9 @@ namespace Keshin.Format.Writing
                             throw new KeshinWriteException($"{where} のシェイプキーの頂点数がメッシュと違います");
                         }
                         if (t.Tangents != null && p.Tangents == null) throw new KeshinWriteException($"{where} は接線を持たないので、シェイプキーに接線の差分は書けません");
-                        var target = new JsonObject { { "POSITION", Vec3(t.Positions, withBounds: true) } };
-                        if (t.Normals != null) target.Add("NORMAL", Vec3(t.Normals, withBounds: false));
-                        if (t.Tangents != null) target.Add("TANGENT", Vec3(t.Tangents, withBounds: false));
+                        var target = new JsonObject { { "POSITION", Deltas(t.Positions, withBounds: true) } };
+                        if (t.Normals != null) target.Add("NORMAL", Deltas(t.Normals, withBounds: false));
+                        if (t.Tangents != null) target.Add("TANGENT", Deltas(t.Tangents, withBounds: false));
                         targets.Add(target);
                     }
                     o.Add("targets", targets);
@@ -430,15 +430,21 @@ namespace Keshin.Format.Writing
 
             // ------------------------------------------------------------ アクセサー
 
-            private int Accessor(byte[] data, int componentType, string type, int count, bool normalized = false, float[]? min = null, float[]? max = null)
+            /// <summary>BIN に足して bufferView を作り、その番号を返す</summary>
+            private int View(byte[] data)
             {
                 while (bin.Length % 4 != 0) bin.WriteByte(0);
                 var offset = (int)bin.Length;
                 bin.Write(data, 0, data.Length);
                 views.Add(new JsonObject { { "buffer", 0 }, { "byteOffset", offset }, { "byteLength", data.Length } });
+                return views.Count - 1;
+            }
+
+            private int Accessor(byte[] data, int componentType, string type, int count, bool normalized = false, float[]? min = null, float[]? max = null)
+            {
                 var o = new JsonObject
                 {
-                    { "bufferView", views.Count - 1 },
+                    { "bufferView", View(data) },
                     { "componentType", componentType },
                     { "count", count },
                     { "type", type },
@@ -467,6 +473,51 @@ namespace Keshin.Format.Writing
                 return withBounds
                     ? Accessor(data.ToArray(), Float, "VEC3", v.Length, min: Floats(min), max: Floats(max))
                     : Accessor(data.ToArray(), Float, "VEC3", v.Length);
+            }
+
+            /// <summary>
+            /// シェイプキーの差分。差分がちょうど 0 でない頂点だけを sparse で書くほうが小さければそうする（bufferView は書かず、ほかの頂点は 0）。
+            /// 全部 0 なら bufferView も sparse も書かない（glTF の決まりで全部 0 になる）。どちらでもなければ全部の頂点を書く
+            /// </summary>
+            private int Deltas(Vector3[] v, bool withBounds)
+            {
+                var moved = new List<int>();
+                for (var i = 0; i < v.Length; i++) if (v[i] != Vector3.Zero) moved.Add(i);
+                var wide = v.Length > 65536;
+                if (moved.Count > 0 && (long)moved.Count * ((wide ? 4 : 2) + 12) >= (long)v.Length * 12) return Vec3(v, withBounds);
+                var o = new JsonObject { { "componentType", Float }, { "count", v.Length }, { "type", "VEC3" } };
+                if (withBounds)
+                {
+                    // 書かない頂点の 0 も含めた範囲
+                    var min = new Vector3(float.PositiveInfinity);
+                    var max = new Vector3(float.NegativeInfinity);
+                    foreach (var p in v)
+                    {
+                        min = Vector3.Min(min, p);
+                        max = Vector3.Max(max, p);
+                    }
+                    o.Add("min", Floats(min));
+                    o.Add("max", Floats(max));
+                }
+                if (moved.Count > 0)
+                {
+                    var indices = new BinaryData();
+                    var values = new BinaryData();
+                    foreach (var i in moved)
+                    {
+                        if (wide) indices.UInt((uint)i);
+                        else indices.UShort(i);
+                        values.Floats(v[i].X, v[i].Y, v[i].Z);
+                    }
+                    o.Add("sparse", new JsonObject
+                    {
+                        { "count", moved.Count },
+                        { "indices", new JsonObject { { "bufferView", View(indices.ToArray()) }, { "componentType", wide ? UnsignedInt : UnsignedShort } } },
+                        { "values", new JsonObject { { "bufferView", View(values.ToArray()) } } },
+                    });
+                }
+                accessors.Add(o);
+                return accessors.Count - 1;
             }
 
             private int Vec2(Vector2[] v)

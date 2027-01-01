@@ -77,7 +77,7 @@ class UnityStateMachineTest {
 
     /** メッシュはノード 0（Root）。[children] 個の子ノード（P0、P1…）と、[materials] 個のマテリアルを持つ */
     private fun avatar(params: List<AvatarParameter>, layer: AnimLayer, props: Int, children: Int = 0, materials: Int = 1): Avatar {
-        val prim = Primitive(0, FloatArray(3), floatArrayOf(0f, 0f, 1f), FloatArray(2), null, null, null, null, intArrayOf(0, 0, 0), List(props) { MorphTarget(FloatArray(3), null) })
+        val prim = Primitive(0, FloatArray(3), floatArrayOf(0f, 0f, 1f), FloatArray(2), null, null, null, null, intArrayOf(0, 0, 0), List(props) { MorphTarget.dense(FloatArray(3), null) })
         val gimmick = Gimmick(IntArray(0), params, clips.toList(), listOf(layer), emptyList(), emptyList())
         val nodes = listOf(TestAvatars.NodeSpec("Root", -1, Transform.IDENTITY)) + List(children) { TestAvatars.NodeSpec("P$it", 0, Transform.IDENTITY) }
         return TestAvatars.build(

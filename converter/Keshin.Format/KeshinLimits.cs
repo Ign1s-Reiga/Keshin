@@ -30,6 +30,9 @@ namespace Keshin.Format
         public long MaxTextureMemoryBytes { get; set; } = 256L * 1024 * 1024;
 
         public int MaxMorphs { get; set; } = 2048;
+
+        /// <summary>シェイプキーの差分を持つ頂点（位置・法線・接線のどれかの差分がちょうど 0 でないもの）の数。シェイプキーごとに数えた合計</summary>
+        public long MaxMorphVertices { get; set; } = 4_000_000;
         public int MaxSpringChains { get; set; } = 512;
         public int MaxParameters { get; set; } = 256;
         public int MaxClips { get; set; } = 512;

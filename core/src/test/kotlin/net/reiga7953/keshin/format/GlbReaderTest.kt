@@ -3,6 +3,7 @@ package net.reiga7953.keshin.format
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 
 /** model.glb の枠と、glTF の使ってよい範囲の検査 */
 class GlbReaderTest {
@@ -64,7 +65,7 @@ class GlbReaderTest {
         assertRejects("byteStride は書けません") { glb.bufferViews.at(0)["byteStride"] = 12 }
         assertRejects("byteOffset が 4 の倍数ではありません") { glb.bufferViews.at(0)["byteOffset"] = 2 }
         assertRejects("bufferViews[0] の範囲が BIN の外です") { glb.bufferViews.at(0)["byteLength"] = 1 shl 20 }
-        assertRejects("sparse は書けません") { glb.accessors.at(0)["sparse"] = obj() }
+        assertRejects("sparse と bufferView を両方は書けません") { glb.accessors.at(0)["sparse"] = obj() }
         assertRejects("bufferView の外を指しています") { glb.accessors.at(bodyPositions)["count"] = 5 }
         assertRejects("bufferView がありません") { glb.accessors.at(0).remove("bufferView") }
         assertRejects("の組み合わせは使えません") { glb.accessors.at(bodyPositions)["componentType"] = 5121 }
@@ -161,8 +162,61 @@ class GlbReaderTest {
         assertRejectsFile("マテリアルが多すぎます", k, KeshinLimits.DEFAULT.copy(maxMaterials = 2))
         assertRejectsFile("プリミティブ（マテリアル枠）が多すぎます", k, KeshinLimits.DEFAULT.copy(maxMeshes = 1))
         assertRejectsFile("シェイプキーが多すぎます", k, KeshinLimits.DEFAULT.copy(maxMorphs = 0))
+        // 体の Smile が 4 つ、帽子の Tilt が 2 つ、Flat が 0 で 6 つ
+        KeshinReader.read(k, KeshinLimits.DEFAULT.copy(maxMorphVertices = 6))
+        assertRejectsFile("シェイプキーの差分を持つ頂点が多すぎます", k, KeshinLimits.DEFAULT.copy(maxMorphVertices = 5))
         assertRejectsFile("画像が多すぎます", k, KeshinLimits.DEFAULT.copy(maxTextures = 1))
     }
+
+    /** シェイプキーの差分は、全部の頂点の形で書いても、ちょうど 0 でない頂点だけを持つ */
+    @Test
+    fun keepsOnlyMovedVerticesOfDenseShapeKeys() {
+        val a = KeshinReader.read(TestKeshin().apply {
+            primitive(this).a("targets").at(0)["POSITION"] = glb.floats("VEC3", 0f, 0.01f, 0f, 0f, 0f, 0f, -0f, 0f, 0f, 0f, 0f, 0.3f)
+            primitive(this).a("targets").at(0).remove("TANGENT")
+        }.build())
+        val smile = a.meshes[0].primitives[0].morphs[0]
+        // 2 番の頂点の -0 は 0 と同じに扱う
+        assertContentEquals(intArrayOf(0, 3), smile.vertices)
+        assertContentEquals(floatArrayOf(0f, 0.01f, 0f, 0f, 0f, 0.3f), smile.positions)
+    }
+
+    /** sparse の番号は unsigned byte・unsigned short・unsigned int のどれでもよい */
+    @Test
+    fun readsEverySparseIndexType() {
+        for (type in listOf(5121, 5123, 5125)) {
+            val a = KeshinReader.read(TestKeshin().apply {
+                hatTilt(this)["POSITION"] = glb.sparseVec3(3, type, intArrayOf(0, 2), 0.5f, 0f, 0f, 0f, 0f, -0.5f)
+            }.build())
+            val tilt = a.meshes[1].primitives[0].morphs[0]
+            assertContentEquals(intArrayOf(0, 1, 2), tilt.vertices, "番号の型 $type")
+            assertContentEquals(floatArrayOf(0.5f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, -0.5f), tilt.positions, "番号の型 $type")
+        }
+    }
+
+    @Test
+    fun rejectsBrokenSparse() {
+        assertRejects("sparse と bufferView を両方は書けません") { glb.accessors.at(hatTiltPositions)["bufferView"] = 0 }
+        assertRejects("小さい順に並んでいません（2 の次が 1）") { hatTilt(this)["NORMAL"] = glb.sparseVec3(3, 5121, intArrayOf(2, 1), 0f, 1f, 0f, 0f, 1f, 0f) }
+        assertRejects("小さい順に並んでいません（1 の次が 1）") { hatTilt(this)["NORMAL"] = glb.sparseVec3(3, 5121, intArrayOf(1, 1), 0f, 1f, 0f, 0f, 1f, 0f) }
+        assertRejects("頂点の番号 3 が頂点数 3 を超えています") { hatTilt(this)["POSITION"] = glb.sparseVec3(3, 5123, intArrayOf(3), 0f, 1f, 0f) }
+        assertRejects("の 5126 は使えません（unsigned byte か unsigned short か unsigned int にする）") { glb.accessors.at(hatTiltPositions).o("sparse").o("indices")["componentType"] = 5126 }
+        assertRejects("sparse.count が範囲外です") { glb.accessors.at(hatTiltPositions).o("sparse")["count"] = 0 }
+        assertRejects("sparse.count が範囲外です") { glb.accessors.at(hatTiltPositions).o("sparse")["count"] = 4 }
+        assertRejects("sparse.indices が bufferView の外を指しています") { glb.accessors.at(hatTiltNormals).o("sparse")["count"] = 3 }
+        assertRejects("sparse.values が bufferView の外を指しています") { glb.accessors.at(hatTiltPositions).o("sparse").o("values")["byteOffset"] = 4 }
+        assertRejects("sparse.indices.byteOffset が部品の大きさ（2 バイト）の倍数ではありません") { glb.accessors.at(hatTiltNormals).o("sparse").o("indices")["byteOffset"] = 1 }
+        assertRejects("は、bufferView が無いので書けません") { glb.accessors.at(hatFlat)["byteOffset"] = 0 }
+        assertRejects("に NaN か無限大があります") { hatTilt(this)["POSITION"] = glb.sparseVec3(3, 5121, intArrayOf(1), 0f, Float.NaN, 0f) }
+        assertRejects("VEC3 の float にする") { hatTilt(this)["POSITION"] = glb.floats("VEC2", 0f, 0f, 0f, 0f, 0f, 0f) }
+        // 全部の要素を持たない形は、シェイプキーの差分のほかには使えない
+        assertRejects("attributes.POSITION は sparse を使えません（sparse はシェイプキーの差分だけ）") {
+            glb.json.a("meshes").at(1).a("primitives").at(0).o("attributes")["POSITION"] = glb.sparseVec3(3, 5121, intArrayOf(1), 0f, 1f, 0f)
+        }
+        assertRejects("attributes.NORMAL のアクセサーに bufferView がありません") { glb.json.a("meshes").at(1).a("primitives").at(0).o("attributes")["NORMAL"] = hatFlat }
+    }
+
+    private fun hatTilt(k: TestKeshin) = k.glb.json.a("meshes").at(1).a("primitives").at(0).a("targets").at(0)
 
     @Test
     fun readsTangents() {

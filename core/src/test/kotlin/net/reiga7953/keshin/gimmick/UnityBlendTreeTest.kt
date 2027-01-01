@@ -76,7 +76,7 @@ class UnityBlendTreeTest {
 
     /** メッシュはノード 0（Root）、表示を見るノード P0（1 番）、マテリアル [materials] 個（0 が start、1 が A、2 が B、3 が C） */
     private fun avatar(params: List<AvatarParameter>, layer: AnimLayer, props: Int, defaults: Float, materials: Int): Avatar {
-        val prim = Primitive(0, FloatArray(3), floatArrayOf(0f, 0f, 1f), FloatArray(2), null, null, null, null, intArrayOf(0, 0, 0), List(props) { MorphTarget(FloatArray(3), null) })
+        val prim = Primitive(0, FloatArray(3), floatArrayOf(0f, 0f, 1f), FloatArray(2), null, null, null, null, intArrayOf(0, 0, 0), List(props) { MorphTarget.dense(FloatArray(3), null) })
         val gimmick = Gimmick(IntArray(0), params, clips.toList(), listOf(layer), emptyList(), emptyList())
         return TestAvatars.build(
             "probe", 1f, listOf(TestAvatars.NodeSpec("Root", -1, Transform.IDENTITY), TestAvatars.NodeSpec("P0", 0, Transform.IDENTITY)), meshNode = 0, joints = IntArray(0),

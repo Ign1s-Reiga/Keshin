@@ -114,6 +114,8 @@ public class KeshinValidatorTest
         Rejects("頂点が多すぎます（6 個。5 個まで）", _ => { }, new KeshinLimits { MaxVertices = 5 });
         Rejects("プリミティブ（マテリアル枠）が多すぎます", _ => { }, new KeshinLimits { MaxMeshes = 1 });
         Rejects("シェイプキーが多すぎます", _ => { }, new KeshinLimits { MaxMorphs = 0 });
+        // 差分を持つ頂点は、位置・法線・接線のどれかの差分がちょうど 0 でないもの
+        Rejects("シェイプキーの差分を持つ頂点が多すぎます（1 個。0 個まで）", a => a.Meshes[0].Primitives[0].Morphs[0] = new MorphTarget(new Vector3[a.Meshes[0].Primitives[0].Positions.Length], normals: Enumerable.Range(0, a.Meshes[0].Primitives[0].Positions.Length).Select(v => v == 1 ? Vector3.UnitX : Vector3.Zero).ToArray()), new KeshinLimits { MaxMorphVertices = 0 });
         Rejects("骨にするノードが多すぎます（2 本。1 本まで）", _ => { }, new KeshinLimits { MaxBones = 1 });
         Rejects("マテリアルが多すぎます", _ => { }, new KeshinLimits { MaxMaterials = 2 });
         Rejects("パラメーターが多すぎます", _ => { }, new KeshinLimits { MaxParameters = 2 });

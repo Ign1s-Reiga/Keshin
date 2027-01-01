@@ -132,8 +132,13 @@ internal static class TestAvatars
             Colors = new[] { new Vector4(1, 0, 0, 1), new Vector4(0, 1, 0, 1), new Vector4(0, 0, 1, 51 / 255f) },
             Indices = new[] { 0, 1, 2 },
         };
+        // 帽子のシェイプキー: Tilt は位置の差分が 1 番の頂点だけ、法線の差分が 1 番と 2 番だけ。Flat は全部 0
+        hat.Morphs.Add(new MorphTarget(new[] { Vector3.Zero, new Vector3(0, 0.02f, 0), Vector3.Zero }, new[] { Vector3.Zero, new Vector3(0, -0.1f, 0.1f), new Vector3(0, 0, 0.5f) }));
+        hat.Morphs.Add(new MorphTarget(new[] { Vector3.Zero, Vector3.Zero, Vector3.Zero }));
         var hatMesh = new Mesh();
         hatMesh.Primitives.Add(hat);
+        hatMesh.MorphNames.Add("Tilt");
+        hatMesh.MorphNames.Add("Flat");
         a.Meshes.Add(hatMesh);
 
         a.Materials.Add(new Material("Body")

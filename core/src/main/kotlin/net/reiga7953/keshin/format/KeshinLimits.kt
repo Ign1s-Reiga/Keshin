@@ -20,6 +20,11 @@ data class KeshinLimits(
     /** 全テクスチャを展開したときのメモリの合計（RGBA）。数ではなくこれで重さを縛る */
     val maxTextureMemoryBytes: Long = 256L * 1024 * 1024,
     val maxMorphs: Int = 2048,
+    /**
+     * シェイプキーの差分を持つ頂点の数（シェイプキーごとに数えた合計）。読み込んだ差分はこの数だけメモリに置く（1 頂点 最大 40 バイト）。
+     * 全部入りの SELESTIA で約 107 万
+     */
+    val maxMorphVertices: Long = 4_000_000,
     val maxSpringChains: Int = 512,
     val maxParameters: Int = 256,
     val maxClips: Int = 512,

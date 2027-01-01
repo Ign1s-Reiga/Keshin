@@ -41,6 +41,11 @@ class TestKeshin {
     val bodyJoints: Int
     val bodyWeights: Int
 
+    /** 帽子のシェイプキーの accessor の番号（Tilt の位置・法線は sparse、Flat は中身なし） */
+    val hatTiltPositions: Int
+    val hatTiltNormals: Int
+    val hatFlat: Int
+
     init {
         val names = listOf(
             "Hat", "Root", "Hips", "Spine", "Head",
@@ -85,6 +90,10 @@ class TestKeshin {
             ibm[j * 16 + 13] = -j.toFloat()
         }
         val ibmAccessor = glb.floats("MAT4", *ibm)
+        // 帽子のシェイプキー: Tilt は位置の差分が 1 番の頂点だけ、法線の差分が 1 番と 2 番だけ（どちらも sparse）。Flat は中身なし（全部 0）
+        hatTiltPositions = glb.sparseVec3(3, 5121, intArrayOf(1), 0f, 0.02f, 0f)
+        hatTiltNormals = glb.sparseVec3(3, 5123, intArrayOf(1, 2), 0f, -0.1f, 0.1f, 0f, 0f, 0.5f)
+        hatFlat = glb.zeroVec3(3)
 
         glb.json["extensionsUsed"] = arr(GlbReader.EXT_UNLIT, GlbReader.EXT_TOON, GlbReader.EXT_ALPHA)
         glb.json["scene"] = 0
@@ -114,8 +123,10 @@ class TestKeshin {
                             "TEXCOORD_1" to hatUv2, "COLOR_0" to hatColors,
                         ),
                         "indices" to hatIndices, "material" to 1,
+                        "targets" to arr(obj("POSITION" to hatTiltPositions, "NORMAL" to hatTiltNormals), obj("POSITION" to hatFlat)),
                     ),
                 ),
+                "extras" to obj("targetNames" to arr("Tilt", "Flat")),
             ),
         )
         glb.json["materials"] = arr(

@@ -578,22 +578,26 @@ class FirstPersonArm private constructor(
                     val vj = if (skinned) IntArray(count * 4) else null
                     val vw = if (skinned) FloatArray(count * 4) else null
                     for ((i, v) in source.withIndex()) {
-                        for (c in 0 until 3) {
-                            var p = prim.positions[v * 3 + c]
-                            var q = prim.normals[v * 3 + c]
-                            for (mk in active) {
-                                val wt = morphs[mesh.firstMorph + mk]
-                                val target = prim.morphs[mk]
-                                p += target.positions[v * 3 + c] * wt
-                                target.normals?.let { q += it[v * 3 + c] * wt }
-                            }
-                            pos[i * 3 + c] = p
-                            nrm[i * 3 + c] = q
-                        }
+                        prim.positions.copyInto(pos, i * 3, v * 3, v * 3 + 3)
+                        prim.normals.copyInto(nrm, i * 3, v * 3, v * 3 + 3)
                         uv[i * 2] = prim.uv0[v * 2]; uv[i * 2 + 1] = prim.uv0[v * 2 + 1]
                         if (vj != null && vw != null) {
                             joints!!.copyInto(vj, i * 4, v * 4, v * 4 + 4)
                             weights!!.copyInto(vw, i * 4, v * 4, v * 4 + 4)
+                        }
+                    }
+                    // シェイプキーは、差分を持つ頂点のうち腕に使うものだけに、シェイプキーの番号の順に足す
+                    for (mk in active) {
+                        val wt = morphs[mesh.firstMorph + mk]
+                        val target = prim.morphs[mk]
+                        val tn = target.normals
+                        for ((j, v) in target.vertices.withIndex()) {
+                            val i = renumber[v]
+                            if (i < 0) continue
+                            for (c in 0 until 3) {
+                                pos[i * 3 + c] += target.positions[j * 3 + c] * wt
+                                if (tn != null) nrm[i * 3 + c] += tn[j * 3 + c] * wt
+                            }
                         }
                     }
                     val indices = IntArray(tris.size * 3) { renumber[idx[tris[it / 3] * 3 + it % 3]] }
