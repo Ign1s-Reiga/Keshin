@@ -78,6 +78,7 @@ public static class Program
             importer = new GltfImporter(model, import, Vrm.Read(json.RootElement));
             importer.Warnings.AddRange(loadWarnings);
             var avatar = importer.Run();
+            Format.Model.UnusedMorphs.Drop(avatar, importer.Warnings);
             ImageProcessing.Apply(avatar, new SkiaImageCodec(), o.Jpeg, KeshinLimits.Default, importer.Warnings);
             var overLimits = o.OverLimits ? new List<string>() : null;
             var file = KeshinWriter.Write(avatar, overLimits: overLimits);
