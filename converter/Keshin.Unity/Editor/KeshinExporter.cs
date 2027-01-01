@@ -132,7 +132,6 @@ namespace Keshin.Unity
                 if (!(height > 0f)) throw new ExportException("初期姿勢でのメッシュの高さが 0 なので、基準身長を決められません。基準身長を入れてください");
                 a.Meta.BaseHeight = height;
 
-                K.UnusedMorphs.Drop(a, warnings);
                 var overLimits = new List<string>();
                 var file = KeshinWriter.Write(a, overLimits: settings.AllowOverLimits ? overLimits : null);
                 return new ExportResult(file, a, warnings, overLimits);
